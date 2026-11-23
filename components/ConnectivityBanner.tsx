@@ -22,6 +22,8 @@ import {
 } from '../services/offlineSyncEngine';
 import { Link } from 'react-router-dom';
 import { isLocalDeploymentMode } from '../supabase';
+import { UserProfile, UserRole } from '../types';
+import { normalizeUserRole } from './RoleGuard';
 
 const EMPTY_SUMMARY: OfflineSyncSummary = {
   pendingCount: 0,
@@ -34,8 +36,19 @@ const EMPTY_SUMMARY: OfflineSyncSummary = {
   lastSyncedAtMs: null,
 };
 
-const ConnectivityBanner: React.FC = () => {
+interface ConnectivityBannerProps {
+  user?: UserProfile | null;
+}
+
+const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
   const isLocalMode = isLocalDeploymentMode();
+  const normalizedRole = normalizeUserRole(user?.role);
+  const canAccessOfflineCenter = Boolean(
+    user &&
+      (user.is_super_admin ||
+        normalizedRole === UserRole.SUPER_ADMIN ||
+        normalizedRole === UserRole.SCHOOL_ADMIN)
+  );
   const { isOnline, isSlow, latency, lastChecked, isChecking, refreshStatus } = useOnlineStatus();
   const { isLightMode, manualPref, setManualMode } = useAdaptiveLightMode();
   const [isMinimized, setIsMinimized] = useState(false);
@@ -335,7 +348,7 @@ const ConnectivityBanner: React.FC = () => {
                   <span>{isChecking ? '...' : 'Tester'}</span>
                 </button>
 
-                {(isOffline || hasQueueAlerts) && (
+                {canAccessOfflineCenter && (isOffline || hasQueueAlerts) && (
                   <Link
                     to="/offline"
                     className={`h-7 px-2.5 rounded-lg text-white font-semibold text-[11px] shadow-sm transition-all flex items-center gap-1 border ${

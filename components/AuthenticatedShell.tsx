@@ -372,7 +372,7 @@ const AuthenticatedRoutes: React.FC<AuthenticatedShellProps> = ({
             )}
             {!isDashboard && (
               <>
-                <ConnectivityBanner />
+                <ConnectivityBanner user={user} />
                 <NotificationBanner userId={user.id} schoolId={user.school_id || ''} />
                 <AutonomousAdminWarningBanner user={user} />
                 <PayrollSensitiveNotificationListener user={user} />
@@ -392,7 +392,18 @@ const AuthenticatedRoutes: React.FC<AuthenticatedShellProps> = ({
                   <Routes location={location}>
                       <Route path="/" element={<Dashboard user={user} />} />
                       <Route path="/dashboard" element={<Navigate to="/" replace />} />
-                      <Route path="/offline" element={<RoleGuard user={user} allowedRoles={allStaffRoles}><OfflineDashboard user={user} /></RoleGuard>} />
+                      <Route
+                        path="/offline"
+                        element={
+                          <RoleGuard
+                            user={user}
+                            allowedRoles={[UserRole.SCHOOL_ADMIN]}
+                            errorMessage="Accès restreint : le Centre Hors-ligne & Réseau Local est réservé aux Administrateurs."
+                          >
+                            <OfflineDashboard user={user} />
+                          </RoleGuard>
+                        }
+                      />
                       <Route path="/super-admin" element={
                         <SuperAdminRoute user={user}>
                           <SuperAdminDashboard user={user} />

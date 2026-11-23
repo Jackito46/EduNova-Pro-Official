@@ -35,6 +35,7 @@ COPY --from=builder /app/src ./src
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/index.html ./index.html
 COPY --from=builder /app/sql ./sql
+COPY --from=builder /app/GUIDE_INSTALLATION_CLIENT_LOCAL_LAN.pdf ./GUIDE_INSTALLATION_CLIENT_LOCAL_LAN.pdf
 
 RUN mkdir -p /app/backups
 

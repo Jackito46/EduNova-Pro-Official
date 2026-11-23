@@ -554,15 +554,39 @@ async function startServer() {
     });
   });
 
-  // Statut et découverte du Serveur Local / LAN
-  app.get('/api/lan/status', async (_req, res) => {
+  // Statut et découverte du Serveur Local / LAN (métadonnées réseau réservées aux Administrateurs / boucle locale serveur)
+  app.get('/api/lan/status', async (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     const isProd = process.env.NODE_ENV === 'production';
     const activePort = isProd && process.env.PORT ? parseInt(process.env.PORT, 10) : PORT;
-    const detectedLanUrls = getDetectedLanUrls(activePort);
+
+    // Vérifier si l'appel provient de la boucle locale serveur (verify-local.ps1 en mode local) ou d'un Admin authentifié
+    const remoteIp = String(req.socket?.remoteAddress || req.ip || '');
+    const isLocalLoopbackCall =
+      lanProxyEnabled &&
+      (remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '::ffff:127.0.0.1') &&
+      !req.headers['x-forwarded-for'];
+
+    let isSuperAdminCaller = false;
+    let isSchoolAdminCaller = false;
+    if (req.headers.authorization?.startsWith('Bearer ')) {
+      const authRes = await authenticateRequest(req);
+      if (authRes.authorized && authRes.user) {
+        isSuperAdminCaller = authRes.user.isSuperAdmin;
+        isSchoolAdminCaller = authRes.user.role === 'SCHOOL_ADMIN';
+      }
+    }
+
+    const allowDetailedLanInfo =
+      isLocalLoopbackCall ||
+      isSuperAdminCaller ||
+      (lanProxyEnabled && isSchoolAdminCaller);
+
+    // En mode Cloud (sans proxy LAN), ne jamais exposer d'adresses IP internes d'interface réseau
+    const detectedLanUrls = allowDetailedLanInfo && lanProxyEnabled ? getDetectedLanUrls(activePort) : [];
     let localSupabaseReachable: boolean | null = null;
 
-    if (lanProxyEnabled && internalSupabaseUrl) {
+    if (allowDetailedLanInfo && lanProxyEnabled && internalSupabaseUrl) {
       try {
         const probe = await fetch(`${internalSupabaseUrl}/auth/v1/health`, {
           signal: AbortSignal.timeout(2000),
@@ -574,21 +598,49 @@ async function startServer() {
     }
 
     const isLoopbackOnly = process.env.BIND_HOST === '127.0.0.1' || deploymentMode === 'standalone';
-    const lanHostnameUrl = !isLoopbackOnly && lanHostname ? `http://${lanHostname}:${activePort}` : null;
+    const lanHostnameUrl =
+      allowDetailedLanInfo && lanProxyEnabled && !isLoopbackOnly && lanHostname
+        ? `http://${lanHostname}:${activePort}`
+        : null;
 
     res.json({
       deploymentMode,
       lanProxyActive: lanProxyEnabled,
       lanServerLabel,
-      lanHostname: !isLoopbackOnly ? lanHostname : null,
+      lanHostname: allowDetailedLanInfo && lanProxyEnabled && !isLoopbackOnly ? lanHostname : null,
       lanHostnameUrl,
-      internalSupabaseConfigured: Boolean(internalSupabaseUrl),
+      internalSupabaseConfigured: allowDetailedLanInfo ? Boolean(internalSupabaseUrl) : false,
       localSupabaseReachable,
       detectedLanUrls,
-      loopbackUrl: `http://localhost:${activePort}`,
+      loopbackUrl: allowDetailedLanInfo && lanProxyEnabled ? `http://localhost:${activePort}` : '',
       isLoopbackOnly,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Téléchargement protégé du Guide d'Installation Client PDF (strictement réservé SUPER_ADMIN)
+  app.get('/api/admin/local-deployment-guide-pdf', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    const authRes = await authenticateRequest(req);
+    if (!authRes.authorized || !authRes.user) {
+      return res.status(authRes.status).json({ error: authRes.error });
+    }
+    if (!authRes.user.isSuperAdmin) {
+      return res.status(403).json({ error: 'Accès refusé : réservé au Super Administrateur.' });
+    }
+
+    const baseDir = path.resolve(process.cwd());
+    const pdfPath = path.resolve(baseDir, 'GUIDE_INSTALLATION_CLIENT_LOCAL_LAN.pdf');
+    if (!pdfPath.startsWith(baseDir + path.sep) || !fs.existsSync(pdfPath)) {
+      return res.status(404).json({ error: 'Guide PDF introuvable sur le serveur.' });
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="Guide_Installation_Client_EduNova_Pro_Local_LAN.pdf"'
+    );
+    return res.sendFile(pdfPath);
   });
 
   // =========================================================================
@@ -1025,12 +1077,12 @@ async function startServer() {
 
       const { data: profile } = await authClient
         .from('profiles')
-        .select('id, role, school_id')
+        .select('id, role, school_id, is_super_admin')
         .eq('id', userData.user.id)
         .maybeSingle();
 
       const rawRole = (profile?.role || '').toUpperCase();
-      const isSuperAdmin = rawRole === 'SUPER_ADMIN';
+      const isSuperAdmin = rawRole === 'SUPER_ADMIN' || Boolean((profile as any)?.is_super_admin);
 
       return {
         authorized: true,

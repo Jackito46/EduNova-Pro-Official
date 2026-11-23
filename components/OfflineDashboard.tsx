@@ -26,16 +26,18 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { UserProfile } from '../types';
+import { UserProfile, UserRole } from '../types';
 import { Link } from 'react-router-dom';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useAdaptiveLightMode } from '../hooks/useAdaptiveLightMode';
 import {
+  supabase,
   getDeploymentRuntimeInfo,
   isLocalDeploymentMode,
   setLocalBackendOverride,
   testBackendEndpointConnection,
 } from '../supabase';
+import { normalizeUserRole } from './RoleGuard';
 import {
   ensureOfflineVaultUnlocked,
   ensureStorageQuotaHealth,
@@ -98,9 +100,14 @@ const EMPTY_SUMMARY: OfflineSyncSummary = {
 };
 
 export const OfflineDashboard: React.FC<OfflineDashboardProps> = ({ user }) => {
+  const normalizedRole = normalizeUserRole(user?.role);
+  const isSuperAdmin = Boolean(user?.is_super_admin || normalizedRole === UserRole.SUPER_ADMIN);
+  const isSchoolAdmin = normalizedRole === UserRole.SCHOOL_ADMIN;
+  const canAccessOfflineCenter = isSuperAdmin || isSchoolAdmin;
   const isLocalMode = isLocalDeploymentMode();
   const { isOnline, isSlow, latency } = useOnlineStatus();
   const { profile, isLightMode, manualPref, setManualMode } = useAdaptiveLightMode();
+  const [downloadingGuidePdf, setDownloadingGuidePdf] = useState(false);
 
   const [drafts, setDrafts] = useState<DraftItem[]>([]);
   const [cacheItems, setCacheItems] = useState<{ name: string; count: number; size: string }[]>([]);
@@ -186,19 +193,29 @@ export const OfflineDashboard: React.FC<OfflineDashboardProps> = ({ user }) => {
   }, [user.id, user.school_id, refreshAll]);
 
   useEffect(() => {
+    if (!canAccessOfflineCenter) return;
+    if (!isSuperAdmin && !isLocalMode) return;
     let active = true;
-    fetch('/api/lan/status', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
+    (async () => {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        const headers: Record<string, string> = {};
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch('/api/lan/status', { cache: 'no-store', headers });
+        if (!res.ok) return;
+        const data = await res.json();
         if (active && data) {
           setLanStatus(data as LanStatusInfo);
         }
-      })
-      .catch(() => {});
+      } catch {
+        // Ignore silent status error when offline
+      }
+    })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [canAccessOfflineCenter, isSuperAdmin, isLocalMode]);
 
   useEffect(() => {
     const currentDrafts: DraftItem[] = [];
@@ -487,10 +504,73 @@ export const OfflineDashboard: React.FC<OfflineDashboardProps> = ({ user }) => {
   };
 
   const handleResetLanOverride = () => {
+    if (!isSuperAdmin) return;
     setLocalBackendOverride({ enabled: false });
     toast.success('Configuration par défaut restaurée. Rechargement...');
     setTimeout(() => window.location.reload(), 600);
   };
+
+  const handleDownloadGuidePdf = async () => {
+    if (!isSuperAdmin || downloadingGuidePdf) return;
+    setDownloadingGuidePdf(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) {
+        toast.error('Session expirée. Veuillez vous reconnecter.');
+        return;
+      }
+      const res = await fetch('/api/admin/local-deployment-guide-pdf', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: 'Accès refusé.' }));
+        toast.error(err.error || 'Impossible de télécharger le guide PDF.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Guide_Installation_Client_EduNova_Pro_Local_LAN.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Guide d’installation PDF téléchargé.');
+    } catch {
+      toast.error('Erreur réseau lors du téléchargement du guide PDF.');
+    } finally {
+      setDownloadingGuidePdf(false);
+    }
+  };
+
+  // Masquer tout domaine interne Supabase Cloud (*.supabase.co) pour protéger l'infrastructure
+  const maskedGatewayLabel = (() => {
+    const raw = (runtimeInfo.activeSupabaseUrl || '').trim();
+    if (!raw || raw.includes('.supabase.co') || runtimeInfo.mode === 'cloud') {
+      return 'Passerelle EduNova Cloud (TLS chiffré — Protégée)';
+    }
+    return raw;
+  })();
+
+  if (!canAccessOfflineCenter) {
+    return (
+      <div className="w-full max-w-xl mx-auto py-12 px-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-3 shadow-xs">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <Lock size={22} />
+          </div>
+          <h2 className="text-lg font-bold text-slate-900">Accès réservé aux Administrateurs</h2>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Le Centre Hors-ligne et les paramètres réseau local ne sont pas accessibles pour ce profil utilisateur.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-6xl mx-auto space-y-5 pb-10">
@@ -755,7 +835,8 @@ export const OfflineDashboard: React.FC<OfflineDashboardProps> = ({ user }) => {
         </div>
       </div>
 
-      {/* Serveur Local d'Établissement (LAN) & Poste Autonome (Docker Hors-ligne) */}
+      {/* Serveur Local d'Établissement (LAN) & Poste Autonome (visible uniquement en Mode Local ou pour SUPER_ADMIN) */}
+      {(isSuperAdmin || isLocalMode) && (
       <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
@@ -776,26 +857,40 @@ export const OfflineDashboard: React.FC<OfflineDashboardProps> = ({ user }) => {
                       : 'EduNova Cloud'}
                 </span>
                 {' · '}
-                {lanStatus?.lanProxyActive ? 'Proxy /local-supabase actif' : 'Connexion directe'}
+                {lanStatus?.lanProxyActive ? 'Passerelle locale active' : 'Connexion sécurisée'}
                 {' · '}
                 {secureContextReady ? 'Coffre AES-256-GCM' : 'Mode Compatibilité LAN HTTP'}
               </p>
             </div>
           </div>
 
-          {runtimeInfo.hasCustomOverride && (
-            <button
-              type="button"
-              onClick={handleResetLanOverride}
-              className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap"
-            >
-              <RotateCcw size={13} />
-              <span>Revenir par défaut</span>
-            </button>
+          {isSuperAdmin && (
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={handleDownloadGuidePdf}
+                disabled={downloadingGuidePdf}
+                className="h-8 px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
+              >
+                <Download size={13} />
+                <span>{downloadingGuidePdf ? 'Téléchargement...' : 'Guide Installation PDF'}</span>
+              </button>
+
+              {runtimeInfo.hasCustomOverride && (
+                <button
+                  type="button"
+                  onClick={handleResetLanOverride}
+                  className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <RotateCcw size={13} />
+                  <span>Revenir par défaut</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className={`grid grid-cols-1 ${isSuperAdmin ? 'lg:grid-cols-2' : ''} gap-4`}>
           {/* Informations d'accès LAN du serveur courant */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -808,17 +903,19 @@ export const OfflineDashboard: React.FC<OfflineDashboardProps> = ({ user }) => {
                     lanStatus.localSupabaseReachable ? 'text-emerald-700' : 'text-amber-700'
                   }`}
                 >
-                  {lanStatus.localSupabaseReachable ? 'Base Docker joignable' : 'Base Docker en attente'}
+                  {lanStatus.localSupabaseReachable ? 'Base locale joignable' : 'Base locale en attente'}
                 </span>
               )}
             </div>
 
-            <div className="space-y-1">
-              <div className="text-[11px] text-slate-500">Passerelle de données active sur ce navigateur</div>
-              <div className="font-mono text-[11px] text-slate-800 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 break-all tabular-nums">
-                {runtimeInfo.activeSupabaseUrl}
+            {isSuperAdmin && (
+              <div className="space-y-1">
+                <div className="text-[11px] text-slate-500">Passerelle de données active sur ce navigateur</div>
+                <div className="font-mono text-[11px] text-slate-800 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 break-all tabular-nums">
+                  {maskedGatewayLabel}
+                </div>
               </div>
-            </div>
+            )}
 
             {lanStatus && (lanStatus.detectedLanUrls.length > 0 || lanStatus.lanHostnameUrl) && (
               <div className="space-y-1.5">
@@ -872,79 +969,82 @@ export const OfflineDashboard: React.FC<OfflineDashboardProps> = ({ user }) => {
               </div>
             )}
 
-            {!secureContextReady && (
+            {!secureContextReady && isSuperAdmin && (
               <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-snug">
                 Accès LAN en HTTP : le journal hors-ligne fonctionne en mode compatibilité. Pour activer WebCrypto AES-256 et l’installation PWA sur les tablettes du réseau, activez Caddy HTTPS local.
               </p>
             )}
           </div>
 
-          {/* Formulaire de bascule d'un poste client vers un Serveur Local LAN */}
-          <form onSubmit={handleApplyLanOverride} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="text-xs font-bold text-slate-800">
-                Pointer ce poste vers un Serveur Local d&apos;Établissement
+          {/* Formulaire technique de bascule serveur — strictement réservé au SUPER_ADMIN */}
+          {isSuperAdmin && (
+            <form onSubmit={handleApplyLanOverride} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-xs font-bold text-slate-800">
+                  Pointer ce poste vers un Serveur Local d&apos;Établissement
+                </div>
+                {lanStatus?.lanProxyActive && !runtimeInfo.hasCustomOverride && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                    Déjà actif sur ce serveur
+                  </span>
+                )}
               </div>
-              {lanStatus?.lanProxyActive && !runtimeInfo.hasCustomOverride && (
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
-                  Déjà actif sur ce serveur
-                </span>
+              <p className="text-[11px] text-slate-500 leading-snug">
+                {lanStatus?.lanProxyActive && !runtimeInfo.hasCustomOverride
+                  ? 'Ce navigateur est déjà relié automatiquement au serveur local ci-contre (aucune saisie requise ici). Utilisez ce formulaire uniquement pour pointer vers un autre serveur LAN.'
+                  : 'Réservé Super Admin : relier ce poste à un serveur Docker local d’établissement sans Internet.'}
+              </p>
+
+              <input
+                type="text"
+                value={lanUrlInput}
+                onChange={(e) => setLanUrlInput(e.target.value)}
+                placeholder="Ex: http://192.168.1.100:3000"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+
+              <input
+                type="password"
+                value={lanAnonKeyInput}
+                onChange={(e) => setLanAnonKeyInput(e.target.value)}
+                placeholder="Clé ANON_KEY locale (optionnel si même .env.local)"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+
+              {lanTestState.message && (
+                <div
+                  className={`text-[11px] rounded-lg px-2.5 py-1.5 border ${
+                    lanTestState.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {lanTestState.message}
+                </div>
               )}
-            </div>
-            <p className="text-[11px] text-slate-500 leading-snug">
-              {lanStatus?.lanProxyActive && !runtimeInfo.hasCustomOverride
-                ? 'Ce navigateur est déjà relié automatiquement au serveur local ci-contre (aucune saisie requise ici). Utilisez ce formulaire uniquement pour pointer vers un autre serveur LAN.'
-                : 'Utile si vous ouvrez ce client depuis une autre adresse et souhaitez le relier au serveur Docker local de l’école sans Internet.'}
-            </p>
 
-            <input
-              type="text"
-              value={lanUrlInput}
-              onChange={(e) => setLanUrlInput(e.target.value)}
-              placeholder="Ex: http://192.168.1.100:3000"
-              className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-
-            <input
-              type="text"
-              value={lanAnonKeyInput}
-              onChange={(e) => setLanAnonKeyInput(e.target.value)}
-              placeholder="Clé ANON_KEY locale (optionnel si même .env.local)"
-              className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-
-            {lanTestState.message && (
-              <div
-                className={`text-[11px] rounded-lg px-2.5 py-1.5 border ${
-                  lanTestState.ok
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
-                }`}
-              >
-                {lanTestState.message}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleTestLanConnection}
+                  disabled={lanTestState.testing}
+                  className="h-9 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                >
+                  {lanTestState.testing ? 'Test en cours...' : 'Tester la connexion'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={lanTestState.testing}
+                  className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                >
+                  Appliquer &amp; Reconnecter
+                </button>
               </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={handleTestLanConnection}
-                disabled={lanTestState.testing}
-                className="h-9 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
-              >
-                {lanTestState.testing ? 'Test en cours...' : 'Tester la connexion'}
-              </button>
-              <button
-                type="submit"
-                disabled={lanTestState.testing}
-                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
-              >
-                Appliquer &amp; Reconnecter
-              </button>
-            </div>
-          </form>
+            </form>
+          )}
         </div>
       </div>
+      )}
 
       {/* File d'Attente Chiffrée & Arbitrage de Conflits */}
       <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-3.5">

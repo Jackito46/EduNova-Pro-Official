@@ -615,7 +615,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
             </div>
           )}
 
-          {hasAccess(allStaffRoles) && (
+          {hasAccess([UserRole.SCHOOL_ADMIN]) && (
             <div className="pt-2">
               {renderNavLink({ name: 'Mode Local & LAN', path: '/offline', icon: Database })}
             </div>
