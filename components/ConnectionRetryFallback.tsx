@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCcw, WifiOff, ShieldCheck } from 'lucide-react';
+import { canCurrentUserAccessOfflineVault } from './RoleGuard';
 
 interface ConnectionRetryFallbackProps {
   message?: string;
@@ -8,12 +9,13 @@ interface ConnectionRetryFallbackProps {
 }
 
 export const ConnectionRetryFallback: React.FC<ConnectionRetryFallbackProps> = ({
-  message = "Une erreur de connexion est survenue.",
+  message = "Problème temporaire de connexion.",
   onRetry,
   className = ""
 }) => {
   const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
   const isAlreadyOfflineRoute = typeof window !== 'undefined' && window.location.hash.includes('/offline');
+  const canOpenOfflineVault = canCurrentUserAccessOfflineVault() && !isAlreadyOfflineRoute;
 
   return (
     <div className={`flex flex-col items-center justify-center p-8 text-center space-y-4 bg-white rounded-2xl border border-slate-200 shadow-sm ${className}`}>
@@ -24,8 +26,8 @@ export const ConnectionRetryFallback: React.FC<ConnectionRetryFallbackProps> = (
         <p className="text-slate-900 font-bold text-base">{message}</p>
         <p className="text-slate-500 text-xs font-medium max-w-sm mx-auto leading-relaxed">
           {isOffline
-            ? 'Votre appareil est hors-ligne. Réessayez dès que le réseau revient ou utilisez le Coffre Hors-ligne.'
-            : 'La connexion réseau est instable ou lente. Vous pouvez relancer la requête ou passer en mode hors-ligne.'}
+            ? 'Votre appareil n’est pas connecté au réseau. Vérifiez votre accès Internet puis réessayez.'
+            : 'Le signal réseau semble faible ou instable en ce moment. Patientez quelques secondes ou relancez la requête.'}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
@@ -37,7 +39,7 @@ export const ConnectionRetryFallback: React.FC<ConnectionRetryFallbackProps> = (
           <RefreshCcw size={14} />
           Réessayer
         </button>
-        {!isAlreadyOfflineRoute && (
+        {canOpenOfflineVault && (
           <button
             type="button"
             onClick={() => { window.location.hash = '#/offline'; }}

@@ -527,13 +527,26 @@ const App: React.FC = () => {
 
   useEffect(() => {
     if (!user?.id) return;
+    let prefetchTimer: ReturnType<typeof setTimeout> | undefined;
     void ensureOfflineVaultUnlocked(user.id, user.school_id || 'global').then((unlocked) => {
       if (unlocked && user.school_id && !isBrowserStrictlyOffline()) {
-        void prefetchSchoolReferenceCache(user.school_id, user.id);
+        const conn = typeof navigator !== 'undefined' ? (navigator as any).connection : undefined;
+        const skipHeavyPrefetch = Boolean(conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g');
+        if (!skipHeavyPrefetch) {
+          // Différer le préchargement massif de référence pour laisser la priorité absolue au Tableau de Bord
+          prefetchTimer = setTimeout(() => {
+            if (!isBrowserStrictlyOffline()) {
+              void prefetchSchoolReferenceCache(user.school_id!, user.id);
+            }
+          }, 6500);
+        }
       }
     });
     const stopAutoFlush = initOfflineSyncAutoFlush(user.school_id || undefined);
-    return () => stopAutoFlush();
+    return () => {
+      if (prefetchTimer) clearTimeout(prefetchTimer);
+      stopAutoFlush();
+    };
   }, [user?.id, user?.school_id]);
 
   useEffect(() => {

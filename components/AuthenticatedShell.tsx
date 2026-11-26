@@ -125,7 +125,7 @@ const RouteSuspenseFallback: React.FC<{ pathname: string; onRetry: () => void }>
       if (offline) setIsSlowWait(true);
     };
     syncStatus();
-    const timer = setTimeout(() => setIsSlowWait(true), 3000);
+    const timer = setTimeout(() => setIsSlowWait(true), 7000);
     const onOffline = () => {
       setIsOffline(true);
       setIsSlowWait(true);
@@ -160,9 +160,9 @@ const RouteSuspenseFallback: React.FC<{ pathname: string; onRetry: () => void }>
   }
 
   const subtext = isOffline
-    ? 'Hors-ligne — cache local requis'
+    ? 'Connexion interrompue — vérifiez votre réseau ou utilisez le cache local.'
     : isSlowWait
-      ? 'Connexion lente, patientez ou réessayez'
+      ? 'Signal réseau lent ou instable — chargement toujours actif, merci de patienter.'
       : undefined;
 
   return (

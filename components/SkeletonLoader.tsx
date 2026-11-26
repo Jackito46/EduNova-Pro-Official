@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { clearNetworkFailureWindow, isEffectivelyOffline } from '../supabase';
+import { canCurrentUserAccessOfflineVault } from './RoleGuard';
 
 interface SkeletonProps {
   className?: string;
@@ -51,7 +52,7 @@ export const SkeletonCard: React.FC<{ count?: number }> = ({ count = 3 }) => (
   </div>
 );
 
-const useSlowOrOfflineState = (slowThresholdSeconds = 3) => {
+const useSlowOrOfflineState = (slowThresholdSeconds = 7) => {
   const [isOffline, setIsOffline] = React.useState<boolean>(() => isEffectivelyOffline());
   const [elapsedSeconds, setElapsedSeconds] = React.useState<number>(0);
 
@@ -111,10 +112,11 @@ export const FluidLoadingState: React.FC<{
   subtext,
   onRetry,
   onUseOfflineCache,
-  slowThresholdSeconds = 3,
+  slowThresholdSeconds = 7,
 }) => {
   const { isOffline, elapsedSeconds, isSlowWait } = useSlowOrOfflineState(slowThresholdSeconds);
   const isAlreadyOfflineRoute = typeof window !== 'undefined' && window.location.hash.includes('/offline');
+  const canOpenOfflineVault = canCurrentUserAccessOfflineVault() && !isAlreadyOfflineRoute;
 
   return (
     <div className="flex flex-col items-center justify-center py-8 md:py-10 px-4 text-center w-full max-w-lg mx-auto">
@@ -146,24 +148,41 @@ export const FluidLoadingState: React.FC<{
         {message}
       </motion.h4>
       {subtext && (
-        <p className="text-xs text-slate-500 font-medium mt-1 max-w-xs leading-relaxed">
+        <p className="text-xs text-slate-500 font-medium mt-1 max-w-sm leading-relaxed">
           {subtext}
         </p>
       )}
 
       {isSlowWait && (
         <div
-          className={`mt-4 w-full rounded-2xl border px-4 py-3 text-xs space-y-2.5 transition-all ${
+          className={`mt-4 w-full rounded-2xl border px-4 py-3.5 text-xs space-y-3 transition-all shadow-2xs ${
             isOffline
-              ? 'bg-rose-50/70 border-rose-200/80 text-rose-900'
-              : 'bg-amber-50/70 border-amber-200/80 text-amber-900'
+              ? 'bg-rose-50/80 border-rose-200/90 text-rose-950'
+              : 'bg-amber-50/80 border-amber-200/90 text-amber-950'
           }`}
         >
-          <p className="font-semibold leading-relaxed">
-            {isOffline
-              ? 'Connexion réseau indisponible — bascule possible vers vos données locales.'
-              : `Connexion lente détectée (${elapsedSeconds}s) — chargement toujours actif, vous pouvez patienter ou agir :`}
-          </p>
+          <div className="space-y-1">
+            <div className="flex items-center justify-center gap-2">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isOffline ? 'bg-rose-500' : 'bg-amber-500 animate-pulse'
+                }`}
+              />
+              <span className="font-bold text-xs">
+                {isOffline ? 'Connexion Internet interrompue' : 'Signal réseau lent ou instable'}
+              </span>
+              {!isOffline && (
+                <span className="text-[10px] font-semibold font-mono px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200/70">
+                  {elapsedSeconds}s
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] opacity-90 leading-relaxed max-w-sm mx-auto">
+              {isOffline
+                ? 'Vérifiez votre accès réseau puis réessayez. Les modules déjà synchronisés restent disponibles.'
+                : 'Le transfert prend un peu plus de temps que d’habitude, mais le chargement reste actif. Merci de patienter ou relancez si besoin.'}
+            </p>
+          </div>
           <div className="flex flex-wrap items-center justify-center gap-2">
             {onUseOfflineCache && (
               <button
@@ -177,11 +196,11 @@ export const FluidLoadingState: React.FC<{
             <button
               type="button"
               onClick={() => triggerViewRetry(onRetry)}
-              className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+              className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
             >
               Réessayer
             </button>
-            {!isAlreadyOfflineRoute && (
+            {canOpenOfflineVault && (
               <button
                 type="button"
                 onClick={() => {
@@ -199,39 +218,6 @@ export const FluidLoadingState: React.FC<{
   );
 };
 
-const SlowNetworkEscapeBar: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => {
-  const { isOffline, elapsedSeconds, isSlowWait } = useSlowOrOfflineState(3);
-
-  if (!isSlowWait) return null;
-  const isAlreadyOfflineRoute = typeof window !== 'undefined' && window.location.hash.includes('/offline');
-
-  return (
-    <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2.5 text-xs">
-      <span className="text-slate-600 font-medium">
-        {isOffline ? 'Réseau indisponible.' : `Connexion lente détectée (${elapsedSeconds}s).`}
-      </span>
-      <button
-        type="button"
-        onClick={() => triggerViewRetry(onRetry)}
-        className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
-      >
-        Réessayer
-      </button>
-      {!isAlreadyOfflineRoute && (
-        <button
-          type="button"
-          onClick={() => {
-            window.location.hash = '#/offline';
-          }}
-          className="px-3.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          Coffre Hors-ligne
-        </button>
-      )}
-    </div>
-  );
-};
-
 export const StudentDossierSkeleton: React.FC<{
   title?: string;
   onRetry?: () => void;
@@ -239,11 +225,12 @@ export const StudentDossierSkeleton: React.FC<{
   title = "Ouverture de la fiche élève...",
   onRetry
 }) => {
-  const { isOffline, elapsedSeconds, isSlowWait } = useSlowOrOfflineState(3);
+  const { isOffline, elapsedSeconds, isSlowWait } = useSlowOrOfflineState(6);
+  const canOpenOfflineVault = canCurrentUserAccessOfflineVault();
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 animate-in fade-in duration-200 px-2 sm:px-4 lg:px-6 pb-12">
-      {/* Status bar explicite et épurée (1 ligne, au plus 1 bouton si lent) */}
+      {/* Status bar explicite et épurée */}
       <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-5 h-5 rounded-full border-2 border-slate-200 border-t-blue-600 animate-spin shrink-0" />
@@ -251,7 +238,9 @@ export const StudentDossierSkeleton: React.FC<{
             <p className="text-sm font-bold text-slate-900 truncate">{title}</p>
             {isSlowWait && (
               <p className="text-xs text-slate-500 truncate">
-                {isOffline ? 'Hors-ligne — cache local requis' : `Connexion lente (${elapsedSeconds}s), chargement des données...`}
+                {isOffline
+                  ? 'Connexion interrompue — vérifiez votre réseau puis réessayez'
+                  : `Signal réseau lent (${elapsedSeconds}s) — récupération des données en cours...`}
               </p>
             )}
           </div>
@@ -265,7 +254,7 @@ export const StudentDossierSkeleton: React.FC<{
             >
               Réessayer
             </button>
-            {isOffline && (
+            {isOffline && canOpenOfflineVault && (
               <button
                 type="button"
                 onClick={() => {
@@ -336,7 +325,8 @@ export const ModernRegistrySkeleton: React.FC<{
   type = 'table',
   onRetry
 }) => {
-  const { isOffline, elapsedSeconds, isSlowWait } = useSlowOrOfflineState(3);
+  const { isOffline, elapsedSeconds, isSlowWait } = useSlowOrOfflineState(6);
+  const canOpenOfflineVault = canCurrentUserAccessOfflineVault();
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 max-w-7xl mx-auto">
@@ -350,9 +340,9 @@ export const ModernRegistrySkeleton: React.FC<{
             <p className="text-sm font-bold text-white truncate">{title}</p>
             <p className="text-xs text-slate-400 truncate mt-0.5">
               {isOffline
-                ? 'Hors-ligne — bascule vers le cache local ou Coffre Hors-ligne'
+                ? 'Connexion interrompue — utilisation du cache local si disponible'
                 : isSlowWait
-                  ? `Connexion lente (${elapsedSeconds}s) — vous pouvez patienter ou réessayer`
+                  ? `Signal réseau lent (${elapsedSeconds}s) — patientez ou relancez si besoin`
                   : subtitle || 'Récupération des données en cours...'}
             </p>
           </div>
@@ -366,7 +356,7 @@ export const ModernRegistrySkeleton: React.FC<{
             >
               Réessayer
             </button>
-            {isOffline && (
+            {isOffline && canOpenOfflineVault && (
               <button
                 type="button"
                 onClick={() => {
@@ -428,14 +418,18 @@ export const ModernDashboardSkeleton: React.FC<{
   onRetry?: () => void;
 }> = ({
   title = "Initialisation du Tableau de Bord...",
-  subtitle = "Chargement sécurisé des indicateurs clés, finances et données académiques en temps réel...",
+  subtitle = "Chargement sécurisé des indicateurs clés, finances et données académiques...",
   onRetry
 }) => (
   <div className="space-y-8 animate-in fade-in duration-300 max-w-7xl mx-auto w-full p-4 md:p-8">
-    {/* Light White Card Header with Fluid Loading State */}
+    {/* Light White Card Header with Single Unified Fluid Loading State */}
     <div className="bg-white p-8 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col items-center justify-center text-center">
-      <FluidLoadingState message={title} subtext={subtitle} />
-      <SlowNetworkEscapeBar onRetry={onRetry} />
+      <FluidLoadingState
+        message={title}
+        subtext={subtitle}
+        onRetry={onRetry}
+        slowThresholdSeconds={7}
+      />
     </div>
 
     {/* 4 Bento KPI Cards Skeletons */}

@@ -909,13 +909,24 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                             >
                               Réessayer la synchronisation
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('/offline')}
-                              className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-xl border border-amber-200 transition-all cursor-pointer"
-                            >
-                              Ouvrir le Coffre Hors-ligne
-                            </button>
+                            {(() => {
+                              try {
+                                const raw = localStorage.getItem('edunova_user_profile');
+                                const u = raw ? JSON.parse(raw) : null;
+                                const role = String(u?.role || '').toUpperCase();
+                                const allowed = Boolean(u?.is_super_admin || role === 'SUPER_ADMIN' || role === 'SCHOOL_ADMIN');
+                                if (!allowed) return null;
+                              } catch { return null; }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate('/offline')}
+                                  className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-xl border border-amber-200 transition-all cursor-pointer"
+                                >
+                                  Ouvrir le Coffre Hors-ligne
+                                </button>
+                              );
+                            })()}
                           </>
                         ) : (
                           <>

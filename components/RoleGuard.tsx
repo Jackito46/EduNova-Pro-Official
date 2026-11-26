@@ -53,6 +53,29 @@ export function isUserAuthorized(user: UserProfile | null | undefined, allowedRo
   return normalizedAllowed.includes(userRoleStr);
 }
 
+/**
+ * Vérifie si l'utilisateur (ou le profil stocké en cache local) est autorisé
+ * à accéder au Centre Hors-ligne / Mode Local & LAN (/offline).
+ * Réservé exclusivement aux Super Administrateurs et Administrateurs d'établissement.
+ */
+export function canCurrentUserAccessOfflineVault(user?: UserProfile | null): boolean {
+  let targetUser = user;
+  if (!targetUser && typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem('edunova_user_profile');
+      if (raw) {
+        targetUser = JSON.parse(raw) as UserProfile;
+      }
+    } catch {
+      targetUser = null;
+    }
+  }
+  if (!targetUser) return false;
+  if (targetUser.is_super_admin) return true;
+  const roleStr = normalizeUserRole(targetUser.role);
+  return roleStr === UserRole.SUPER_ADMIN || roleStr === UserRole.SCHOOL_ADMIN;
+}
+
 export const RoleGuard: React.FC<RoleGuardProps> = ({ 
   user, 
   allowedRoles, 

@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { isRefreshTokenError, clearAuthStorage } from '../supabase';
+import { canCurrentUserAccessOfflineVault } from './RoleGuard';
 
 interface Props {
   children?: ReactNode;
@@ -71,6 +72,7 @@ export class ErrorBoundary extends Component<Props, State> {
       const isAuthError = isRefreshTokenError(this.state.error);
       const isChunkError = isChunkLoadError(this.state.error);
       const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      const canOpenOfflineVault = canCurrentUserAccessOfflineVault();
 
       return (
         <div className="h-full min-h-[380px] bg-slate-50 flex flex-col items-center justify-center p-6 rounded-2xl border border-slate-200">
@@ -82,7 +84,7 @@ export class ErrorBoundary extends Component<Props, State> {
               {isAuthError
                 ? 'Session expirée'
                 : isChunkError
-                  ? (isOffline ? 'Module non disponible hors-ligne' : 'Chargement interrompu')
+                  ? (isOffline ? 'Module non disponible hors-ligne' : 'Chargement ralenti ou interrompu')
                   : 'Oups ! Une erreur est survenue'}
             </h1>
             <p className="text-slate-600 text-sm mb-6 leading-relaxed">
@@ -90,8 +92,8 @@ export class ErrorBoundary extends Component<Props, State> {
                 ? 'Votre session de sécurité a expiré. Veuillez vous reconnecter pour continuer.'
                 : isChunkError
                   ? (isOffline
-                      ? 'Votre connexion Internet est coupée et cette page n’était pas encore en cache. Vous pouvez ouvrir le Coffre Hors-ligne ou revenir au Tableau de Bord.'
-                      : 'Le téléchargement de ce module a été interrompu par une connexion instable. Cliquez sur Réessayer.')
+                      ? 'Votre connexion Internet est coupée et cette page n’était pas encore en cache. Revenez au Tableau de Bord ou réessayez dès que le signal revient.'
+                      : 'Le téléchargement de ce module a été ralenti ou interrompu par un signal réseau instable. Cliquez sur Réessayer.')
                   : 'Un problème inattendu s’est produit sur cette page. Vous pouvez réessayer sans perdre votre navigation.'}
             </p>
 
@@ -114,7 +116,7 @@ export class ErrorBoundary extends Component<Props, State> {
                   Réessayer
                 </button>
               )}
-              {isChunkError && (
+              {isChunkError && canOpenOfflineVault && (
                 <button
                   type="button"
                   onClick={() => {

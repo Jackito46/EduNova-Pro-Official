@@ -172,7 +172,7 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
               ) : isSlow ? (
                 <>
                   <ZapOff size={13} className="text-amber-400" />
-                  <span>Réseau lent</span>
+                  <span>Signal lent</span>
                   {latency && <span className="text-[10px] text-amber-300/80 font-mono">({latency}ms)</span>}
                 </>
               ) : syncSummary.pendingCount > 0 ? (
@@ -241,13 +241,13 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <h4 className="text-xs sm:text-sm font-bold text-white tracking-tight truncate">
                       {isOffline
-                        ? (isLocalMode ? 'Serveur Local Injoignable' : 'Mode Local (Hors-ligne)')
+                        ? (isLocalMode ? 'Serveur Local Injoignable' : 'Connexion Interrompue')
                         : hasConflictOrError
                           ? 'Arbitrage Requis'
                           : syncSummary.pendingCount > 0
                             ? 'File Chiffrée en Attente'
                             : isSlow
-                              ? 'Connexion Faible'
+                              ? 'Signal Réseau Instable'
                               : 'Mode Léger Actif'}
                     </h4>
                     <span
@@ -266,7 +266,7 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
                         : isLightMode
                           ? 'MODE LÉGER'
                           : isSlow
-                            ? 'INSTABLE'
+                            ? 'SIGNAL LENT'
                             : 'SYNCHRO'}
                     </span>
                   </div>
@@ -278,10 +278,10 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
                       : isOffline
                         ? (isLocalMode
                             ? 'Relais chiffré AES-256 actif en attendant le serveur local'
-                            : 'Saisie de notes & reçus chiffrés localement (AES-256)')
+                            : 'Mode hors-ligne actif • Reprise automatique dès le retour du signal')
                         : isSlow
-                          ? 'Latence élevée • Compression & mode léger recommandés'
-                          : 'Animations et requêtes allégées pour économiser la data'}
+                          ? 'Réseau ralenti • L’application s’adapte pour rester réactive'
+                          : 'Animations et images allégées pour charger plus vite'}
                   </p>
                 </div>
               </div>

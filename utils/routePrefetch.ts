@@ -56,14 +56,32 @@ export const prefetchRouteChunk = (rawPath: string) => {
 export const scheduleIdleRoutePrefetch = () => {
   if (typeof window === 'undefined' || !navigator.onLine) return;
   const conn = (navigator as any).connection;
-  if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') {
-    // Still ensure the offline vault route is preloaded even on slow connections
-    prefetchRouteChunk('/offline');
+  const isSlowOrConstrained = Boolean(
+    conn?.saveData ||
+    conn?.effectiveType === 'slow-2g' ||
+    conn?.effectiveType === '2g' ||
+    conn?.effectiveType === '3g' ||
+    (typeof conn?.downlink === 'number' && conn.downlink > 0 && conn.downlink < 5) ||
+    (typeof conn?.rtt === 'number' && conn.rtt > 350)
+  );
+
+  // Sur connexion lente / instable (<= 3.5–4 Mbps), ne pas concurrencer le chargement actif du Tableau de Bord
+  if (isSlowOrConstrained) {
     return;
   }
 
+  let canPrefetchOffline = false;
+  try {
+    const raw = window.localStorage.getItem('edunova_user_profile');
+    if (raw) {
+      const u = JSON.parse(raw);
+      const role = String(u?.role || '').toUpperCase();
+      canPrefetchOffline = Boolean(u?.is_super_admin || role === 'SUPER_ADMIN' || role === 'SCHOOL_ADMIN');
+    }
+  } catch {}
+
   const priorityRoutes = [
-    '/offline',
+    ...(canPrefetchOffline ? ['/offline'] : []),
     '/eleves',
     '/eleves/detail',
     '/economat/frais',
@@ -76,13 +94,13 @@ export const scheduleIdleRoutePrefetch = () => {
     priorityRoutes.forEach((p, idx) => {
       setTimeout(() => {
         if (navigator.onLine) prefetchRouteChunk(p);
-      }, idx * 450);
+      }, 3500 + idx * 1200);
     });
   };
 
   if ('requestIdleCallback' in window) {
-    (window as any).requestIdleCallback(runPrefetch, { timeout: 2500 });
+    (window as any).requestIdleCallback(runPrefetch, { timeout: 6000 });
   } else {
-    setTimeout(runPrefetch, 1200);
+    setTimeout(runPrefetch, 4500);
   }
 };

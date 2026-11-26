@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { UserRole, UserProfile } from '../types';
-import { supabase, checkSupabaseConnection, isRefreshTokenError, clearAuthStorage, getDeploymentRuntimeInfo, isLocalDeploymentMode } from '../supabase';
+import { supabase, checkSupabaseConnection, isRefreshTokenError, clearAuthStorage, getDeploymentRuntimeInfo, isLocalDeploymentMode, isNetworkOrTimeoutError } from '../supabase';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { AuditLogger } from '../utils/auditLogger';
 import { normalizeIdentifier, containsSuspiciousPattern, validateCredentialsSanity } from '../utils/authHelpers';
 import { Wifi, WifiOff, Loader2, RefreshCw, Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, ChevronLeft, CheckCircle2, ShieldAlert, Sparkles, Clock, X, Server } from 'lucide-react';
@@ -50,7 +51,12 @@ const Login: React.FC<LoginProps> = ({
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState<'idle' | 'success' | 'failed'>('idle');
+  const [connectionStatus, setConnectionStatus] = useState<'idle' | 'success' | 'slow' | 'failed'>('idle');
+  const [testedLatencyMs, setTestedLatencyMs] = useState<number | null>(null);
+  const [dismissedSlowBanner, setDismissedSlowBanner] = useState(false);
+  const [loginElapsedSec, setLoginElapsedSec] = useState(0);
+  const slowLoginToastShownRef = useRef(false);
+  const { isOnline, isSlow, latency, isChecking: isCheckingNet, refreshStatus } = useOnlineStatus();
   const [securitySettings, setSecuritySettings] = useState({ maxFailedAttempts: 3, lockoutDurationMinutes: 10 });
   const [maintenanceMode, setMaintenanceMode] = useState(false);
 
@@ -81,6 +87,7 @@ const Login: React.FC<LoginProps> = ({
     const lower = msg.toLowerCase();
     return lower.includes('connexion') || 
            lower.includes('réseau') || 
+           lower.includes('signal') ||
            lower.includes('timeout') || 
            lower.includes('délai d\'attente') || 
            lower.includes('offline');
@@ -88,16 +95,54 @@ const Login: React.FC<LoginProps> = ({
 
   useEffect(() => {
     let stepInterval: NodeJS.Timeout;
+    let elapsedInterval: NodeJS.Timeout;
     if (isSubmitting) {
       setAuthStep(1);
+      setLoginElapsedSec(0);
+      slowLoginToastShownRef.current = false;
       stepInterval = setInterval(() => {
         setAuthStep((prev) => (prev < 3 ? prev + 1 : prev));
-      }, 1400);
+      }, 1600);
+      elapsedInterval = setInterval(() => {
+        setLoginElapsedSec((prev) => prev + 1);
+      }, 1000);
     } else {
       setAuthStep(1);
+      setLoginElapsedSec(0);
+      slowLoginToastShownRef.current = false;
     }
-    return () => clearInterval(stepInterval);
+    return () => {
+      clearInterval(stepInterval);
+      clearInterval(elapsedInterval);
+    };
   }, [isSubmitting]);
+
+  useEffect(() => {
+    if (isSubmitting && loginElapsedSec >= 4 && !slowLoginToastShownRef.current) {
+      slowLoginToastShownRef.current = true;
+      toast.info('Signal réseau lent ou instable détecté', {
+        id: 'edunova-login-slow-signal',
+        description: 'La connexion sécurisée est toujours en cours, merci de patienter quelques secondes...',
+        duration: 6000,
+      });
+    }
+  }, [isSubmitting, loginElapsedSec]);
+
+  useEffect(() => {
+    if (!isOnline) {
+      toast.warning('Connexion Internet interrompue', {
+        id: 'edunova-login-network-banner',
+        description: 'Vérifiez votre Wi-Fi ou vos données mobiles avant de vous connecter.',
+        duration: 5500,
+      });
+    } else if (isSlow && !dismissedSlowBanner) {
+      toast.info('Signal réseau faible ou instable', {
+        id: 'edunova-login-network-banner',
+        description: 'L’accès reste disponible ; la connexion peut prendre quelques secondes supplémentaires.',
+        duration: 5000,
+      });
+    }
+  }, [isOnline, isSlow, dismissedSlowBanner]);
 
   React.useEffect(() => {
     try {
@@ -171,14 +216,34 @@ const Login: React.FC<LoginProps> = ({
   const testConnection = async () => {
     setIsTestingConnection(true);
     setConnectionStatus('idle');
+    const startedAt = Date.now();
     const isReachable = await checkSupabaseConnection();
-    setConnectionStatus(isReachable ? 'success' : 'failed');
+    const elapsed = Date.now() - startedAt;
+    await refreshStatus();
+    setTestedLatencyMs(isReachable ? elapsed : null);
     setIsTestingConnection(false);
-    
+
     if (!isReachable) {
-      setError("Le serveur est injoignable. Vérifiez votre connexion internet ou réessayez plus tard.");
-    } else {
+      setConnectionStatus('failed');
+      setError("Le serveur est actuellement injoignable. Vérifiez votre connexion Internet ou réessayez dans un instant.");
+      toast.error('Serveur injoignable', {
+        id: 'login-test-conn',
+        description: 'Vérifiez votre accès réseau ou réessayez dans quelques secondes.',
+      });
+    } else if (elapsed > 2200) {
+      setConnectionStatus('slow');
       setError(null);
+      toast.warning(`Signal lent détecté (${elapsed} ms)`, {
+        id: 'login-test-conn',
+        description: 'Le serveur répond bien, mais la connexion peut prendre quelques secondes.',
+      });
+    } else {
+      setConnectionStatus('success');
+      setError(null);
+      toast.success(`Connexion stable (${elapsed} ms)`, {
+        id: 'login-test-conn',
+        description: 'Le serveur d’authentification est prêt.',
+      });
     }
   };
 
@@ -317,7 +382,7 @@ const Login: React.FC<LoginProps> = ({
       let authTimeoutId: NodeJS.Timeout;
       const authPromise = supabase.auth.signInWithPassword({ email: targetEmail, password });
       const authTimeout = new Promise<any>((_, reject) => 
-        authTimeoutId = setTimeout(() => reject(new Error("Délai d'attente dépassé pour la connexion. Veuillez vérifier votre connexion et réessayer.")), 20000)
+        authTimeoutId = setTimeout(() => reject(new Error("Le serveur met plus de temps que prévu à répondre en raison d'un signal réseau instable. Vérifiez votre connexion puis réessayez.")), 28000)
       );
 
       const { data: authData, error: authError } = await Promise.race([authPromise, authTimeout]);
@@ -527,6 +592,8 @@ const Login: React.FC<LoginProps> = ({
     } catch (err: any) {
       if (err?.message?.toLowerCase().includes('refresh token')) {
         setError("Session expirée. Veuillez vous reconnecter.");
+      } else if (isNetworkOrTimeoutError(err) || String(err?.message || '').toLowerCase().includes('failed to fetch')) {
+        setError("Le signal réseau est trop lent ou instable pour finaliser la connexion. Vérifiez votre accès Internet puis réessayez.");
       } else {
         setError(err.message || "Erreur de connexion.");
       }
@@ -620,6 +687,84 @@ const Login: React.FC<LoginProps> = ({
                 {isForgotPassword ? "Réinitialisation" : "Gestion Académique & Universitaire"}
               </p>
             </div>
+
+            {/* Network Quality / Unstable Signal Notice on Login */}
+            {(!isOnline || (isSlow && !dismissedSlowBanner) || connectionStatus === 'slow' || connectionStatus === 'success') && !error && (
+              <div
+                className={`mb-5 p-3.5 rounded-xl border flex items-start gap-3 shadow-2xs edunova-fade-in ${
+                  !isOnline
+                    ? 'bg-rose-50/90 border-rose-200/90 text-rose-950'
+                    : connectionStatus === 'success'
+                      ? 'bg-emerald-50/90 border-emerald-200/90 text-emerald-950'
+                      : 'bg-amber-50/90 border-amber-200/90 text-amber-950'
+                }`}
+              >
+                <div
+                  className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
+                    !isOnline
+                      ? 'bg-rose-100 text-rose-600'
+                      : connectionStatus === 'success'
+                        ? 'bg-emerald-100 text-emerald-600'
+                        : 'bg-amber-100 text-amber-700'
+                  }`}
+                >
+                  {!isOnline ? <WifiOff size={15} /> : <Wifi size={15} />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="text-xs font-black tracking-tight">
+                        {!isOnline
+                          ? 'Connexion Internet interrompue'
+                          : connectionStatus === 'success'
+                            ? 'Signal réseau opérationnel'
+                            : 'Signal réseau lent ou instable'}
+                      </p>
+                      {(testedLatencyMs || latency) && isOnline && (
+                        <span className="text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-white/80 border border-black/10">
+                          {testedLatencyMs ?? latency} ms
+                        </span>
+                      )}
+                    </div>
+                    {isOnline && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDismissedSlowBanner(true);
+                          setConnectionStatus('idle');
+                        }}
+                        className="p-1 opacity-60 hover:opacity-100 rounded-md transition-opacity cursor-pointer"
+                        title="Masquer cette notification"
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] opacity-90 font-medium leading-relaxed mt-0.5">
+                    {!isOnline
+                      ? 'Vérifiez votre Wi-Fi ou vos données mobiles avant de valider vos identifiants.'
+                      : connectionStatus === 'success'
+                        ? 'La liaison avec le serveur est fluide. Vous pouvez vous connecter normalement.'
+                        : 'L’authentification peut prendre quelques secondes supplémentaires. Patientez tranquillement sans fermer la page.'}
+                  </p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={testConnection}
+                      disabled={isTestingConnection || isCheckingNet}
+                      className="inline-flex items-center gap-1.5 text-[10.5px] font-bold px-2.5 py-1 rounded-lg bg-white/90 hover:bg-white border border-black/10 text-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isTestingConnection || isCheckingNet ? (
+                        <Loader2 size={11} className="animate-spin" />
+                      ) : (
+                        <RefreshCw size={11} />
+                      )}
+                      <span>{isTestingConnection ? 'Test en cours...' : 'Tester le signal'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Maintenance Mode Banner */}
             {maintenanceMode && (
@@ -927,6 +1072,15 @@ const Login: React.FC<LoginProps> = ({
                           {AUTH_STEPS[authStep - 1].desc}
                         </p>
 
+                        {loginElapsedSec >= 4 && (
+                          <div className="p-2.5 rounded-xl bg-amber-50/95 border border-amber-200/90 flex items-start gap-2 text-[11px] text-amber-900 font-medium leading-snug">
+                            <Wifi size={14} className="text-amber-600 shrink-0 mt-0.5 animate-pulse" />
+                            <span>
+                              Signal réseau lent ({loginElapsedSec}s) — la vérification sécurisée est toujours en cours, merci de patienter.
+                            </span>
+                          </div>
+                        )}
+
                         <div className="pt-2 border-t border-blue-200/60 flex items-center justify-between text-[10px] text-blue-700 font-semibold">
                           <div className="flex items-center gap-1.5">
                             <ShieldCheck size={13} className="text-blue-600 shrink-0" />
@@ -936,7 +1090,7 @@ const Login: React.FC<LoginProps> = ({
                             type="button"
                             onClick={() => {
                               setIsSubmitting(false);
-                              setError("Connexion réinitialisée. Vous pouvez réessayer.");
+                              setError("Connexion annulée. Vous pouvez réessayer quand le signal est prêt.");
                             }}
                             className="text-blue-800 hover:text-blue-950 underline font-bold cursor-pointer"
                           >

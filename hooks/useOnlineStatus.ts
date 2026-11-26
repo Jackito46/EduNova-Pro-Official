@@ -1,11 +1,41 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { checkSupabaseConnection, isBrowserStrictlyOffline, isLocalDeploymentMode } from '../supabase';
 
+interface NetworkInfoLike extends EventTarget {
+  effectiveType?: 'slow-2g' | '2g' | '3g' | '4g';
+  downlink?: number;
+  rtt?: number;
+  saveData?: boolean;
+}
+
+function readNavigatorSlowSignal(): { isConstrained: boolean; downlinkMbps: number | null; effectiveType: string | null } {
+  if (typeof navigator === 'undefined') {
+    return { isConstrained: false, downlinkMbps: null, effectiveType: null };
+  }
+  const conn = (navigator as unknown as { connection?: NetworkInfoLike }).connection;
+  if (!conn) {
+    return { isConstrained: false, downlinkMbps: null, effectiveType: null };
+  }
+  const effectiveType = conn.effectiveType || null;
+  const downlinkMbps = typeof conn.downlink === 'number' && conn.downlink > 0 ? conn.downlink : null;
+  const rtt = typeof conn.rtt === 'number' ? conn.rtt : 0;
+  const isConstrained = Boolean(
+    conn.saveData ||
+    effectiveType === 'slow-2g' ||
+    effectiveType === '2g' ||
+    effectiveType === '3g' ||
+    (downlinkMbps !== null && downlinkMbps < 4.0) ||
+    rtt > 450
+  );
+  return { isConstrained, downlinkMbps, effectiveType };
+}
+
 export const useOnlineStatus = () => {
   const [isOnline, setIsOnline] = useState(
     isLocalDeploymentMode() ? true : (typeof navigator !== 'undefined' ? navigator.onLine : true)
   );
-  const [isSlow, setIsSlow] = useState(false);
+  const [navSignal, setNavSignal] = useState(() => readNavigatorSlowSignal());
+  const [latencySlow, setLatencySlow] = useState(false);
   const [latency, setLatency] = useState<number | null>(null);
   const [latencyHistory, setLatencyHistory] = useState<number[]>([]);
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
@@ -14,11 +44,13 @@ export const useOnlineStatus = () => {
 
   const checkActualConnection = useCallback(async () => {
     if (inFlightRef.current) return;
+    setNavSignal(readNavigatorSlowSignal());
+
     // En mode Cloud uniquement, un navigateur hors-ligne signifie aucune connexion.
     // En mode Local / LAN, on ping toujours réellement le serveur Docker local (/local-supabase).
     if (isBrowserStrictlyOffline()) {
       setIsOnline(false);
-      setIsSlow(false);
+      setLatencySlow(false);
       setLatency(null);
       setLastChecked(new Date());
       return;
@@ -37,8 +69,8 @@ export const useOnlineStatus = () => {
 
       if (connected) {
         setLatency(duration);
-        // If ping takes more than 2.5 seconds, consider it a slow/unstable connection
-        setIsSlow(duration > 2500);
+        // Au-delà de 2.2s sur le ping de santé, le signal est considéré comme lent ou instable
+        setLatencySlow(duration > 2200);
         setLatencyHistory(prev => {
           const updated = [...prev, duration];
           if (updated.length > 20) updated.shift();
@@ -46,7 +78,7 @@ export const useOnlineStatus = () => {
         });
       } else {
         setLatency(null);
-        setIsSlow(false);
+        setLatencySlow(false);
       }
     } finally {
       inFlightRef.current = false;
@@ -57,6 +89,7 @@ export const useOnlineStatus = () => {
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
+      setNavSignal(readNavigatorSlowSignal());
       void checkActualConnection();
     };
     const handleOffline = () => {
@@ -67,25 +100,35 @@ export const useOnlineStatus = () => {
         return;
       }
       setIsOnline(false);
-      setIsSlow(false);
+      setLatencySlow(false);
       setLatency(null);
       setLastChecked(new Date());
     };
     const handleLiveNetworkEvent = (e: Event) => {
-      const detail = (e as CustomEvent<{ online: boolean; latencyMs?: number }>)?.detail;
+      const detail = (e as CustomEvent<{ online: boolean; latencyMs?: number; reason?: string }>)?.detail;
       if (!detail) return;
       setLastChecked(new Date());
       if (detail.online) {
         setIsOnline(true);
         if (typeof detail.latencyMs === 'number') {
           setLatency(detail.latencyMs);
-          setIsSlow(detail.latencyMs > 3000);
+          setLatencySlow(detail.latencyMs > 2500 || detail.reason === 'slow-timeout');
+        } else if (detail.reason === 'slow-timeout') {
+          setLatencySlow(true);
         }
       } else {
         setIsOnline(false);
-        setIsSlow(true);
+        setLatencySlow(true);
       }
     };
+
+    const conn = typeof navigator !== 'undefined'
+      ? (navigator as unknown as { connection?: NetworkInfoLike }).connection
+      : undefined;
+    const handleConnectionChange = () => {
+      setNavSignal(readNavigatorSlowSignal());
+    };
+    conn?.addEventListener?.('change', handleConnectionChange);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -102,6 +145,7 @@ export const useOnlineStatus = () => {
     }, 45000);
 
     return () => {
+      conn?.removeEventListener?.('change', handleConnectionChange);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('edunova_network_status', handleLiveNetworkEvent);
@@ -109,5 +153,17 @@ export const useOnlineStatus = () => {
     };
   }, [checkActualConnection]);
 
-  return { isOnline, isSlow, latency, latencyHistory, lastChecked, isChecking, refreshStatus: checkActualConnection };
+  const isSlow = isOnline && (latencySlow || (!isLocalDeploymentMode() && navSignal.isConstrained));
+
+  return {
+    isOnline,
+    isSlow,
+    latency,
+    latencyHistory,
+    lastChecked,
+    isChecking,
+    downlinkMbps: navSignal.downlinkMbps,
+    effectiveType: navSignal.effectiveType,
+    refreshStatus: checkActualConnection,
+  };
 };

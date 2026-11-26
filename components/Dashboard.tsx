@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useLayoutEffect, useCallback } from 'react';
+import React, { useMemo, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { 
@@ -64,6 +64,7 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { formatStudentName, formatFullName } from '../utils/formatters';
 import { displayIdentifier, normalizeIdentifier } from '../utils/authHelpers';
 import ConnectivityBanner from './ConnectivityBanner';
+import { canCurrentUserAccessOfflineVault } from './RoleGuard';
 import { NotificationBanner } from './NotificationBanner';
 import { AutonomousAdminWarningBanner } from './AutonomousAdminWarningBanner';
 import { PayrollSensitiveNotificationListener } from './PayrollSensitiveNotificationListener';
@@ -91,6 +92,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const [academicYears, setAcademicYears] = useState<any[]>([]);
   const [selectedYearId, setSelectedYearId] = useState<string>('');
+  const activeAcademicYearRef = useRef(activeAcademicYear);
+  activeAcademicYearRef.current = activeAcademicYear;
+  const fetchInFlightRef = useRef(false);
+  const autoResolvedYearIdRef = useRef<string | null>(null);
+  const canOpenOfflineVault = canCurrentUserAccessOfflineVault(user);
   
   const roleLabels: Record<string, string> = {
     'super_admin': 'Super Administrateur',
@@ -379,11 +385,21 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     return () => clearTimeout(timer);
   }, [globalSearch, handleSearch]);
 
-  const fetchDashboardStats = useCallback(async () => {
+  const fetchDashboardStats = useCallback(async (forceRefresh = false) => {
     if (!user.school_id) {
       setLoading(false);
       return;
     }
+
+    if (!forceRefresh && autoResolvedYearIdRef.current && selectedYearId === autoResolvedYearIdRef.current) {
+      autoResolvedYearIdRef.current = null;
+      return;
+    }
+
+    if (fetchInFlightRef.current && !forceRefresh) {
+      return;
+    }
+    fetchInFlightRef.current = true;
 
     const cacheKey = `edunova_dash_cache_v2_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}`;
     const defaultCacheKey = `edunova_dash_cache_v2_${user.school_id}_default_${currentCampusId || 'all'}_${user.role}`;
@@ -482,8 +498,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         setAcademicYears(allYears);
       }
 
+      const currentActiveYear = activeAcademicYearRef.current;
       const activeYear = allYears?.find(y => y.id === selectedYearId) || 
-                         (activeAcademicYear && allYears?.find(y => y.id === activeAcademicYear.id)) ||
+                         (currentActiveYear && allYears?.find(y => y.id === currentActiveYear.id)) ||
                          allYears?.find(y => y.is_active || y.status === 'ACTIVE') || 
                          allYears?.[0];
 
@@ -492,7 +509,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         return;
       }
 
-      if (selectedYearId !== activeYear.id) {
+      if (!selectedYearId && activeYear.id) {
+        autoResolvedYearIdRef.current = activeYear.id;
+        setSelectedYearId(activeYear.id);
+      } else if (selectedYearId !== activeYear.id) {
         setSelectedYearId(activeYear.id);
       }
 
@@ -551,20 +571,32 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       let fetchedPayments = paymentsRes.data || [];
       if (paymentsRes.error) {
         console.warn("Moteur de secours pour les paiements du tableau de bord:", paymentsRes.error);
-        const fallbackPayments = await supabase.from('payments').select('*').eq('school_id', user.school_id);
-        if (fallbackPayments.data) {
-          fetchedPayments = fallbackPayments.data.filter(p => !p.academic_year_id || p.academic_year_id === activeYear.id);
-        }
+        try {
+          const fallbackPayments = await withTimeout(
+            supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, fee_type, nature, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id),
+            8000,
+            'Fallback paiements'
+          );
+          if (fallbackPayments.data) {
+            fetchedPayments = fallbackPayments.data.filter(p => !p.academic_year_id || p.academic_year_id === activeYear.id);
+          }
+        } catch {}
       }
 
       let fetchedPlans = plansRes.data || [];
       if (plansRes.error || fetchedPlans.length === 0) {
         console.warn("Moteur de secours pour les plans de frais du tableau de bord:", plansRes.error);
-        const fallbackPlans = await supabase.from('fee_plans').select('*').eq('school_id', user.school_id);
-        if (fallbackPlans.data && fallbackPlans.data.length > 0) {
-          const activePlans = fallbackPlans.data.filter(p => !p.academic_year_id || p.academic_year_id === activeYear.id);
-          fetchedPlans = activePlans.length > 0 ? activePlans : fallbackPlans.data;
-        }
+        try {
+          const fallbackPlans = await withTimeout(
+            supabase.from('fee_plans').select('*').eq('school_id', user.school_id),
+            8000,
+            'Fallback plans de frais'
+          );
+          if (fallbackPlans.data && fallbackPlans.data.length > 0) {
+            const activePlans = fallbackPlans.data.filter(p => !p.academic_year_id || p.academic_year_id === activeYear.id);
+            fetchedPlans = activePlans.length > 0 ? activePlans : fallbackPlans.data;
+          }
+        } catch {}
       }
 
       const currentExchangeRate = rateRes.data?.[0]?.rate_usd_to_htg || rateRes.data?.[0]?.rate || 132.50;
@@ -1721,9 +1753,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
       }
     } finally {
+      fetchInFlightRef.current = false;
       setLoading(false);
     }
-  }, [user.school_id, user.role, user.email, user.full_name, currentCampusId, selectedYearId, activeAcademicYear]);
+  }, [user.school_id, user.role, user.email, user.full_name, currentCampusId, selectedYearId]);
 
   useEffect(() => {
     fetchDashboardStats();
@@ -1731,8 +1764,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   // Listen to explicit retry triggers (from skeletons) and automatic online recovery
   useEffect(() => {
-    const handleRetryView = () => fetchDashboardStats();
-    const handleOnlineRecover = () => fetchDashboardStats();
+    const handleRetryView = () => fetchDashboardStats(true);
+    const handleOnlineRecover = () => fetchDashboardStats(true);
     window.addEventListener('edunova_retry_active_view', handleRetryView);
     window.addEventListener('online', handleOnlineRecover);
     return () => {
@@ -1981,7 +2014,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     return (
       <ModernDashboardSkeleton 
         title="Chargement du Tableau de Bord..."
-        subtitle={`Synchronisation sécurisée des indicateurs clés, finances, effectifs ${terminology.students.toLowerCase()} et statistiques de l'établissement...`}
+        subtitle={`Synchronisation sécurisée des indicateurs clés, finances et effectifs ${terminology.students.toLowerCase()}...`}
+        onRetry={() => fetchDashboardStats(true)}
       />
     );
   }
@@ -1991,7 +2025,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       <div className="flex h-screen items-center justify-center bg-slate-50 p-6">
         <RetryableError 
           message={error} 
-          onRetry={fetchDashboardStats}
+          onRetry={() => fetchDashboardStats(true)}
           className="max-w-md w-full"
         />
       </div>
@@ -2036,7 +2070,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       />
 
       {/* Floating Connectivity Banner (Fixed en bas à droite) */}
-      <ConnectivityBanner />
+      <ConnectivityBanner user={user} />
 
       {/* Auditeur d'alertes paie sensibles en temps réel (invisible, retourne null) */}
       <PayrollSensitiveNotificationListener user={user} />
@@ -2187,7 +2221,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
                 {/* Bouton Rafraîchir Moderne & Fluide */}
                 <button 
-                  onClick={() => fetchDashboardStats()}
+                  onClick={() => fetchDashboardStats(true)}
                   disabled={loading}
                   className="inline-flex items-center justify-center px-2.5 sm:px-3 py-2 min-h-[38px] sm:min-h-[40px] bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-indigo-200 hover:text-indigo-600 text-slate-600 rounded-xl shadow-2xs hover:shadow-lg hover:scale-105 transition-all duration-200 disabled:opacity-50 disabled:hover:scale-100 disabled:hover:shadow-none group shrink-0 active:scale-95 cursor-pointer"
                   title="Rafraîchir les données et statistiques du tableau de bord"
@@ -2220,7 +2254,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <span className="font-semibold">
                   {!isOnline
                     ? 'Mode hors-ligne : données locales affichées instantanément sans blocage.'
-                    : 'Connexion instable : affichage du dernier instantané local en attente de resynchronisation.'}
+                    : 'Signal réseau ralenti : affichage des dernières données sauvegardées en attendant la mise à jour.'}
                   {cacheMeta.updatedAt && (
                     <span className="ml-1.5 font-normal text-amber-700">
                       (Sauvegarde : {new Date(cacheMeta.updatedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })})
@@ -2231,19 +2265,21 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => fetchDashboardStats()}
+                  onClick={() => fetchDashboardStats(true)}
                   className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-amber-100/60 text-amber-900 border border-amber-300/80 rounded-lg font-bold transition-colors cursor-pointer"
                 >
                   <RefreshCcw size={12} />
                   Réessayer
                 </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/offline')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold transition-colors cursor-pointer"
-                >
-                  Coffre Hors-ligne
-                </button>
+                {canOpenOfflineVault && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/offline')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold transition-colors cursor-pointer"
+                  >
+                    Coffre Hors-ligne
+                  </button>
+                )}
               </div>
             </div>
           )}

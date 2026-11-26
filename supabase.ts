@@ -310,7 +310,7 @@ export const checkSupabaseConnection = async (): Promise<boolean> => {
   const startedAt = Date.now();
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000); // 3s timeout
+    const timeoutId = setTimeout(() => controller.abort(), 6500); // 6.5s tolerance for slow/unstable 3G/VSAT links
     
     // Use the auth health endpoint with no-cors. This is extremely fast,
     // does not require any custom headers, and completely bypasses CORS preflight (OPTIONS)
@@ -329,7 +329,7 @@ export const checkSupabaseConnection = async (): Promise<boolean> => {
     // Fallback: try the REST endpoint if auth/v1/health failed (some local setups might proxy differently)
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      const timeoutId = setTimeout(() => controller.abort(), 6500);
       
       const response = await fetch(`${supabaseUrl}/rest/v1/`, {
         method: 'GET',
@@ -578,21 +578,28 @@ if (!supabaseUrl || !supabaseUrl.startsWith('http')) {
 
 let lastNetworkFailureAt = 0;
 let lastSuccessEmitAt = 0;
+let consecutiveNetworkFailures = 0;
 
 export const isEffectivelyOffline = (): boolean => {
   if (isBrowserStrictlyOffline()) {
     return true;
   }
-  return lastNetworkFailureAt > 0 && (Date.now() - lastNetworkFailureAt) < 15000;
+  return (
+    consecutiveNetworkFailures >= 2 &&
+    lastNetworkFailureAt > 0 &&
+    Date.now() - lastNetworkFailureAt < 15000
+  );
 };
 
 export const clearNetworkFailureWindow = (): void => {
   lastNetworkFailureAt = 0;
+  consecutiveNetworkFailures = 0;
 };
 
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     lastNetworkFailureAt = 0;
+    consecutiveNetworkFailures = 0;
   });
 }
 
@@ -601,10 +608,17 @@ export const emitNetworkStatus = (detail: { online: boolean; latencyMs?: number;
   try {
     if (!detail.online) {
       lastNetworkFailureAt = Date.now();
+      consecutiveNetworkFailures += 1;
+    } else if (detail.reason === 'slow-timeout') {
+      // Un seul délai dépassé signale un réseau lent/instable sans déclarer le poste hors-ligne
+      lastNetworkFailureAt = Date.now();
+      consecutiveNetworkFailures += 1;
     } else {
       const now = Date.now();
-      // Throttle healthy status events unless recovering from a recent failure
-      if (lastNetworkFailureAt === 0 && now - lastSuccessEmitAt < 5000) {
+      consecutiveNetworkFailures = 0;
+      // Throttle healthy status events unless recovering from a recent failure or slow latency
+      const isSlowLatency = typeof detail.latencyMs === 'number' && detail.latencyMs > 2800;
+      if (lastNetworkFailureAt === 0 && !isSlowLatency && now - lastSuccessEmitAt < 5000) {
         return;
       }
       if (lastNetworkFailureAt > 0) {
@@ -678,8 +692,8 @@ const safeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
   const isIdempotent = method === 'GET' || method === 'HEAD';
   const isHeavyEndpoint = urlStr.includes('/storage/v1/') || urlStr.includes('/functions/v1/') || urlStr.includes('/rpc/');
   const recentlyUnstable = lastNetworkFailureAt > 0 && (Date.now() - lastNetworkFailureAt) < 15000;
-  const timeoutMs = isHeavyEndpoint ? 12000 : (recentlyUnstable ? 3500 : 7000);
-  const maxRetries = isIdempotent && !recentlyUnstable ? 1 : 0;
+  const timeoutMs = isHeavyEndpoint ? 18000 : (recentlyUnstable ? 8500 : 12000);
+  const maxRetries = isIdempotent ? 1 : 0;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (init?.signal?.aborted) {
@@ -723,18 +737,29 @@ const safeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
         err?.name === 'TypeError' ||
         Boolean(err?.message && err.message.toLowerCase().includes('fetch'));
 
-      // Retry ONLY once on fast idempotent glitches (< 2.2s); never chain two full timeouts together
-      if (isNetworkError && attempt < maxRetries && elapsed < 2200 && !isBrowserStrictlyOffline()) {
-        await new Promise(r => setTimeout(r, 300));
+      // Retry once on idempotent micro-glitches (< 4.5s) to absorb unstable signal drops
+      if (isNetworkError && attempt < maxRetries && elapsed < 4500 && !isBrowserStrictlyOffline()) {
+        await new Promise(r => setTimeout(r, 400));
         continue;
       }
 
       if (isNetworkError) {
-        emitNetworkStatus({ online: false, latencyMs: elapsed, reason: err?.name === 'AbortError' ? 'timeout' : 'fetch-error' });
+        const isSingleTimeoutWhileOnline =
+          err?.name === 'AbortError' &&
+          consecutiveNetworkFailures === 0 &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine !== false;
+        emitNetworkStatus({
+          online: isSingleTimeoutWhileOnline,
+          latencyMs: elapsed,
+          reason: isSingleTimeoutWhileOnline
+            ? 'slow-timeout'
+            : (err?.name === 'AbortError' ? 'timeout' : 'fetch-error')
+        });
         return new Response(JSON.stringify({
           message: err?.name === 'AbortError'
-            ? "Erreur réseau: Délai d'attente dépassé (connexion instable)."
-            : "Erreur réseau: Impossible de contacter le serveur de base de données.",
+            ? "Signal réseau trop lent : le serveur met du temps à répondre. Veuillez patienter ou réessayer."
+            : "Connexion instable : impossible de joindre le serveur pour le moment.",
           code: "NETWORK_ERROR"
         }), {
           status: 503,
