@@ -63,7 +63,6 @@ import { ConnectionRetryFallback as RetryableError } from './ConnectionRetryFall
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { formatStudentName, formatFullName } from '../utils/formatters';
 import { displayIdentifier, normalizeIdentifier } from '../utils/authHelpers';
-import ConnectivityBanner from './ConnectivityBanner';
 import { canCurrentUserAccessOfflineVault } from './RoleGuard';
 import { NotificationBanner } from './NotificationBanner';
 import { AutonomousAdminWarningBanner } from './AutonomousAdminWarningBanner';
@@ -2068,9 +2067,6 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         schoolName={schoolInfo.name}
         terminology={terminology}
       />
-
-      {/* Floating Connectivity Banner (Fixed en bas à droite) */}
-      <ConnectivityBanner user={user} />
 
       {/* Auditeur d'alertes paie sensibles en temps réel (invisible, retourne null) */}
       <PayrollSensitiveNotificationListener user={user} />

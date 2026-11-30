@@ -11,6 +11,7 @@ import {
   Activity,
   CloudUpload,
   AlertTriangle,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -51,7 +52,8 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
   );
   const { isOnline, isSlow, latency, lastChecked, isChecking, refreshStatus } = useOnlineStatus();
   const { isLightMode, manualPref, setManualMode } = useAdaptiveLightMode();
-  const [isMinimized, setIsMinimized] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(true);
+  const [dismissedNonCritical, setDismissedNonCritical] = useState(false);
   const [syncSummary, setSyncSummary] = useState<OfflineSyncSummary>(EMPTY_SUMMARY);
   const [manualSyncing, setManualSyncing] = useState(false);
 
@@ -64,9 +66,19 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
 
   const hasQueueAlerts =
     syncSummary.pendingCount > 0 || syncSummary.conflictCount > 0 || syncSummary.failedCount > 0;
+  const isCriticalConnectivity =
+    !isOnline || syncSummary.conflictCount > 0 || syncSummary.failedCount > 0;
 
-  // Masquer uniquement si connexion normale, mode standard et aucune opération hors-ligne en attente/conflit
-  if (isOnline && !isSlow && !isLightMode && !hasQueueAlerts) {
+  useEffect(() => {
+    if (isCriticalConnectivity) {
+      setDismissedNonCritical(false);
+      setIsMinimized(false);
+    }
+  }, [isCriticalConnectivity]);
+
+  // Masquer si connexion normale, mode standard et aucune opération hors-ligne en attente/conflit,
+  // ou si l'utilisateur a fermé l'alerte non critique pour cette session.
+  if ((isOnline && !isSlow && !isLightMode && !hasQueueAlerts) || (!isCriticalConnectivity && !hasQueueAlerts && dismissedNonCritical)) {
     return null;
   }
 
@@ -200,8 +212,21 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 text-[10px] text-slate-400 pl-1 border-l border-white/10">
+          <div className="flex items-center gap-1 text-[10px] text-slate-400 pl-1 border-l border-white/10">
             <Maximize2 size={11} className="group-hover:text-white transition-colors" />
+            {isOnline && !hasQueueAlerts && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDismissedNonCritical(true);
+                }}
+                className="p-0.5 text-slate-400 hover:text-white rounded transition-colors cursor-pointer"
+                title="Masquer cet indicateur"
+              >
+                <X size={11} />
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -286,14 +311,26 @@ const ConnectivityBanner: React.FC<ConnectivityBannerProps> = ({ user }) => {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsMinimized(true)}
-                className="text-slate-400 hover:text-white p-1 hover:bg-white/10 rounded-md transition-colors shrink-0"
-                title="Réduire l'indicateur"
-              >
-                <Minimize2 size={14} />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsMinimized(true)}
+                  className="text-slate-400 hover:text-white p-1 hover:bg-white/10 rounded-md transition-colors cursor-pointer"
+                  title="Réduire l'indicateur"
+                >
+                  <Minimize2 size={14} />
+                </button>
+                {isOnline && !hasQueueAlerts && (
+                  <button
+                    type="button"
+                    onClick={() => setDismissedNonCritical(true)}
+                    className="text-slate-400 hover:text-white p-1 hover:bg-white/10 rounded-md transition-colors cursor-pointer"
+                    title="Masquer cet indicateur"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">

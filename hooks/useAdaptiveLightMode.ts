@@ -82,9 +82,9 @@ export function useAdaptiveLightMode(): AdaptiveLightModeState {
     Boolean(netInfo.saveData) ||
     netInfo.effectiveType === 'slow-2g' ||
     netInfo.effectiveType === '2g' ||
-    (netInfo.effectiveType === '3g' && (netInfo.rtt ?? 0) > 600) ||
+    (netInfo.effectiveType === '3g' && (netInfo.rtt ?? 0) > 1000) ||
     isSlow ||
-    (latency !== null && latency > 2000);
+    (latency !== null && latency > 4800);
 
   const isLightMode =
     manualPref === 'on' ? true : manualPref === 'off' ? false : !isOnline || autoTriggered;

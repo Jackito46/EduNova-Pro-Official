@@ -19,13 +19,14 @@ function readNavigatorSlowSignal(): { isConstrained: boolean; downlinkMbps: numb
   const effectiveType = conn.effectiveType || null;
   const downlinkMbps = typeof conn.downlink === 'number' && conn.downlink > 0 ? conn.downlink : null;
   const rtt = typeof conn.rtt === 'number' ? conn.rtt : 0;
+  // Ne pas déclencher de faux positif sur un Wi-Fi / 4G normal (ex: 12 Mbps avec RTT Chrome estimé à 450-800ms)
   const isConstrained = Boolean(
     conn.saveData ||
     effectiveType === 'slow-2g' ||
     effectiveType === '2g' ||
-    effectiveType === '3g' ||
-    (downlinkMbps !== null && downlinkMbps < 4.0) ||
-    rtt > 450
+    (effectiveType === '3g' && rtt > 900) ||
+    (downlinkMbps !== null && downlinkMbps < 1.5) ||
+    rtt > 1200
   );
   return { isConstrained, downlinkMbps, effectiveType };
 }
@@ -41,6 +42,7 @@ export const useOnlineStatus = () => {
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const inFlightRef = useRef(false);
+  const consecutiveSlowChecksRef = useRef(0);
 
   const checkActualConnection = useCallback(async () => {
     if (inFlightRef.current) return;
@@ -51,6 +53,7 @@ export const useOnlineStatus = () => {
     if (isBrowserStrictlyOffline()) {
       setIsOnline(false);
       setLatencySlow(false);
+      consecutiveSlowChecksRef.current = 0;
       setLatency(null);
       setLastChecked(new Date());
       return;
@@ -69,8 +72,18 @@ export const useOnlineStatus = () => {
 
       if (connected) {
         setLatency(duration);
-        // Au-delà de 2.2s sur le ping de santé, le signal est considéré comme lent ou instable
-        setLatencySlow(duration > 2200);
+        // Tolérance internationale (Cloud) : un premier handshake TLS de 2-3.5s sur 12 Mbps est normal.
+        // On signale un signal lent uniquement si latence > 4.5s ou 2 mesures consécutives > 3.5s.
+        if (duration > 4500) {
+          consecutiveSlowChecksRef.current += 1;
+          setLatencySlow(true);
+        } else if (duration > 3500) {
+          consecutiveSlowChecksRef.current += 1;
+          setLatencySlow(consecutiveSlowChecksRef.current >= 2);
+        } else {
+          consecutiveSlowChecksRef.current = 0;
+          setLatencySlow(false);
+        }
         setLatencyHistory(prev => {
           const updated = [...prev, duration];
           if (updated.length > 20) updated.shift();
@@ -79,6 +92,7 @@ export const useOnlineStatus = () => {
       } else {
         setLatency(null);
         setLatencySlow(false);
+        consecutiveSlowChecksRef.current = 0;
       }
     } finally {
       inFlightRef.current = false;
@@ -101,6 +115,7 @@ export const useOnlineStatus = () => {
       }
       setIsOnline(false);
       setLatencySlow(false);
+      consecutiveSlowChecksRef.current = 0;
       setLatency(null);
       setLastChecked(new Date());
     };
@@ -110,11 +125,18 @@ export const useOnlineStatus = () => {
       setLastChecked(new Date());
       if (detail.online) {
         setIsOnline(true);
-        if (typeof detail.latencyMs === 'number') {
-          setLatency(detail.latencyMs);
-          setLatencySlow(detail.latencyMs > 2500 || detail.reason === 'slow-timeout');
-        } else if (detail.reason === 'slow-timeout') {
+        if (detail.reason === 'slow-timeout') {
+          consecutiveSlowChecksRef.current += 1;
           setLatencySlow(true);
+        } else if (typeof detail.latencyMs === 'number') {
+          setLatency(detail.latencyMs);
+          if (detail.latencyMs > 4500) {
+            consecutiveSlowChecksRef.current += 1;
+            setLatencySlow(true);
+          } else if (detail.latencyMs <= 3200) {
+            consecutiveSlowChecksRef.current = 0;
+            setLatencySlow(false);
+          }
         }
       } else {
         setIsOnline(false);
@@ -134,8 +156,10 @@ export const useOnlineStatus = () => {
     window.addEventListener('offline', handleOffline);
     window.addEventListener('edunova_network_status', handleLiveNetworkEvent);
 
-    // Initial check
-    void checkActualConnection();
+    // Différer le ping initial de 2.5s afin d'éviter la congestion TLS du chargement initial de la page
+    const initialPingTimer = setTimeout(() => {
+      void checkActualConnection();
+    }, 2500);
 
     // Periodic check every 45 seconds when tab is visible
     const interval = setInterval(() => {
@@ -145,6 +169,7 @@ export const useOnlineStatus = () => {
     }, 45000);
 
     return () => {
+      clearTimeout(initialPingTimer);
       conn?.removeEventListener?.('change', handleConnectionChange);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);

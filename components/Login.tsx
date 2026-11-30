@@ -93,6 +93,18 @@ const Login: React.FC<LoginProps> = ({
            lower.includes('offline');
   };
 
+  const dismissLoginNetworkToasts = () => {
+    toast.dismiss('edunova-login-slow-signal');
+    toast.dismiss('edunova-login-network-banner');
+    toast.dismiss('login-test-conn');
+  };
+
+  useEffect(() => {
+    return () => {
+      dismissLoginNetworkToasts();
+    };
+  }, []);
+
   useEffect(() => {
     let stepInterval: NodeJS.Timeout;
     let elapsedInterval: NodeJS.Timeout;
@@ -110,6 +122,7 @@ const Login: React.FC<LoginProps> = ({
       setAuthStep(1);
       setLoginElapsedSec(0);
       slowLoginToastShownRef.current = false;
+      toast.dismiss('edunova-login-slow-signal');
     }
     return () => {
       clearInterval(stepInterval);
@@ -118,12 +131,12 @@ const Login: React.FC<LoginProps> = ({
   }, [isSubmitting]);
 
   useEffect(() => {
-    if (isSubmitting && loginElapsedSec >= 4 && !slowLoginToastShownRef.current) {
+    if (isSubmitting && loginElapsedSec >= 7 && !slowLoginToastShownRef.current) {
       slowLoginToastShownRef.current = true;
       toast.info('Signal réseau lent ou instable détecté', {
         id: 'edunova-login-slow-signal',
         description: 'La connexion sécurisée est toujours en cours, merci de patienter quelques secondes...',
-        duration: 6000,
+        duration: 4500,
       });
     }
   }, [isSubmitting, loginElapsedSec]);
@@ -135,14 +148,10 @@ const Login: React.FC<LoginProps> = ({
         description: 'Vérifiez votre Wi-Fi ou vos données mobiles avant de vous connecter.',
         duration: 5500,
       });
-    } else if (isSlow && !dismissedSlowBanner) {
-      toast.info('Signal réseau faible ou instable', {
-        id: 'edunova-login-network-banner',
-        description: 'L’accès reste disponible ; la connexion peut prendre quelques secondes supplémentaires.',
-        duration: 5000,
-      });
+    } else {
+      toast.dismiss('edunova-login-network-banner');
     }
-  }, [isOnline, isSlow, dismissedSlowBanner]);
+  }, [isOnline]);
 
   React.useEffect(() => {
     try {
@@ -230,7 +239,7 @@ const Login: React.FC<LoginProps> = ({
         id: 'login-test-conn',
         description: 'Vérifiez votre accès réseau ou réessayez dans quelques secondes.',
       });
-    } else if (elapsed > 2200) {
+    } else if (elapsed > 4500) {
       setConnectionStatus('slow');
       setError(null);
       toast.warning(`Signal lent détecté (${elapsed} ms)`, {
@@ -440,6 +449,17 @@ const Login: React.FC<LoginProps> = ({
       })();
 
       if (authData.user) {
+        const meta = authData.user.user_metadata || {};
+        const metaSchoolId = meta.school_id;
+        const metaIsSuper = Boolean(meta.is_super_admin || meta.role === 'SUPER_ADMIN' || targetEmail.toLowerCase().includes('jackito'));
+        const preloadedSchoolPromise = (metaSchoolId && !metaIsSuper)
+          ? supabase
+              .from('schools')
+              .select('status')
+              .eq('id', metaSchoolId)
+              .single()
+          : null;
+
         let profileTimeoutId: NodeJS.Timeout;
         const profilePromise = supabase
           .from('profiles')
@@ -526,15 +546,17 @@ const Login: React.FC<LoginProps> = ({
           throw new Error("La plateforme EduNova Pro est actuellement en cours de maintenance. Seuls les Super Administrateurs ont accès.");
         }
 
-        // Check school status if not super admin with quick 3s timeout guard
+        // Check school status if not super admin with quick 3s timeout guard (reuses parallel fetch if available)
         if (finalProfile.school_id && finalProfile.role !== 'SUPER_ADMIN' && !finalProfile.is_super_admin) {
           try {
             let schoolTimeoutId: NodeJS.Timeout;
-            const schoolPromise = supabase
-              .from('schools')
-              .select('status')
-              .eq('id', finalProfile.school_id)
-              .single();
+            const schoolPromise = (preloadedSchoolPromise && finalProfile.school_id === metaSchoolId)
+              ? preloadedSchoolPromise
+              : supabase
+                  .from('schools')
+                  .select('status')
+                  .eq('id', finalProfile.school_id)
+                  .single();
             const schoolTimeout = new Promise<any>((_, reject) => 
               schoolTimeoutId = setTimeout(() => reject(new Error("school check timeout")), 3000)
             );
@@ -586,6 +608,8 @@ const Login: React.FC<LoginProps> = ({
           }
         })();
 
+        // Purge any slow-network login toast before switching to authenticated shell
+        dismissLoginNetworkToasts();
         // Instant UI transition
         onLogin(finalProfile);
       }
@@ -1072,7 +1096,7 @@ const Login: React.FC<LoginProps> = ({
                           {AUTH_STEPS[authStep - 1].desc}
                         </p>
 
-                        {loginElapsedSec >= 4 && (
+                        {loginElapsedSec >= 6 && (
                           <div className="p-2.5 rounded-xl bg-amber-50/95 border border-amber-200/90 flex items-start gap-2 text-[11px] text-amber-900 font-medium leading-snug">
                             <Wifi size={14} className="text-amber-600 shrink-0 mt-0.5 animate-pulse" />
                             <span>

@@ -616,8 +616,8 @@ export const emitNetworkStatus = (detail: { online: boolean; latencyMs?: number;
     } else {
       const now = Date.now();
       consecutiveNetworkFailures = 0;
-      // Throttle healthy status events unless recovering from a recent failure or slow latency
-      const isSlowLatency = typeof detail.latencyMs === 'number' && detail.latencyMs > 2800;
+      // Throttle healthy status events unless recovering from a recent failure or genuinely slow latency (>4.5s)
+      const isSlowLatency = typeof detail.latencyMs === 'number' && detail.latencyMs > 4500;
       if (lastNetworkFailureAt === 0 && !isSlowLatency && now - lastSuccessEmitAt < 5000) {
         return;
       }

@@ -1256,6 +1256,9 @@ const App: React.FC = () => {
               <HashRouter>
                 <Login
                   onLogin={(u) => {
+                    toast.dismiss('edunova-login-slow-signal');
+                    toast.dismiss('edunova-login-network-banner');
+                    toast.dismiss('login-test-conn');
                     try { window.sessionStorage.removeItem('edunova_login_in_progress'); } catch(e){}
                     void safePreloadModule(loadAuthenticatedShell);
                     if (window.location.hash !== '#/') {
