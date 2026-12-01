@@ -276,21 +276,37 @@ export class MobilePaymentRouterService {
 
     // 3. ROUTAGE MONCASH DIRECT
     try {
+      const token = (await supabase.auth.getSession()).data?.session?.access_token;
       const res = await fetch('/api/moncash/create-payment', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({
           amount: params.amount,
           orderId: effectiveOrderId,
           schoolId: params.schoolId,
+          studentId: params.studentId,
+          feeType: params.feeType || 'SCOLARITE',
           payerPhone: params.payerPhone || params.customerPhone,
           description: params.description || `Paiement ${params.feeType || 'Scolarité'} - ${params.studentName || params.customerName}`
         })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.redirect_url) {
+        return {
+          success: false,
+          gateway: 'moncash',
+          operator: 'moncash',
+          orderId: effectiveOrderId,
+          error: data.error || data.message || `Échec d’initialisation Digicel MonCash (${res.status})`
+        };
+      }
+
       return {
-        success: Boolean(data.redirect_url || res.ok),
+        success: true,
         gateway: 'moncash',
         operator: 'moncash',
         orderId: effectiveOrderId,

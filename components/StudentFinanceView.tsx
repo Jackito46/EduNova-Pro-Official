@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import { UserProfile } from '../types';
 import { useStudent } from '../hooks/useStudent';
 import { supabase } from '../supabase';
@@ -36,6 +37,7 @@ interface StudentFinanceViewProps {
 }
 
 export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) => {
+  const location = useLocation();
   const { school, terminology } = useSchool();
   const isMultiCurrency = Boolean(school?.global_settings?.multi_currency_enabled);
   const { studentData, activeYear, loading: studentLoading } = useStudent(user);
@@ -167,31 +169,53 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
     const handleUrlPaymentReturn = async () => {
       const hash = window.location.hash || '';
       const search = window.location.search || '';
-      const fullUrl = hash + search;
+      const routerSearch = location.search || '';
+      const fullUrl = `${hash}${search}${routerSearch}`;
+
+      if (fullUrl.includes('payment=cancel')) {
+        setShowWalletTopUpModal(false);
+        toast.info('Paiement mobile annulé.');
+        window.history.replaceState({}, document.title, window.location.pathname + '#/mon-economat');
+        return;
+      }
 
       if (fullUrl.includes('payment=success')) {
-        const queryPart = hash.includes('?') ? hash.split('?')[1] : search.replace(/^\?/, '');
+        const queryPart = routerSearch
+          ? routerSearch.replace(/^\?/, '')
+          : hash.includes('?')
+            ? hash.split('?')[1]
+            : search.replace(/^\?/, '');
         const params = new URLSearchParams(queryPart);
         const ref = params.get('ref') || params.get('order_id') || params.get('transaction_id');
         const amount = Number(params.get('amount')) || 100;
         const rawOperator = (params.get('operator') || 'moncash').toLowerCase();
         const operatorLabel = rawOperator.includes('natcash') ? 'Natcom NatCash' : 'Digicel MonCash';
 
-        if (ref) {
-          toast.loading(`Confirmation de votre dépôt Tranzak (${operatorLabel}) en cours...`, { id: 'trz-confirm' });
+        if (ref && studentData?.id) {
+          setShowWalletTopUpModal(false);
+          toast.loading(`Vérification de votre dépôt (${operatorLabel}) en cours...`, { id: 'trz-confirm' });
           try {
+            const session = (await supabase.auth.getSession()).data?.session;
+            const token = session?.access_token;
             const res = await fetch(`/api/tranzak/verify-payment/${encodeURIComponent(ref)}`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+              },
               body: JSON.stringify({
                 school_id: school?.id || studentData?.school_id || user.school_id,
                 student_id: studentData?.id,
                 amount: amount
               })
             });
-            await res.json().catch(() => ({}));
+            const verifyData = await res.json().catch(() => ({}));
 
-            let finalBal = walletBalance + amount;
+            if (!res.ok || !verifyData?.success || !verifyData?.is_completed) {
+              toast.warning(verifyData?.error || 'Paiement non confirmé par la passerelle.', { id: 'trz-confirm' });
+              return;
+            }
+
             if (studentData?.id) {
               const { data: st } = await supabase
                 .from('students')
@@ -199,7 +223,6 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
                 .eq('id', studentData.id)
                 .maybeSingle();
               if (st?.wallet_balance_htg !== undefined) {
-                finalBal = st.wallet_balance_htg;
                 setWalletBalance(st.wallet_balance_htg);
               }
               const { data: pList } = await supabase
@@ -209,8 +232,8 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
                 .order('created_at', { ascending: false });
               if (pList) setPayments(pList);
 
-              // Envoi automatique du SMS de confirmation au parent
-              if (studentData.parent_phone) {
+              // Envoi automatique du SMS de confirmation au parent uniquement si nouveau crédit confirmé
+              if (!verifyData.already_credited && studentData.parent_phone) {
                 sendPaymentConfirmationSms({
                   schoolId: school?.id || studentData.school_id || user.school_id,
                   studentId: studentData.id,
@@ -229,7 +252,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
               }
             }
 
-            toast.success(`Dépôt Tranzak ${operatorLabel} validé ! +${amount.toLocaleString()} HTG crédités au portefeuille de ${studentData?.first_name || 'l\'élève'}.`, { id: 'trz-confirm' });
+            toast.success(`Dépôt ${operatorLabel} validé ! +${amount.toLocaleString()} HTG crédités au portefeuille de ${studentData?.first_name || 'l\'élève'}.`, { id: 'trz-confirm' });
           } catch (e) {
             toast.dismiss('trz-confirm');
           } finally {
@@ -240,7 +263,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
     };
 
     handleUrlPaymentReturn();
-  }, [studentData?.id, studentData?.first_name, studentData?.last_name, studentData?.parent_phone, studentData?.parent_name, studentData?.class_name, school?.id, school?.name, user.school_id, walletBalance]);
+  }, [location.pathname, location.search, studentData?.id, studentData?.first_name, studentData?.last_name, studentData?.parent_phone, studentData?.parent_name, studentData?.class_name, school?.id, school?.name, user.school_id]);
 
   useEffect(() => {
     const fetchFinances = async () => {

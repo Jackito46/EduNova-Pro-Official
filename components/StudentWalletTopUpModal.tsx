@@ -31,6 +31,7 @@ import { supabase } from '../supabase';
 import { useSchool } from '../contexts/SchoolContext';
 import { getTerminology } from '../lib/terminology';
 import { TranzakService } from '../services/tranzakService';
+import { MobilePaymentRouterService } from '../services/mobilePaymentRouterService';
 import { sendPaymentConfirmationSms } from '../services/paymentSmsService';
 import { getAllowedWalletOperators } from '../src/lib/paymentMethods';
 
@@ -152,8 +153,6 @@ export const StudentWalletTopUpModal: React.FC<StudentWalletTopUpModalProps> = (
   const [smsSentSuccess, setSmsSentSuccess] = useState<boolean>(false);
   const [isSendingSms, setIsSendingSms] = useState<boolean>(false);
 
-  if (!isOpen) return null;
-
   const effectiveAmount = isCustom ? (parseFloat(customAmount) || 0) : selectedAmount;
   const currentBalance = student.wallet_balance_htg || 0;
   const projectedBalance = currentBalance + effectiveAmount;
@@ -168,6 +167,29 @@ export const StudentWalletTopUpModal: React.FC<StudentWalletTopUpModalProps> = (
   const operatorBrandName = isMonCash ? 'Digicel MonCash' : 'Natcom NatCash';
   const operatorThemeColor = isMonCash ? '#D91B24' : '#005BAC';
   const operatorBgLight = isMonCash ? 'bg-red-50 border-red-200' : 'bg-blue-50 border-blue-200';
+
+  const isValidExternalCheckoutUrl = (rawUrl?: string): boolean => {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    try {
+      const parsed = new URL(rawUrl, window.location.href);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      if (parsed.origin === window.location.origin) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentStep('AMOUNT_SETUP');
+      setError(null);
+      setIsSubmitting(false);
+      setTranzakPaymentUrl('');
+      setTranzakReference('');
+      setTranzakTransactionId('');
+    }
+  }, [isOpen]);
 
   // Envoi automatique ou manuel du SMS de confirmation au parent
   const handleSendConfirmationSms = async (targetRef: string, newBal: number) => {
@@ -272,13 +294,13 @@ export const StudentWalletTopUpModal: React.FC<StudentWalletTopUpModalProps> = (
     }
   };
 
-  // 1. LANCEMENT DU PAIEMENT (SOIT PAGE UNIQUE SOIT GUICHET INTÉGRÉ)
+  // 1. LANCEMENT DU PAIEMENT (PAGE UNIQUE EXTERNE OU GUICHET DIRECT)
   const handleProceedToPayment = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError(null);
 
     if (effectiveAmount < 20) {
-      setError('Le montant minimum requis par Tranzak pour MonCash/NatCash est de 20 HTG.');
+      setError('Le montant minimum requis pour MonCash/NatCash est de 20 HTG.');
       return;
     }
 
@@ -287,8 +309,7 @@ export const StudentWalletTopUpModal: React.FC<StudentWalletTopUpModalProps> = (
       const studentFullName = `${student.first_name || ''} ${student.last_name || ''}`.trim();
       const orderRef = `TRZ-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`;
 
-      // Création de la transaction officielle auprès de l'API Tranzak (MonCash ou NatCash)
-      const res = await TranzakService.createPayment({
+      const res = await MobilePaymentRouterService.dispatchPayment({
         schoolId: effectiveSchoolId || '',
         studentId: student.id,
         studentName: studentFullName,
@@ -297,57 +318,50 @@ export const StudentWalletTopUpModal: React.FC<StudentWalletTopUpModalProps> = (
         operator: operator,
         customerName: studentFullName,
         customerPhone: finalPhone ? `509${finalPhone}` : undefined,
-        reference: orderRef,
+        orderId: orderRef,
         description: `Recharge Portefeuille ${operatorBrandName} - ${studentFullName}`,
-        feeType: 'CREDIT_PORTEFEUILLE',
-        mode: paymentMode
+        feeType: 'CREDIT_PORTEFEUILLE'
       });
 
-      if (res.success) {
-        const txId = String(res.transaction_id || orderRef);
-        setTranzakTransactionId(txId);
-        setTranzakReference(res.reference || orderRef);
-        setTranzakPaymentUrl(res.payment_url || '');
-
-        // Mémoriser la référence pour la synchronisation automatique immédiate au retour
-        try {
-          localStorage.setItem('edunova_pending_tranzak_payment_ref', res.reference || orderRef);
-        } catch (e) {}
-
-        if (paymentMode === 'live' && res.payment_url) {
-          if (operator === 'natcash') {
-            // Le serveur web externe merchantpay.natcom.com.ht a un problème d'API (400 init-data / chargement infini)
-            // On bascule directement sur le Guichet Direct Sécurisé In-App pour éviter tout blocage du parent !
-            setCurrentStep('INTEGRATED_GATEWAY');
-            setShowPin(true);
-            toast.info("Guichet Direct NatCash activé (évite les lenteurs du portail web Natcom).");
-          } else if (checkoutExperience === 'same_window') {
-            // MODE PAGE UNIQUE DIGICEL MONCASH (100% Fonctionnel & Certifié) :
-            setCurrentStep('REDIRECTING_GATEWAY');
-            setTimeout(() => {
-              window.location.href = res.payment_url!;
-            }, 1200);
-            return;
-          } else {
-            // Mode intégré dans le modal
-            setCurrentStep('INTEGRATED_GATEWAY');
-            toast.info(`Passerelle ${operatorBrandName} ouverte. Vérifiez votre téléphone pour l'OTP.`);
-          }
-        } else {
-          // Mode Sandbox Test
-          setCurrentStep('INTEGRATED_GATEWAY');
-          setShowPin(true);
-          toast.info(`Session Tranzak Sandbox active (Tx: ${txId}).`);
-        }
-      } else {
-        throw new Error(res.error || "Impossible d'initialiser la passerelle Tranzak");
+      if (!res.success) {
+        const errMsg = res.error || "Impossible d'initialiser la passerelle de paiement mobile.";
+        setError(errMsg);
+        toast.error(errMsg);
+        return;
       }
+
+      const txId = String(res.transactionId || res.orderId || orderRef);
+      const targetUrl = res.paymentUrl || res.redirectUrl || '';
+      setTranzakTransactionId(txId);
+      setTranzakReference(res.orderId || orderRef);
+      setTranzakPaymentUrl(targetUrl);
+
+      try {
+        localStorage.setItem('edunova_pending_tranzak_payment_ref', res.orderId || orderRef);
+      } catch (storageErr) {}
+
+      if (operator === 'natcash' && res.gateway === 'tranzak') {
+        setCurrentStep('INTEGRATED_GATEWAY');
+        setShowPin(true);
+        toast.info("Guichet Direct NatCash activé (évite les lenteurs du portail web Natcom).");
+        return;
+      }
+
+      if (paymentMode === 'live' && isValidExternalCheckoutUrl(targetUrl) && !res.is_simulated) {
+        setCurrentStep('REDIRECTING_GATEWAY');
+        window.setTimeout(() => {
+          window.location.assign(targetUrl);
+        }, 650);
+        return;
+      }
+
+      const urlError = "La passerelle n’a pas fourni d’adresse de paiement externe valide. Vérifiez l’activation du compte marchand auprès de l’administration.";
+      setError(urlError);
+      toast.error(urlError);
     } catch (err: any) {
-      console.warn('Notice Tranzak initialisation:', err.message);
-      const fallbackTx = `TRZ-${Date.now().toString().slice(-6)}`;
-      setTranzakTransactionId(fallbackTx);
-      setTranzakReference(fallbackTx);
-      setCurrentStep('INTEGRATED_GATEWAY');
+      const errMsg = err?.message || "Impossible de joindre le serveur de paiement. Veuillez réessayer.";
+      setError(errMsg);
+      toast.error(errMsg);
     } finally {
       setIsSubmitting(false);
     }
@@ -521,6 +535,8 @@ _Ce crédit est disponible immédiatement à la cantine, à l'économat et pour 
     }
   };
 
+  if (!isOpen) return null;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-200">
       <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[95vh]">
@@ -607,16 +623,26 @@ _Ce crédit est disponible immédiatement à la cantine, à l'économat et pour 
                 </div>
               </div>
 
-              <div className="pt-2">
-                <a
-                  href={tranzakPaymentUrl}
-                  className={`inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-black text-xs uppercase tracking-wider shadow-md transition-all ${
-                    isMonCash ? 'bg-[#D91B24] hover:bg-red-700' : 'bg-[#005BAC] hover:bg-blue-700'
-                  }`}
+              <div className="pt-2 flex flex-col items-center gap-2.5">
+                {isValidExternalCheckoutUrl(tranzakPaymentUrl) && (
+                  <a
+                    href={tranzakPaymentUrl}
+                    rel="noopener noreferrer"
+                    className={`inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-black text-xs uppercase tracking-wider shadow-md transition-all ${
+                      isMonCash ? 'bg-[#D91B24] hover:bg-red-700' : 'bg-[#005BAC] hover:bg-blue-700'
+                    }`}
+                  >
+                    <span>Continuer immédiatement vers le guichet</span>
+                    <ArrowRight size={14} />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep('AMOUNT_SETUP')}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800 underline cursor-pointer"
                 >
-                  <span>Continuer immédiatement vers le guichet</span>
-                  <ArrowRight size={14} />
-                </a>
+                  ← Annuler et revenir à la saisie
+                </button>
               </div>
             </div>
           ) : currentStep === 'INTEGRATED_GATEWAY' ? (

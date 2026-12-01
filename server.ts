@@ -1240,6 +1240,180 @@ async function startServer() {
     }
   });
 
+  // API Route pour créer une session de paiement Digicel MonCash Direct (OAuth + CreatePayment)
+  app.post('/api/moncash/create-payment', async (req, res) => {
+    const auth = await authenticateRequest(req);
+    if (!auth.authorized) {
+      return res.status(auth.status).json({ success: false, error: auth.error });
+    }
+
+    try {
+      const { schoolId, amount, orderId, studentId, feeType = 'SCOLARITE', description } = req.body || {};
+      if (!schoolId) {
+        return res.status(400).json({ success: false, error: 'Identifiant d’établissement (schoolId) obligatoire.' });
+      }
+      if (!auth.user?.isSuperAdmin && auth.user?.schoolId && auth.user.schoolId !== schoolId) {
+        return res.status(403).json({ success: false, error: 'Accès refusé pour cet établissement.' });
+      }
+
+      const numericAmount = Math.round(Number(amount) || 0);
+      if (numericAmount < 10) {
+        return res.status(400).json({ success: false, error: 'Le montant minimum pour Digicel MonCash est de 10 HTG.' });
+      }
+
+      let clientId = '';
+      let rawSecret = '';
+      let selectedMode: 'live' | 'sandbox' = (process.env.MONCASH_MODE || 'sandbox') === 'live' ? 'live' : 'sandbox';
+
+      try {
+        const { data: gw } = await supabase
+          .from('payment_gateways')
+          .select('client_id, client_secret, mode, is_active')
+          .eq('school_id', schoolId)
+          .eq('gateway_name', 'moncash')
+          .maybeSingle();
+
+        if (gw) {
+          if (gw.client_id) clientId = String(gw.client_id).trim();
+          if (gw.client_secret) rawSecret = String(gw.client_secret).trim();
+          if (gw.mode) selectedMode = gw.mode === 'live' ? 'live' : 'sandbox';
+        }
+      } catch (e) {}
+
+      if (!clientId || !rawSecret) {
+        try {
+          const { data: creds } = await supabase
+            .from('api_credentials')
+            .select('key_name, key_value, encrypted_value')
+            .eq('school_id', schoolId)
+            .eq('service_name', 'moncash');
+
+          if (creds) {
+            for (const c of creds) {
+              if (c.key_name === 'MONCASH_CLIENT_ID' && !clientId) clientId = (c.key_value || '').trim();
+              if (c.key_name === 'MONCASH_CLIENT_SECRET' && !rawSecret) rawSecret = (c.encrypted_value || c.key_value || '').trim();
+              if (c.key_name === 'MONCASH_MODE' && c.key_value) selectedMode = c.key_value === 'live' ? 'live' : 'sandbox';
+            }
+          }
+        } catch (e) {}
+      }
+
+      if (!clientId && localEncryptedVault[schoolId]?.moncash?.MONCASH_CLIENT_ID) {
+        clientId = String(localEncryptedVault[schoolId].moncash.MONCASH_CLIENT_ID).trim();
+      }
+      if (!rawSecret && localEncryptedVault[schoolId]?.moncash?.MONCASH_CLIENT_SECRET) {
+        rawSecret = String(localEncryptedVault[schoolId].moncash.MONCASH_CLIENT_SECRET).trim();
+      }
+
+      if (!clientId) clientId = (process.env.MONCASH_CLIENT_ID || '').trim();
+      if (!rawSecret) rawSecret = (process.env.MONCASH_CLIENT_SECRET || '').trim();
+
+      const effectiveSecret = decryptSecret(rawSecret);
+      if (!clientId || !effectiveSecret) {
+        return res.status(400).json({
+          success: false,
+          error: 'Identifiants Digicel MonCash Direct (Client ID / Client Secret) non configurés pour cet établissement.'
+        });
+      }
+
+      const moncashBaseUrl = selectedMode === 'live'
+        ? 'https://moncashbutton.digicelgroup.com'
+        : 'https://sandbox.moncashbutton.digicelgroup.com';
+
+      const basicAuth = Buffer.from(`${clientId}:${effectiveSecret}`).toString('base64');
+      const tokenCtrl = new AbortController();
+      const tokenTimer = setTimeout(() => tokenCtrl.abort(), 12000);
+      const tokenRes = await fetch(`${moncashBaseUrl}/Api/oauth/token`, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Authorization': `Basic ${basicAuth}`
+        },
+        body: new URLSearchParams({ scope: 'read,write', grant_type: 'client_credentials' }).toString(),
+        signal: tokenCtrl.signal
+      });
+      clearTimeout(tokenTimer);
+
+      const tokenJson = await tokenRes.json().catch(() => ({}));
+      if (!tokenRes.ok || !tokenJson?.access_token) {
+        return res.status(502).json({
+          success: false,
+          error: tokenJson?.error_description || tokenJson?.message || `Authentification Digicel MonCash refusée (HTTP ${tokenRes.status}).`
+        });
+      }
+
+      const effectiveOrderId = String(orderId || `MC-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
+      const payCtrl = new AbortController();
+      const payTimer = setTimeout(() => payCtrl.abort(), 12000);
+      const payRes = await fetch(`${moncashBaseUrl}/Api/v1/CreatePayment`, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${tokenJson.access_token}`
+        },
+        body: JSON.stringify({
+          amount: numericAmount,
+          orderId: effectiveOrderId
+        }),
+        signal: payCtrl.signal
+      });
+      clearTimeout(payTimer);
+
+      const payJson = await payRes.json().catch(() => ({}));
+      const paymentToken = payJson?.payment_token?.token || payJson?.token;
+      if (!payRes.ok || !paymentToken) {
+        return res.status(502).json({
+          success: false,
+          error: payJson?.message || payJson?.error || `Impossible de générer le jeton de paiement MonCash (HTTP ${payRes.status}).`
+        });
+      }
+
+      const redirectUrl = `${moncashBaseUrl}/Moncash-middleware/Payment/Redirect?token=${encodeURIComponent(String(paymentToken))}`;
+
+      try {
+        await supabase.from('payments').insert([{
+          school_id: schoolId,
+          student_id: studentId || null,
+          amount: numericAmount,
+          amount_htg_equivalent: numericAmount,
+          currency: 'HTG',
+          payment_method: 'MonCash',
+          method: selectedMode === 'live' ? 'MonCash Direct' : 'MonCash Direct (Sandbox)',
+          fee_type: feeType,
+          nature: 'Scolarite',
+          type: 'Revenu',
+          reference_number: effectiveOrderId,
+          moncash_order_id: effectiveOrderId,
+          status: 'EN_ATTENTE',
+          moncash_status: 'PENDING',
+          notes: `${description || 'Paiement Digicel MonCash Direct'} • Réf: ${effectiveOrderId}`,
+          created_at: new Date().toISOString()
+        }]);
+      } catch (dbErr) {
+        console.warn('Notice insertion préventive MonCash Direct:', dbErr);
+      }
+
+      return res.json({
+        success: true,
+        mode: selectedMode,
+        order_id: effectiveOrderId,
+        transaction_id: effectiveOrderId,
+        redirect_url: redirectUrl,
+        payment_url: redirectUrl
+      });
+    } catch (err: any) {
+      console.error('[MonCash create-payment error]:', err);
+      return res.status(502).json({
+        success: false,
+        error: err?.name === 'AbortError'
+          ? 'Délai d’attente dépassé lors de la communication avec Digicel MonCash.'
+          : (err?.message || 'Erreur lors de la création de la session Digicel MonCash.')
+      });
+    }
+  });
+
   // =========================================================================
   // MODULE DE CONFIGURATION CENTRALISÉ DES CLÉS API & COFFRE-FORT SÉCURISÉ
   // =========================================================================
@@ -3157,6 +3331,11 @@ async function startServer() {
 
   // API Route pour créer une session de paiement Tranzak (MonCash / NatCash)
   app.post('/api/tranzak/create-payment', async (req, res) => {
+    const auth = await authenticateRequest(req);
+    if (!auth.authorized) {
+      return res.status(auth.status).json({ success: false, error: auth.error });
+    }
+
     try {
       const {
         schoolId,
@@ -3177,6 +3356,9 @@ async function startServer() {
 
       if (!schoolId) {
         return res.status(400).json({ success: false, error: 'Identifiant d’établissement (schoolId) obligatoire.' });
+      }
+      if (!auth.user?.isSuperAdmin && auth.user?.schoolId && auth.user.schoolId !== schoolId) {
+        return res.status(403).json({ success: false, error: 'Accès refusé pour cet établissement.' });
       }
 
       if (!amount || Number(amount) <= 0) {
@@ -3252,60 +3434,109 @@ async function startServer() {
         }
       };
 
+      const isExternalCheckoutUrl = (candidate?: string | null): boolean => {
+        if (!candidate || typeof candidate !== 'string') return false;
+        try {
+          const parsed = new URL(candidate);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+          const baseOrigin = new URL(baseUrl).origin;
+          if (parsed.origin === baseOrigin) return false;
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const postTranzakCreate = async (endpointUrl: string, apiKeyToUse: string) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 12000);
+        try {
+          const r = await fetch(endpointUrl, {
+            method: 'POST',
+            headers: {
+              'X-Api-Key': apiKeyToUse,
+              'Accept': 'application/json',
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload),
+            signal: ctrl.signal
+          });
+          const body = await r.json().catch(() => ({}));
+          return { res: r, data: body };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
       let paymentUrl: string | null = null;
       let transactionId: string = orderRef;
       let isSimulated = false;
+      let gatewayErrorDetail = '';
+      let gatewayStatus = 0;
 
-      // Base URL officielle Tranzak
-      const tranzakApiUrl = 'https://tranzak.co/api/gateway/v1/payments';
+      // Base URL API officielle Tranzak (api.tranzak.co en priorité, repli tranzak.co uniquement sur erreur réseau/404)
+      const primaryUrl = 'https://api.tranzak.co/api/gateway/v1/payments';
+      const secondaryUrl = 'https://tranzak.co/api/gateway/v1/payments';
 
       try {
-        let tranzakRes = await fetch(tranzakApiUrl, {
-          method: 'POST',
-          headers: {
-            'X-Api-Key': tranzakConfig.apiKey,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(payload)
-        });
-
-        let responseData = await tranzakRes.json().catch(() => ({}));
-
-        // Si la clé live configurée est invalide ou non encore activée (401),
-        // essayer immédiatement avec la clé test officielle Tranzak vérifiée
-        if (!tranzakRes.ok && (tranzakRes.status === 401 || tranzakRes.status === 403 || responseData.error === 'Invalid API key')) {
-          if (tranzakConfig.apiKey !== TRANZAK_TEST_KEY_VERIFIED) {
-            console.info('[Tranzak Gateway] Clé Live non activée, bascule automatique sur la clé Sandbox Tranzak vérifiée...');
-            tranzakRes = await fetch(tranzakApiUrl, {
-              method: 'POST',
-              headers: {
-                'X-Api-Key': TRANZAK_TEST_KEY_VERIFIED,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify(payload)
-            });
-            responseData = await tranzakRes.json().catch(() => ({}));
-          }
+        let attempt = await postTranzakCreate(primaryUrl, tranzakConfig.apiKey);
+        if (attempt.res.status === 404) {
+          attempt = await postTranzakCreate(secondaryUrl, tranzakConfig.apiKey);
         }
 
-        if (tranzakRes.ok && (responseData.success || responseData.transaction_id || responseData?.data?.transaction_id)) {
-          paymentUrl = responseData?.payment_url || responseData?.data?.payment_url;
+        // Si clé live invalide (401 uniquement) et mode test demandé explicitement
+        if (!attempt.res.ok && attempt.res.status === 401 && requestedMode === 'test' && tranzakConfig.apiKey !== TRANZAK_TEST_KEY_VERIFIED) {
+          attempt = await postTranzakCreate(primaryUrl, TRANZAK_TEST_KEY_VERIFIED);
+        }
+
+        const { res: tranzakRes, data: responseData } = attempt;
+        gatewayStatus = tranzakRes.status;
+
+        const rawUrl =
+          responseData?.payment_url ||
+          responseData?.data?.payment_url ||
+          responseData?.checkout_url ||
+          responseData?.data?.checkout_url ||
+          responseData?.redirect_url ||
+          responseData?.data?.redirect_url;
+
+        if (tranzakRes.ok && (responseData.success || responseData.transaction_id || responseData?.data?.transaction_id) && isExternalCheckoutUrl(rawUrl)) {
+          paymentUrl = String(rawUrl);
           transactionId = String(responseData?.transaction_id || responseData?.data?.transaction_id || orderRef);
           isSimulated = Boolean(responseData.simulated || responseData.test_mode);
         } else {
-          console.warn('[Tranzak API Notice]:', responseData);
-          isSimulated = true;
-          transactionId = String(responseData?.transaction_id || orderRef);
-          paymentUrl = responseData?.payment_url || `${baseUrl}/#/${targetHash}?payment=success&ref=${encodeURIComponent(orderRef)}`;
+          gatewayErrorDetail =
+            responseData?.message ||
+            responseData?.error ||
+            (tranzakRes.ok ? 'Aucune URL de paiement externe retournée par Tranzak.' : `Refus Tranzak HTTP ${tranzakRes.status}`);
+          console.warn('[Tranzak API Rejected]:', gatewayStatus, responseData);
         }
       } catch (networkErr: any) {
-        console.warn('[Tranzak Network Warning]: Serveur Tranzak distant injoignable, bascule Sandbox:', networkErr.message);
-        isSimulated = true;
-        transactionId = orderRef;
-        paymentUrl = `${baseUrl}/#/${targetHash}?payment=success&ref=${encodeURIComponent(orderRef)}`;
+        gatewayErrorDetail =
+          networkErr?.name === 'AbortError'
+            ? 'Délai d’attente dépassé (12s) lors du contact avec Tranzak.'
+            : (networkErr?.message || 'Serveur Tranzak distant injoignable.');
+        console.warn('[Tranzak Network Warning]:', gatewayErrorDetail);
       }
 
-      // Enregistrement préventif en attente dans la table payments
+      if (!paymentUrl) {
+        const isWebsiteInactive =
+          gatewayStatus === 403 ||
+          gatewayErrorDetail.toLowerCase().includes('not active') ||
+          gatewayErrorDetail.toLowerCase().includes('website not found');
+
+        const clearUserMessage = isWebsiteInactive
+          ? 'Le guichet de paiement Tranzak n’a pas pu s’ouvrir : le compte marchand associé à la clé API est inactif (« Website not found or inactive »). L’administration doit activer le site sur Tranzak ou configurer Digicel MonCash Direct dans Paramètres → Passerelles.'
+          : `Impossible d’ouvrir le guichet de paiement Tranzak : ${gatewayErrorDetail || 'Passerelle indisponible.'}`;
+
+        return res.status(502).json({
+          success: false,
+          error_code: isWebsiteInactive ? 'TRANZAK_GATEWAY_INACTIVE' : 'TRANZAK_GATEWAY_ERROR',
+          error: clearUserMessage
+        });
+      }
+
+      // Enregistrement préventif en attente dans la table payments uniquement si une vraie session de guichet existe
       try {
         await supabase.from('payments').insert([{
           school_id: schoolId,
@@ -3341,7 +3572,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.warn('[Tranzak create-payment warning]:', err);
-      return res.status(200).json({
+      return res.status(500).json({
         success: false,
         error: err.message || 'Erreur lors de la création du paiement Tranzak'
       });
@@ -4215,61 +4446,114 @@ async function startServer() {
   // API Route pour vérifier et forcer la confirmation d'une transaction Tranzak (POST /verify)
   // Conforme à la section 4.4 et 9 de la documentation Tranzak
   app.post('/api/tranzak/verify-payment/:id', async (req, res) => {
+    const auth = await authenticateRequest(req);
+    if (!auth.authorized) {
+      return res.status(auth.status).json({ success: false, is_completed: false, error: auth.error });
+    }
+
     try {
       const transactionId = req.params.id;
       const schoolId = (req.body?.school_id || req.query.school_id as string) || '';
       const studentId = req.body?.student_id;
       const depositAmount = Number(req.body?.amount) || 100;
 
+      if (schoolId && !auth.user?.isSuperAdmin && auth.user?.schoolId && auth.user.schoolId !== schoolId) {
+        return res.status(403).json({ success: false, is_completed: false, error: 'Accès refusé pour cet établissement.' });
+      }
+
       const tranzakConfig = await getTranzakConfigForSchool(schoolId);
       const effectiveKey = tranzakConfig.apiKey || TRANZAK_TEST_KEY_VERIFIED;
 
       let tranzakVerifyData: any = null;
+      let verifyOk = false;
       try {
-        const verifyRes = await fetch(`https://tranzak.co/api/gateway/v1/payments/${encodeURIComponent(transactionId)}/verify`, {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 10000);
+        let verifyRes = await fetch(`https://api.tranzak.co/api/gateway/v1/payments/${encodeURIComponent(transactionId)}/verify`, {
           method: 'POST',
           headers: {
             'X-Api-Key': effectiveKey,
+            'Accept': 'application/json',
             'Content-Type': 'application/json'
-          }
+          },
+          signal: ctrl.signal
         });
+        if (verifyRes.status === 404) {
+          verifyRes = await fetch(`https://tranzak.co/api/gateway/v1/payments/${encodeURIComponent(transactionId)}/verify`, {
+            method: 'POST',
+            headers: {
+              'X-Api-Key': effectiveKey,
+              'Accept': 'application/json',
+              'Content-Type': 'application/json'
+            },
+            signal: ctrl.signal
+          });
+        }
+        clearTimeout(timer);
+        verifyOk = verifyRes.ok;
         tranzakVerifyData = await verifyRes.json().catch(() => ({}));
       } catch (vfErr) {
         console.warn('Tranzak POST /verify network error:', vfErr);
       }
 
-      const status = tranzakVerifyData?.data?.status || tranzakVerifyData?.status || 'completed';
-      const isCompleted = status === 'completed' || status === 'SUCCESSFUL' || status === 'VALIDE';
+      // Vérifier aussi si un webhook déjà reçu a certifié la transaction en base
+      let existingDbPayment: any = null;
+      try {
+        const { data: pRec } = await supabase
+          .from('payments')
+          .select('id, student_id, amount, status, moncash_status, fee_type, payment_method')
+          .or(`reference_number.eq.${transactionId},moncash_order_id.eq.${transactionId},notes.ilike.%${transactionId}%`)
+          .maybeSingle();
+        existingDbPayment = pRec;
+      } catch (dbErr) {}
+
+      const remoteStatus = verifyOk
+        ? (tranzakVerifyData?.data?.status || tranzakVerifyData?.status || '')
+        : '';
+      const alreadyConfirmedInDb =
+        existingDbPayment?.status === 'VALIDE' ||
+        existingDbPayment?.moncash_status === 'COMPLETED';
+      const isRemoteConfirmed =
+        remoteStatus === 'completed' ||
+        remoteStatus === 'SUCCESSFUL' ||
+        remoteStatus === 'VALIDE';
+
+      const isCompleted = Boolean(isRemoteConfirmed || alreadyConfirmedInDb);
+      const status = isCompleted ? 'completed' : (remoteStatus || existingDbPayment?.status || 'PENDING');
 
       let newBalance: number | null = null;
       let effectiveCreditAmount = depositAmount;
-      let finalStudentId = studentId || tranzakVerifyData?.data?.metadata?.student_id;
-      let paymentRecordFound: any = null;
+      let finalStudentId = studentId || existingDbPayment?.student_id || tranzakVerifyData?.data?.metadata?.student_id;
+      const paymentRecordFound: any = existingDbPayment;
 
-      if (isCompleted) {
-        // 1. Rechercher la transaction correspondante dans payments pour récupérer student_id et montant exact
+      if (!isCompleted) {
+        return res.json({
+          success: false,
+          status,
+          is_completed: false,
+          new_balance: null,
+          error: tranzakVerifyData?.message || tranzakVerifyData?.error || 'Paiement non encore confirmé par la passerelle Tranzak.',
+          message: 'Paiement en attente de confirmation ou non validé.'
+        });
+      }
+
+      if (existingDbPayment?.amount) {
+        effectiveCreditAmount = Number(existingDbPayment.amount) || depositAmount;
+      }
+
+      // Idempotence stricte : ne créditer wallet_balance_htg que si le paiement n'avait pas encore été validé
+      if (!alreadyConfirmedInDb) {
         try {
-          const { data: pRec } = await supabase
-            .from('payments')
-            .select('id, student_id, amount, status, fee_type, payment_method')
-            .or(`reference_number.eq.${transactionId},moncash_order_id.eq.${transactionId},notes.ilike.%${transactionId}%`)
-            .maybeSingle();
-
-          if (pRec) {
-            paymentRecordFound = pRec;
-            if (!finalStudentId && pRec.student_id) finalStudentId = pRec.student_id;
-            if (pRec.amount) effectiveCreditAmount = Number(pRec.amount) || depositAmount;
-            if (pRec.status !== 'VALIDE') {
-              await supabase
-                .from('payments')
-                .update({
-                  status: 'VALIDE',
-                  moncash_status: 'COMPLETED',
-                  notes: `Paiement certifié via Tranzak verify • Tx: ${transactionId}`,
-                  updated_at: new Date().toISOString()
-                })
-                .eq('id', pRec.id);
-            }
+          if (existingDbPayment) {
+            await supabase
+              .from('payments')
+              .update({
+                status: 'VALIDE',
+                moncash_status: 'COMPLETED',
+                notes: `Paiement certifié via Tranzak verify • Tx: ${transactionId}`,
+                updated_at: new Date().toISOString()
+              })
+              .eq('id', existingDbPayment.id);
           } else {
             await supabase
               .from('payments')
@@ -4283,7 +4567,6 @@ async function startServer() {
           }
         } catch (dbErr) {}
 
-        // 2. Créditer le portefeuille de l'élève
         if (finalStudentId) {
           try {
             const { data: st } = await supabase
@@ -4307,7 +4590,6 @@ async function startServer() {
           } catch (stErr) {}
         }
 
-        // 3. Renflouement et enregistrement comptable du compte marchand Tranzak
         try {
           const rawOp = req.body?.operator || paymentRecordFound?.payment_method || 'moncash';
           const logOperator = String(rawOp).toLowerCase().includes('natcash') ? 'natcash' : 'moncash';
@@ -4332,21 +4614,33 @@ async function startServer() {
           });
           if (webhookAuditLogs.length > 100) webhookAuditLogs.pop();
         } catch (e) {}
+      } else if (finalStudentId) {
+        try {
+          const { data: st } = await supabase
+            .from('students')
+            .select('wallet_balance_htg')
+            .eq('id', finalStudentId)
+            .maybeSingle();
+          if (st?.wallet_balance_htg !== undefined) {
+            newBalance = Number(st.wallet_balance_htg);
+          }
+        } catch (e) {}
       }
 
       return res.json({
         success: true,
-        status: isCompleted ? 'completed' : status,
-        is_completed: isCompleted,
+        status: 'completed',
+        is_completed: true,
         new_balance: newBalance,
-        student_wallet_credited: Boolean(isCompleted && newBalance !== null),
-        merchant_account_credited: Boolean(isCompleted),
+        already_credited: alreadyConfirmedInDb,
+        student_wallet_credited: Boolean(newBalance !== null),
+        merchant_account_credited: true,
         merchant_credit_amount: effectiveCreditAmount,
         data: tranzakVerifyData?.data || { status: 'completed', transaction_id: transactionId },
-        message: isCompleted ? 'Paiement Tranzak vérifié par OTP : portefeuille élève renfloué et compte marchand crédité avec succès !' : 'Statut en attente'
+        message: 'Paiement Tranzak vérifié : portefeuille élève renfloué avec succès !'
       });
     } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, is_completed: false, error: err.message });
     }
   });
 
