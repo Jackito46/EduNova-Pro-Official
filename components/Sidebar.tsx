@@ -192,7 +192,8 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
       rh: p.includes('/personnel') || p.includes('/pointage'),
       rapports: p.includes('/rapports') || p.includes('/supervision-annexes'),
       communication: p.includes('/communication'),
-      config: p.includes('/settings') || p.includes('/classes')
+      config: p.includes('/settings') || p.includes('/classes'),
+      superAdmin: p.includes('/super-admin') || p.includes('/system-health') || p.includes('/offline')
     };
   });
   
@@ -615,16 +616,22 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
             </div>
           )}
 
-          {hasAccess([UserRole.SCHOOL_ADMIN]) && (
-            <div className="pt-2">
+          {!isSuperAdmin && hasAccess([UserRole.SCHOOL_ADMIN]) && (
+            <div className="pt-2 mt-2 border-t border-slate-200/80">
               {renderNavLink({ name: 'Mode Local & LAN', path: '/offline', icon: Database })}
             </div>
           )}
 
           {isSuperAdmin && (
-            <div className="mt-5 pt-3 border-t border-slate-200 space-y-0.5">
-              {renderNavLink({ name: 'Super Administrateur', path: '/super-admin', icon: ShieldAlert })}
-              {renderNavLink({ name: 'Santé Système & Diagnostic BD', path: '/super-admin/system-health', icon: Activity })}
+            <div className="mt-2 pt-2 border-t border-slate-200/80 space-y-1">
+              {renderMenuHeader("superAdmin", "Super Admin & Système", ShieldAlert)}
+              {openMenus.superAdmin && (
+                <div className="space-y-0.5 animate-in slide-in-from-top-2 duration-200 border-l-2 border-slate-200/80 ml-2.5 pl-1">
+                  {renderNavLink({ name: 'Console Super Admin', path: '/super-admin' }, true, ShieldAlert)}
+                  {renderNavLink({ name: 'Santé & Diagnostic BD', path: '/super-admin/system-health' }, true, Activity)}
+                  {renderNavLink({ name: 'Mode Local & LAN', path: '/offline' }, true, Database)}
+                </div>
+              )}
             </div>
           )}
         </nav>
