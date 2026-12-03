@@ -27,7 +27,9 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({ user }) 
       <div className="p-6 text-center bg-white rounded-2xl shadow-2xs border border-slate-200 mt-4 max-w-lg mx-auto">
         <ShieldAlert className="mx-auto h-10 w-10 text-slate-400 mb-2" />
         <h2 className="text-base font-bold text-slate-800">Dossier introuvable</h2>
-        <p className="text-xs text-slate-500 mt-1">Impossible de trouver un dossier étudiant lié à votre compte.</p>
+        <p className="text-xs text-slate-500 mt-1">
+          Impossible de trouver un dossier {terminology.student.toLowerCase()} lié à votre compte.
+        </p>
       </div>
     );
   }
@@ -43,9 +45,11 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({ user }) 
             <UserCircle size={18} />
           </div>
           <div>
-            <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">Mon Dossier Étudiant</h1>
+            <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+              Mon Dossier {terminology.student}
+            </h1>
             <p className="text-[11px] font-medium text-slate-400">
-              Informations d'identification, scolarité et contact
+              Informations d'identification, {terminology.tuition.toLowerCase()} et contact
             </p>
           </div>
         </div>
@@ -119,7 +123,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({ user }) 
               <GraduationCap size={12} className="text-indigo-600" />
               <span>Informations Académiques</span>
             </h3>
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div className="p-2 rounded-xl bg-slate-50/70 border border-slate-100">
                 <span className="text-[9.5px] text-slate-400 font-semibold block">{terminology.class}</span>
                 <p className="text-xs font-bold text-slate-900 mt-0.5 truncate">{studentData.class?.name || 'Non assigné'}</p>

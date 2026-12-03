@@ -4,13 +4,21 @@ import { useStudent } from '../hooks/useStudent';
 import { supabase } from '../supabase';
 import { BookOpen, ShieldAlert, User, Layers } from 'lucide-react';
 import { useSchool } from '../contexts/SchoolContext';
+import { SchoolType } from '../types';
 
 interface StudentCoursesViewProps {
   user: UserProfile;
 }
 
 export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) => {
-  const { terminology } = useSchool();
+  const { terminology, school } = useSchool();
+  const schoolType = (school?.school_type as SchoolType) || SchoolType.CLASSIC;
+  const shortSubjectsLabel =
+    schoolType === SchoolType.UNIVERSITY
+      ? 'Cours (UE)'
+      : schoolType === SchoolType.PROFESSIONAL
+      ? 'Modules'
+      : 'Matières';
   const { studentData, activeYear, loading: studentLoading } = useStudent(user);
   const [subjects, setSubjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -141,14 +149,14 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
             <BookOpen size={20} />
           </div>
           <div>
-            <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-              Mes {terminology.subjects}
+            <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight flex items-center gap-2 flex-wrap">
+              Mes {shortSubjectsLabel}
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
                 {subjects.length} cours
               </span>
             </h1>
             <p className="text-xs text-slate-500 font-medium">
-              Programme de la classe : <span className="text-slate-800 font-bold">{studentData.class?.name || '--'}</span>
+              Programme ({terminology.class}) : <span className="text-slate-800 font-bold">{studentData.class?.name || '--'}</span>
             </p>
           </div>
         </div>
@@ -156,7 +164,7 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
         <div className="flex items-center gap-2 self-end sm:self-center">
           <div className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-600 flex items-center gap-1.5">
             <Layers size={14} className="text-indigo-500" />
-            <span>Session {activeYear?.label || 'En cours'}</span>
+            <span>{terminology.academicYear} : {activeYear?.label || 'En cours'}</span>
           </div>
         </div>
       </div>
@@ -168,7 +176,7 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
           </div>
           <h3 className="text-sm font-bold text-slate-700 mb-1">Aucun cours assigné</h3>
           <p className="text-slate-500 font-medium text-xs max-w-sm mx-auto">
-            Aucun cours ou matière n'est assigné à votre classe pour le moment.
+            Aucun élément ({terminology.subject.toLowerCase()}) n'est assigné à votre {terminology.class.toLowerCase()} pour le moment.
           </p>
         </div>
       ) : (
@@ -192,13 +200,13 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
                   </div>
                   {item.coefficient > 1 && (
                     <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-md shrink-0">
-                      Coef. {item.coefficient}
+                      {Number(item.coefficient) > 20 ? `/${item.coefficient}` : `${terminology.creditsOrCoef} ${item.coefficient}`}
                     </span>
                   )}
                 </div>
 
                 <p className="text-xs text-slate-500 leading-relaxed line-clamp-2 mt-2">
-                  {item.subject?.description || "Programme officiel de la classe."}
+                  {item.subject?.description || `Programme officiel (${terminology.class.toLowerCase()}).`}
                 </p>
               </div>
 
@@ -206,7 +214,7 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
                 <div className="flex items-center gap-1.5 text-slate-600">
                   <User size={13} className="text-slate-400" />
                   <span className="font-medium truncate max-w-[170px]">
-                    {item.staff ? `${item.staff.first_name} ${item.staff.last_name}` : 'Professeur à confirmer'}
+                    {item.staff ? `${item.staff.first_name} ${item.staff.last_name}` : `${terminology.teacher} à confirmer`}
                   </span>
                 </div>
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">

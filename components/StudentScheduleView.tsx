@@ -89,7 +89,7 @@ export const StudentScheduleView: React.FC<StudentScheduleViewProps> = ({ user }
               </span>
             </h1>
             <p className="text-xs text-slate-500 font-medium">
-              Classe : <span className="text-slate-800 font-bold">{studentData.class?.name || '--'}</span>
+              {terminology.class} : <span className="text-slate-800 font-bold">{studentData.class?.name || '--'}</span>
             </p>
           </div>
         </div>
@@ -97,7 +97,7 @@ export const StudentScheduleView: React.FC<StudentScheduleViewProps> = ({ user }
         <div className="flex items-center gap-2 self-end sm:self-center">
           <div className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-600 flex items-center gap-1.5">
             <CalendarDays size={14} className="text-purple-500" />
-            <span>{activeYear?.label || 'Session Active'}</span>
+            <span>{activeYear?.label || terminology.academicYear}</span>
           </div>
         </div>
       </div>
@@ -109,7 +109,7 @@ export const StudentScheduleView: React.FC<StudentScheduleViewProps> = ({ user }
           </div>
           <h3 className="text-sm font-bold text-slate-700 mb-1">Emploi du temps non disponible</h3>
           <p className="text-slate-500 font-medium text-xs max-w-sm mx-auto">
-            L'emploi du temps n'a pas encore été configuré ou publié pour votre classe.
+            L'emploi du temps n'a pas encore été configuré ou publié pour votre {terminology.class.toLowerCase()}.
           </p>
         </div>
       ) : (

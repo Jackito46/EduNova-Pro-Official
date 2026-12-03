@@ -687,7 +687,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
           <div>
             <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">Mon Économat</h1>
             <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 flex-wrap">
-              <span>Année académique : <strong className="text-slate-800">{activeYear?.label || '--'}</strong></span>
+              <span>{terminology.academicYear} : <strong className="text-slate-800">{activeYear?.label || '--'}</strong></span>
               {isMultiCurrency && (
                 <>
                   <span className="text-slate-300">•</span>
@@ -767,7 +767,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
               : 'text-slate-500 hover:text-slate-800'
           }`}
         >
-          Scolarité
+          {terminology.tuition}
         </button>
         {hasMiscFee && (
           <button
@@ -822,7 +822,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 animate-in fade-in duration-200">
         <div className="bg-white rounded-2xl p-3 sm:p-3.5 border border-slate-200/80 shadow-2xs flex flex-col items-center justify-center text-center">
           <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-1">
-            {activeSection === 'all' ? 'Obligation Totale' : activeSection === 'tuition' ? 'Scolarité & Admission' : activeSection === 'misc' ? 'Frais Divers' : activeSection === 'wallet' ? 'Solde Portefeuille Disponible' : 'Frais de Campagnes'}
+            {activeSection === 'all' ? 'Obligation Totale' : activeSection === 'tuition' ? `${terminology.tuition} & ${terminology.enrollment}` : activeSection === 'misc' ? 'Frais Divers' : activeSection === 'wallet' ? 'Solde Portefeuille Disponible' : 'Frais de Campagnes'}
           </span>
           <span className="text-xl sm:text-2xl font-black text-slate-900 font-mono">
             {Math.round(displayedExpected).toLocaleString()} <span className="text-xs font-sans text-slate-500">HTG</span>
@@ -937,7 +937,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
               <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200/90 p-3.5 sm:p-4 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
                 <div>
                   <div className="border-b border-slate-100 pb-2 flex items-center justify-between mb-2">
-                    <h3 className="text-xs font-black text-slate-800 uppercase tracking-tight">Scolarité (Écolage)</h3>
+                    <h3 className="text-xs font-black text-slate-800 uppercase tracking-tight">{terminology.tuition}</h3>
                     <span className="text-[9.5px] font-bold uppercase text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100">
                       Académique
                     </span>

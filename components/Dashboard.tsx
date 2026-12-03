@@ -171,6 +171,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [studentStats, setStudentStats] = useState({
     className: '',
     attendanceRate: 0,
+    attendanceTotal: 0,
+    attendancePresent: 0,
+    attendanceAbsent: 0,
+    attendanceLate: 0,
+    attendanceExcused: 0,
     averageGrade: 0,
     averageScale: 20,
     paymentsStatus: 'À jour' as 'À jour' | 'En retard' | 'Inconnu',
@@ -206,6 +211,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [currentStudent, setCurrentStudent] = useState<any | null>(null);
   const [studentCourses, setStudentCourses] = useState<any[]>([]);
   const [studentRecentGrades, setStudentRecentGrades] = useState<any[]>([]);
+  const [studentSchedule, setStudentSchedule] = useState<any[]>([]);
+  const [studentHomeworks, setStudentHomeworks] = useState<any[]>([]);
   const [selectedWalletStudent, setSelectedWalletStudent] = useState<any | null>(null);
   const [showStudentWalletTopUp, setShowStudentWalletTopUp] = useState(false);
 
@@ -436,12 +443,22 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         applied = true;
       }
       if (parsed.studentStats) {
-        setStudentStats({ averageScale: 20, ...parsed.studentStats });
+        setStudentStats({
+          averageScale: 20,
+          attendanceTotal: 0,
+          attendancePresent: 0,
+          attendanceAbsent: 0,
+          attendanceLate: 0,
+          attendanceExcused: 0,
+          ...parsed.studentStats
+        });
         applied = true;
       }
       if (parsed.currentStudent) setCurrentStudent(parsed.currentStudent);
       if (parsed.studentCourses) setStudentCourses(parsed.studentCourses);
       if (parsed.studentRecentGrades) setStudentRecentGrades(parsed.studentRecentGrades);
+      if (parsed.studentSchedule) setStudentSchedule(parsed.studentSchedule);
+      if (parsed.studentHomeworks) setStudentHomeworks(parsed.studentHomeworks);
       if (parsed.parentStats) {
         setParentStats(parsed.parentStats);
         applied = true;
@@ -548,7 +565,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             planRes,
             campaignFeesRes,
             paymentsStudentRes,
-            auditResult
+            auditResult,
+            attendanceResStudent,
+            homeworkResStudent
           ] = await withTimeout(
             Promise.all([
               supabase.from('enrollments').select('academic_year_id').eq('student_id', studentData.id),
@@ -561,7 +580,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               studentData.class_id
                 ? supabase
                     .from('staff_assignments')
-                    .select('subject_id, staff:staff(first_name, last_name), subject:subjects(id, name, description, category)')
+                    .select('id, subject_id, subject_name, day_of_week, start_time, end_time, staff:staff(first_name, last_name), subject:subjects(id, name, description, category)')
                     .eq('class_id', studentData.class_id)
                     .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
                 : Promise.resolve({ data: [], error: null } as any),
@@ -591,7 +610,24 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 studentId: studentData.id,
                 schoolId: user.school_id,
                 exchangeRateFallback: currentExchangeRate
-              }).catch(() => null)
+              }).catch(() => null),
+              supabase
+                .from('student_attendances')
+                .select('id, status, date')
+                .eq('student_id', studentData.id)
+                .order('date', { ascending: false })
+                .limit(60)
+                .then(r => r, () => ({ data: [], error: null } as any)),
+              studentData.class_id
+                ? supabase
+                    .from('homework_assignments')
+                    .select('id, title, due_date, due_time, status, submission_type, subject_id, subject:subjects(id, name)')
+                    .eq('class_id', studentData.class_id)
+                    .neq('status', 'DRAFT')
+                    .order('due_date', { ascending: true })
+                    .limit(12)
+                    .then(r => r, () => ({ data: [], error: null } as any))
+                : Promise.resolve({ data: [], error: null } as any)
             ]),
             12000,
             'Délai dépassé lors de la récupération de vos matières, notes et scolarité.'
@@ -599,6 +635,21 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
           const enrollmentsData = enrollmentsResStudent?.data || [];
           const assignData = staffAssignRes?.data || [];
+          const scheduleBlocks = assignData.filter((a: any) => a.day_of_week && a.start_time);
+          setStudentSchedule(scheduleBlocks);
+
+          const rawHomeworks: any[] = (!homeworkResStudent?.error && Array.isArray(homeworkResStudent?.data)) ? homeworkResStudent.data : [];
+          setStudentHomeworks(rawHomeworks);
+
+          const attRows: any[] = (!attendanceResStudent?.error && Array.isArray(attendanceResStudent?.data)) ? attendanceResStudent.data : [];
+          const attendanceTotal = attRows.length;
+          const attendancePresent = attRows.filter((a: any) => a.status === 'PRESENT').length;
+          const attendanceLate = attRows.filter((a: any) => a.status === 'LATE').length;
+          const attendanceAbsent = attRows.filter((a: any) => a.status === 'ABSENT').length;
+          const attendanceExcused = attRows.filter((a: any) => a.status === 'EXCUSED').length;
+          const realAttendanceRate = attendanceTotal > 0
+            ? Math.round(((attendancePresent + attendanceLate) / attendanceTotal) * 100)
+            : 100;
           const classSubjectsList: any[] = (csRes?.data || []).map((cs: any) => {
             const subjObj = Array.isArray(cs.subject) ? cs.subject[0] : cs.subject;
             const assignment = assignData.find((a: any) => a.subject_id === (subjObj?.id || cs.subject_id));
@@ -849,7 +900,12 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
           const computedStudentStatsFast = {
             className: studentData.class?.name || 'Non assignée',
-            attendanceRate: 85,
+            attendanceRate: realAttendanceRate,
+            attendanceTotal,
+            attendancePresent,
+            attendanceAbsent,
+            attendanceLate,
+            attendanceExcused,
             averageGrade: Number(avg.toFixed(2)),
             averageScale,
             paymentsStatus: effectiveGlobalDebt > 0 ? ('En retard' as const) : ('À jour' as const),
@@ -883,6 +939,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             currentStudent: studentData,
             studentCourses: classSubjectsList.length > 0 ? classSubjectsList : undefined,
             studentRecentGrades: detailedGrades.length > 0 ? detailedGrades : undefined,
+            studentSchedule: scheduleBlocks,
+            studentHomeworks: rawHomeworks,
             timestamp: nowTs
           };
           try {
@@ -2097,11 +2155,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           : "Chargement du Tableau de Bord...";
 
     const loadingSubtitle = isStudentRole
-      ? "Récupération de votre classe, de vos matières, notes et situation financière..."
+      ? `Récupération de votre ${terminology.class.toLowerCase()}, de vos ${terminology.subjects.toLowerCase()}, notes, présences et ${terminology.tuition.toLowerCase()}...`
       : isParentRole
         ? "Chargement des dossiers scolaires et relevés de vos enfants..."
         : isTeacherRole
-          ? "Chargement de vos classes, matières et évaluations..."
+          ? `Chargement de vos ${terminology.classes.toLowerCase()}, ${terminology.subjects.toLowerCase()} et évaluations...`
           : `Synchronisation sécurisée des indicateurs clés, finances et effectifs ${terminology.students.toLowerCase()}...`;
 
     return (
@@ -3236,6 +3294,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           studentStats={studentStats}
           courses={studentCourses}
           grades={studentRecentGrades}
+          schedule={studentSchedule}
+          homeworks={studentHomeworks}
           onOpenWalletTopUp={() => {
             setSelectedWalletStudent(currentStudent);
             setShowStudentWalletTopUp(true);

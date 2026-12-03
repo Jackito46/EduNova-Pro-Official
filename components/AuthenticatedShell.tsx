@@ -114,7 +114,7 @@ const getRouteLoadingLabel = (pathname: string): string => {
   return 'Ouverture...';
 };
 
-const RouteSuspenseFallback: React.FC<{ pathname: string; onRetry: () => void }> = ({ pathname, onRetry }) => {
+const RouteSuspenseFallback: React.FC<{ pathname: string; onRetry: () => void; isStudent?: boolean }> = ({ pathname, onRetry, isStudent = false }) => {
   const [isOffline, setIsOffline] = useState<boolean>(() => isEffectivelyOffline());
   const [isSlowWait, setIsSlowWait] = useState<boolean>(() => isEffectivelyOffline());
 
@@ -152,7 +152,18 @@ const RouteSuspenseFallback: React.FC<{ pathname: string; onRetry: () => void }>
   }, [pathname]);
 
   if (pathname === '/' || pathname === '/dashboard') {
-    return <ModernDashboardSkeleton onRetry={onRetry} />;
+    return (
+      <ModernDashboardSkeleton
+        title={isStudent ? 'Préparation de votre Portail...' : 'Initialisation du Tableau de Bord...'}
+        subtitle={
+          isStudent
+            ? 'Récupération de vos cours, devoirs, notes, présences et situation financière...'
+            : 'Chargement sécurisé des données...'
+        }
+        variant={isStudent ? 'student' : 'admin'}
+        onRetry={onRetry}
+      />
+    );
   }
 
   if (pathname.startsWith('/eleves/detail/')) {
@@ -385,6 +396,7 @@ const AuthenticatedRoutes: React.FC<AuthenticatedShellProps> = ({
                   fallback={
                     <RouteSuspenseFallback
                       pathname={location.pathname}
+                      isStudent={user.role === UserRole.STUDENT}
                       onRetry={() => setRouteRetryNonce((n) => n + 1)}
                     />
                   }

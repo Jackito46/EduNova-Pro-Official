@@ -16,7 +16,8 @@ const normalizeText = (val: string) =>
 export async function resolveAuthenticatedStudent(
   user: UserProfile,
   activeYearId?: string | null,
-  schoolIdOverride?: string | null
+  schoolIdOverride?: string | null,
+  targetYearStatus?: string | null
 ): Promise<any | null> {
   if (!user) return null;
 
@@ -139,26 +140,42 @@ export async function resolveAuthenticatedStudent(
     }
   }
 
-  // Sync active class for current academic year via enrollments if available
+  // Sync class for target academic year via enrollments if available
   if (resolved && activeYearId) {
     try {
       const { data: enrollment } = await supabase
         .from('enrollments')
-        .select('class_id, class:classes(id, name, level)')
+        .select('class_id, status, class:classes(id, name, level)')
         .eq('student_id', resolved.id)
         .eq('academic_year_id', activeYearId)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 
-      if (enrollment?.class_id && enrollment.class_id !== resolved.class_id) {
+      if (enrollment?.class_id) {
         const enrolledClass = Array.isArray(enrollment.class)
           ? enrollment.class[0]
           : enrollment.class;
         resolved = {
           ...resolved,
+          primary_class_id: resolved.class_id,
+          primary_class: resolved.class,
           class_id: enrollment.class_id,
-          class: enrolledClass || resolved.class
+          class: enrolledClass || resolved.class,
+          isEnrolledInTargetYear: true,
+          enrollmentStatusForTargetYear: enrollment.status || 'VALIDEE'
+        };
+      } else {
+        const upperStatus = String(targetYearStatus || '').toUpperCase();
+        const isNonActiveSession = upperStatus === 'FUTURE' || upperStatus === 'ARCHIVED' || upperStatus === 'CLOTUREE';
+        resolved = {
+          ...resolved,
+          primary_class_id: resolved.class_id,
+          primary_class: resolved.class,
+          class_id: isNonActiveSession ? null : resolved.class_id,
+          class: isNonActiveSession ? null : resolved.class,
+          isEnrolledInTargetYear: !isNonActiveSession,
+          enrollmentStatusForTargetYear: isNonActiveSession ? 'NOT_ENROLLED' : 'FALLBACK_ACTIVE'
         };
       }
     } catch {

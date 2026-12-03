@@ -1,28 +1,28 @@
 import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { UserProfile } from '../types';
+import { UserProfile, SchoolType } from '../types';
 import { useSchool } from '../contexts/SchoolContext';
 import { formatFullName } from '../utils/formatters';
-import { isWalletPaymentActive, isMonCashPaymentActive } from '../lib/paymentMethods';
-import { 
-  BookOpen, 
-  TrendingUp, 
-  Receipt, 
-  Wallet, 
-  GraduationCap, 
-  ChevronRight, 
-  Clock, 
-  Smartphone, 
-  Layers, 
-  Search, 
-  Award, 
-  CheckCircle2, 
-  AlertCircle, 
-  Calendar, 
-  User, 
+import {
+  BookOpen,
+  TrendingUp,
+  Receipt,
+  Wallet,
+  GraduationCap,
+  ChevronRight,
+  Clock,
+  Smartphone,
+  Search,
+  Award,
+  CheckCircle2,
+  Calendar,
+  User,
   X,
-  Sparkles,
-  ArrowUpRight
+  ArrowUpRight,
+  CalendarCheck,
+  CheckSquare,
+  UserCircle,
+  Sparkles
 } from 'lucide-react';
 
 interface StudentDashboardGridProps {
@@ -31,6 +31,11 @@ interface StudentDashboardGridProps {
   studentStats: {
     className: string;
     attendanceRate: number;
+    attendanceTotal?: number;
+    attendancePresent?: number;
+    attendanceAbsent?: number;
+    attendanceLate?: number;
+    attendanceExcused?: number;
     averageGrade: number;
     averageScale?: number;
     paymentsStatus: string;
@@ -56,21 +61,44 @@ interface StudentDashboardGridProps {
   };
   courses: any[];
   grades: any[];
+  schedule?: any[];
+  homeworks?: any[];
   onOpenWalletTopUp: () => void;
   academicYearLabel?: string;
 }
 
+const WEEK_DAYS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+const SCHOOL_DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+
 export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
-  user,
   student,
   studentStats,
   courses,
   grades,
+  schedule = [],
+  homeworks = [],
   onOpenWalletTopUp,
   academicYearLabel
 }) => {
   const navigate = useNavigate();
   const { terminology, school } = useSchool();
+
+  const schoolType = (school?.school_type as SchoolType) || SchoolType.CLASSIC;
+  const isUniversity = schoolType === SchoolType.UNIVERSITY;
+  const isProfessional = schoolType === SchoolType.PROFESSIONAL;
+
+  const shortSubjectsLabel = isUniversity
+    ? 'Cours (UE)'
+    : isProfessional
+    ? 'Modules'
+    : 'Matières';
+
+  const gradesActionLabel = isUniversity || isProfessional ? 'Relevés' : 'Bulletins';
+  const studentLower = terminology.student.toLowerCase();
+  const classLower = terminology.class.toLowerCase();
+  const subjectLower = terminology.subject.toLowerCase();
+  const teacherLower = terminology.teacher.toLowerCase();
+  const matricule = student?.reference_number || student?.code || '';
 
   // Interactive filters
   const [courseSearch, setCourseSearch] = useState('');
@@ -128,70 +156,134 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
     return totalCoef > 0 ? Number((weightedSum / totalCoef).toFixed(2)) : 0;
   }, [selectedTerm, filteredGrades, studentStats.averageGrade, studentStats.averageScale, courses]);
 
+  // Today's & upcoming schedule computation
+  const { scheduleDayLabel, isTodaySchedule, dayScheduleBlocks } = useMemo(() => {
+    const todayName = WEEK_DAYS[new Date().getDay()];
+    const normalizeDay = (d: string) => (d || '').trim().toLowerCase();
+    const todayBlocks = schedule
+      .filter(s => normalizeDay(s.day_of_week) === normalizeDay(todayName))
+      .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
+
+    if (todayBlocks.length > 0) {
+      return {
+        scheduleDayLabel: `Aujourd'hui · ${todayName}`,
+        isTodaySchedule: true,
+        dayScheduleBlocks: todayBlocks
+      };
+    }
+
+    // Otherwise find next scheduled school day
+    const todayIdx = SCHOOL_DAYS.findIndex(d => normalizeDay(d) === normalizeDay(todayName));
+    for (let offset = 1; offset <= SCHOOL_DAYS.length; offset++) {
+      const candidate = SCHOOL_DAYS[((todayIdx >= 0 ? todayIdx : -1) + offset) % SCHOOL_DAYS.length];
+      const blocks = schedule
+        .filter(s => normalizeDay(s.day_of_week) === normalizeDay(candidate))
+        .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
+      if (blocks.length > 0) {
+        return {
+          scheduleDayLabel: `Prochain jour · ${candidate}`,
+          isTodaySchedule: false,
+          dayScheduleBlocks: blocks
+        };
+      }
+    }
+
+    return {
+      scheduleDayLabel: `Aujourd'hui · ${todayName}`,
+      isTodaySchedule: true,
+      dayScheduleBlocks: []
+    };
+  }, [schedule]);
+
+  // Upcoming & active homeworks sorted by due_date
+  const upcomingHomeworks = useMemo(() => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return [...homeworks]
+      .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''))
+      .map(hw => {
+        const due = (hw.due_date || '').split('T')[0];
+        const isToday = due === todayStr;
+        const isPast = Boolean(due && due < todayStr);
+        return { ...hw, dueDateOnly: due, isToday, isPast };
+      });
+  }, [homeworks]);
+
+  const activeHomeworkCount = useMemo(() => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return homeworks.filter(hw => !hw.due_date || hw.due_date.split('T')[0] >= todayStr).length;
+  }, [homeworks]);
+
   // Grade badge helper
   const getGradeScoreBadge = (score: number, maxScore: number = 20) => {
     const ratio = maxScore > 0 ? (score / maxScore) * 100 : 0;
     if (ratio >= 80) {
       return {
         bg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        dot: 'bg-emerald-500',
-        label: 'Très bien'
+        dot: 'bg-emerald-500'
       };
     } else if (ratio >= 60) {
       return {
         bg: 'bg-blue-50 text-blue-700 border-blue-200',
-        dot: 'bg-blue-500',
-        label: 'Bien'
+        dot: 'bg-blue-500'
       };
     } else if (ratio >= 50) {
       return {
         bg: 'bg-amber-50 text-amber-700 border-amber-200',
-        dot: 'bg-amber-500',
-        label: 'Passable'
+        dot: 'bg-amber-500'
       };
     }
     return {
       bg: 'bg-rose-50 text-rose-700 border-rose-200',
-      dot: 'bg-rose-500',
-      label: 'Insuffisant'
+      dot: 'bg-rose-500'
     };
   };
 
+  const attTotal = studentStats.attendanceTotal || 0;
+  const attPresent = studentStats.attendancePresent || 0;
+  const attLate = studentStats.attendanceLate || 0;
+  const attAbsent = studentStats.attendanceAbsent || 0;
+  const attRate = attTotal > 0 ? studentStats.attendanceRate : 100;
+
   return (
-    <div id="student-dashboard-grid-root" className="space-y-4 sm:space-y-4.5 animate-in fade-in duration-300">
-      {/* 1. TOP COMPACT KPI BAR */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-        {/* Card 1: Ma Classe */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-indigo-300 transition-all duration-200">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+    <div id="student-dashboard-grid-root" className="space-y-4 sm:space-y-5 animate-in fade-in duration-300">
+      {/* 1. TOP 4-CARD RESPONSIVE KPI BAR (1 col mobile, 2x2 tablet, 4 cols desktop) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        {/* Card 1: Ma Classe / Discipline / Formation */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-indigo-300 transition-all duration-200 min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 truncate">
               Ma {terminology.class}
             </span>
             <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100/80 shrink-0">
               <GraduationCap size={18} />
             </div>
           </div>
-          <div>
-            <p className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug">
+          <div className="min-w-0">
+            <p className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug truncate" title={studentStats.className || 'Non assignée'}>
               {studentStats.className || 'Non assignée'}
             </p>
-            <div className="flex items-center gap-2 mt-2 flex-wrap">
+            <div className="flex items-center gap-1.5 mt-2 flex-wrap">
               <span className="text-[11px] font-semibold text-slate-500">
-                {academicYearLabel || 'Session Académique'}
+                {academicYearLabel || terminology.academicYear}
               </span>
               {courses.length > 0 && (
                 <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100">
-                  {courses.length} {terminology.subjects.toLowerCase()}
+                  {courses.length} {shortSubjectsLabel.toLowerCase()}
+                </span>
+              )}
+              {matricule && (
+                <span className="text-[10px] font-mono font-semibold text-slate-400">
+                  #{matricule}
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {/* Card 2: Ma Moyenne */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-emerald-300 transition-all duration-200">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+        {/* Card 2: Moyenne Académique */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-emerald-300 transition-all duration-200 min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 truncate">
               Moyenne Académique
             </span>
             <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/80 shrink-0">
@@ -222,8 +314,16 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                     </div>
                   )}
                   <p className="text-[11px] font-semibold flex items-center gap-1.5 text-slate-500">
-                    <span className={`w-1.5 h-1.5 rounded-full ${ratio >= 0.5 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                    <span>{ratio >= 0.7 ? 'Excellente progression' : ratio >= 0.5 ? 'Résultats satisfaisants' : 'Relevé disponible en continu'}</span>
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ratio >= 0.5 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                    <span className="truncate">
+                      {studentStats.averageGrade <= 0
+                        ? 'En attente de notes'
+                        : ratio >= 0.7
+                        ? 'Excellente progression'
+                        : ratio >= 0.5
+                        ? 'Résultats satisfaisants'
+                        : 'Efforts à poursuivre'}
+                    </span>
                   </p>
                 </div>
               );
@@ -231,18 +331,62 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
           </div>
         </div>
 
-        {/* Card 3: Situation Économat */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-amber-300 transition-all duration-200 sm:col-span-2 lg:col-span-1">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-              Total Versé
+        {/* Card 3: Assiduité & Présences (Données réelles) */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-sky-300 transition-all duration-200 min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 truncate">
+              Assiduité &amp; Présence
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center border border-sky-100/80 shrink-0">
+              <CalendarCheck size={18} />
+            </div>
+          </div>
+          <div>
+            <div className="flex items-baseline gap-1.5">
+              <p className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                {attTotal > 0 ? `${attRate}%` : '--'}
+              </p>
+              {attTotal > 0 && (
+                <span className="text-[11px] font-bold text-slate-400">
+                  ({attPresent + attLate}/{attTotal} séances)
+                </span>
+              )}
+            </div>
+            <div className="mt-2 space-y-1.5">
+              {attTotal > 0 && (
+                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${attRate >= 85 ? 'bg-sky-500' : attRate >= 70 ? 'bg-amber-500' : 'bg-rose-500'}`}
+                    style={{ width: `${Math.min(100, Math.max(0, attRate))}%` }}
+                  />
+                </div>
+              )}
+              <p className="text-[11px] font-semibold flex items-center gap-1.5 text-slate-500">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${attAbsent > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                <span className="truncate">
+                  {attTotal === 0
+                    ? 'Aucun appel enregistré'
+                    : attAbsent === 0 && attLate === 0
+                    ? 'Assiduité exemplaire'
+                    : `${attAbsent} absence(s) · ${attLate} retard(s)`}
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 4: Situation Économat / Frais */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-amber-300 transition-all duration-200 min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 truncate">
+              {terminology.tuition} · Versé
             </span>
             <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100/80 shrink-0">
               <Receipt size={18} />
             </div>
           </div>
           <div>
-            <p className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-mono tabular-nums">
+            <p className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-mono tabular-nums truncate">
               {studentStats.totalPaid.toLocaleString()} <span className="text-sm font-bold text-amber-600">HTG</span>
             </p>
             {(() => {
@@ -260,8 +404,12 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                     </div>
                   )}
                   <p className={`text-[11px] font-bold flex items-center gap-1.5 ${studentStats.globalDebt <= 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${studentStats.globalDebt <= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                    <span>{studentStats.globalDebt <= 0 ? 'Compte scolarité en règle' : `Solde restant : ${studentStats.globalDebt.toLocaleString()} HTG`}</span>
+                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${studentStats.globalDebt <= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                    <span className="truncate">
+                      {studentStats.globalDebt <= 0
+                        ? `Compte ${terminology.tuition.toLowerCase()} en règle`
+                        : `Solde restant : ${studentStats.globalDebt.toLocaleString()} HTG`}
+                    </span>
                   </p>
                 </div>
               );
@@ -270,13 +418,87 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
         </div>
       </div>
 
-      {/* 2. MAIN 3-SECTION COMPACT & ERGONOMIC GRID: COURS, NOTES, FINANCE */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 items-stretch">
-        
+      {/* 2. QUICK ACCESS ACTION BAR (Responsive on Mobile, Tablet & Desktop) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5">
+        <Link
+          to="/profil"
+          className="flex items-center gap-2.5 p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-white border border-slate-200/80 hover:border-indigo-300 hover:bg-indigo-50/40 transition-all shadow-2xs group min-w-0"
+        >
+          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <UserCircle size={17} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-900 truncate">Mon Dossier</p>
+            <p className="text-[10px] text-slate-400 truncate">Profil {studentLower}</p>
+          </div>
+        </Link>
+
+        <Link
+          to="/mes-devoirs"
+          className="flex items-center justify-between gap-2 p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-white border border-slate-200/80 hover:border-violet-300 hover:bg-violet-50/40 transition-all shadow-2xs group min-w-0"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <CheckSquare size={16} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 truncate">Mes Devoirs</p>
+              <p className="text-[10px] text-slate-400 truncate">Travaux à faire</p>
+            </div>
+          </div>
+          {activeHomeworkCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-md bg-violet-600 text-white text-[10px] font-black shrink-0 tabular-nums">
+              {activeHomeworkCount}
+            </span>
+          )}
+        </Link>
+
+        <Link
+          to="/mon-horaire"
+          className="flex items-center gap-2.5 p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-white border border-slate-200/80 hover:border-purple-300 hover:bg-purple-50/40 transition-all shadow-2xs group min-w-0"
+        >
+          <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <Clock size={16} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-900 truncate">Mon Horaire</p>
+            <p className="text-[10px] text-slate-400 truncate">{schedule.length > 0 ? `${schedule.length} créneaux` : 'Semaine type'}</p>
+          </div>
+        </Link>
+
+        <Link
+          to="/mes-notes"
+          className="flex items-center gap-2.5 p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-white border border-slate-200/80 hover:border-emerald-300 hover:bg-emerald-50/40 transition-all shadow-2xs group min-w-0"
+        >
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <Award size={16} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-900 truncate">{gradesActionLabel}</p>
+            <p className="text-[10px] text-slate-400 truncate">{grades.length} note(s)</p>
+          </div>
+        </Link>
+
+        <Link
+          to="/mon-economat"
+          className="col-span-2 sm:col-span-2 lg:col-span-1 flex items-center gap-2.5 p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-white border border-slate-200/80 hover:border-amber-300 hover:bg-amber-50/40 transition-all shadow-2xs group min-w-0"
+        >
+          <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <Wallet size={16} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-900 truncate">Mon Économat</p>
+            <p className="text-[10px] text-slate-400 truncate">Reçus &amp; portefeuille</p>
+          </div>
+        </Link>
+      </div>
+
+      {/* 3. MAIN 3-SECTION COMPACT & ERGONOMIC GRID: COURS, NOTES, FINANCE */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4 items-stretch">
         {/* ========================================================================= */}
-        {/* SECTION 1: CARTE INTERACTIVE 'COURS' */}
+        {/* SECTION 1: CARTE INTERACTIVE 'COURS / MATIERES / MODULES' */}
         {/* ========================================================================= */}
-        <div 
+        <div
           id="student-card-courses"
           className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 overflow-hidden flex flex-col hover:border-indigo-300 transition-all duration-200"
         >
@@ -288,10 +510,10 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
-                    Mes {terminology.subjects}
+                  <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
+                    Mes {shortSubjectsLabel}
                   </h3>
-                  <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
+                  <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0 tabular-nums">
                     {courses.length}
                   </span>
                 </div>
@@ -316,30 +538,30 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                 <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  placeholder={`Rechercher matière ou enseignant...`}
+                  placeholder={`Rechercher ${subjectLower} ou ${teacherLower}...`}
                   value={courseSearch}
                   onChange={(e) => setCourseSearch(e.target.value)}
-                  className="w-full pl-7 pr-2.5 py-1 text-xs bg-white border border-slate-200 rounded-lg placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
+                  className="w-full pl-7 pr-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
                 />
               </div>
             </div>
           )}
 
-          {/* Course List - Compact Rhythm */}
-          <div className="p-2.5 sm:p-3 max-h-[300px] overflow-y-auto custom-scrollbar space-y-1.5 flex-1">
+          {/* Course List */}
+          <div className="p-2.5 sm:p-3 max-h-[310px] overflow-y-auto custom-scrollbar space-y-1.5 flex-1">
             {filteredCourses.length === 0 ? (
               <div className="text-center py-7 px-3 space-y-1">
                 <BookOpen size={26} className="mx-auto text-slate-300 stroke-[1.5]" />
-                <p className="text-xs font-bold text-slate-700">Aucune matière trouvée</p>
+                <p className="text-xs font-bold text-slate-700">Aucun résultat ({subjectLower})</p>
                 <p className="text-[11px] text-slate-400">
-                  {courseSearch ? 'Aucun résultat correspondant.' : 'Aucun cours assigné pour cette classe.'}
+                  {courseSearch ? 'Aucun élément correspondant.' : `Aucun cours assigné pour cette ${classLower}.`}
                 </p>
               </div>
             ) : (
               filteredCourses.map((c) => {
-                const subjectName = c.subject?.name || c.name || 'Matière';
+                const subjectName = c.subject?.name || c.name || terminology.subject;
                 const coeff = c.coefficient || c.subject?.coefficient || 1;
-                const teacherName = c.staff 
+                const teacherName = c.staff
                   ? formatFullName(`${c.staff.first_name || ''} ${c.staff.last_name || ''}`)
                   : null;
 
@@ -356,14 +578,14 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                       <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
                         <User size={11} className="text-slate-400 shrink-0" />
                         <span className={`truncate ${teacherName ? 'text-slate-600 font-medium' : 'text-slate-400'}`}>
-                          {teacherName || 'Professeur à confirmer'}
+                          {teacherName || `${terminology.teacher} à confirmer`}
                         </span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className="font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-lg text-[10px] tabular-nums">
-                        {coeff > 20 ? `/${coeff}` : `Coef. ${coeff}`}
+                        {coeff > 20 ? `/${coeff}` : `${terminology.creditsOrCoef} ${coeff}`}
                       </span>
                       <ArrowUpRight size={14} className="text-slate-300 group-hover:text-indigo-600 transition-colors" />
                     </div>
@@ -395,7 +617,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
         {/* ========================================================================= */}
         {/* SECTION 2: CARTE INTERACTIVE 'NOTES' */}
         {/* ========================================================================= */}
-        <div 
+        <div
           id="student-card-grades"
           className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 overflow-hidden flex flex-col hover:border-emerald-300 transition-all duration-200"
         >
@@ -406,7 +628,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                 <TrendingUp size={16} />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
                     Mes Notes
                   </h3>
@@ -425,7 +647,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
               to="/mes-notes"
               className="text-[11px] font-bold text-emerald-600 hover:text-emerald-800 bg-white hover:bg-emerald-50 border border-slate-200/80 px-2.5 py-1 rounded-lg transition-all shadow-2xs flex items-center gap-0.5 shrink-0"
             >
-              <span>Bulletins</span>
+              <span>{gradesActionLabel}</span>
               <ChevronRight size={12} />
             </Link>
           </div>
@@ -461,8 +683,8 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
             </div>
           )}
 
-          {/* Grades List - Compact Rhythm */}
-          <div className="p-2.5 sm:p-3 max-h-[300px] overflow-y-auto custom-scrollbar space-y-1.5 flex-1">
+          {/* Grades List */}
+          <div className="p-2.5 sm:p-3 max-h-[310px] overflow-y-auto custom-scrollbar space-y-1.5 flex-1">
             {filteredGrades.length === 0 ? (
               <div className="text-center py-7 px-3 space-y-1">
                 <Award size={26} className="mx-auto text-slate-300 stroke-[1.5]" />
@@ -473,7 +695,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
               </div>
             ) : (
               filteredGrades.map((g, idx) => {
-                const subjectTitle = g.subject?.name || 'Matière';
+                const subjectTitle = g.subject?.name || terminology.subject;
                 const score = Number(g.score);
                 const maxScore = Number(g.max_score || g.base || studentStats.averageScale || 20);
                 const badge = getGradeScoreBadge(score, maxScore);
@@ -485,11 +707,11 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-bold text-slate-900 text-xs group-hover:text-emerald-700 transition-colors">
+                        <span className="font-bold text-slate-900 text-xs group-hover:text-emerald-700 transition-colors truncate">
                           {subjectTitle}
                         </span>
                         {g.term && (
-                          <span className="text-[9.5px] font-semibold text-slate-400 px-1 py-0.2 rounded bg-white border border-slate-200">
+                          <span className="text-[9.5px] font-semibold text-slate-400 px-1.5 py-0.2 rounded bg-white border border-slate-200">
                             {g.term}
                           </span>
                         )}
@@ -500,7 +722,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-black border ${badge.bg}`}>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-black border tabular-nums ${badge.bg}`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${badge.dot}`} />
                         {score} / {maxScore}
                       </span>
@@ -529,9 +751,9 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
         {/* ========================================================================= */}
         {/* SECTION 3: CARTE INTERACTIVE 'FINANCE' */}
         {/* ========================================================================= */}
-        <div 
+        <div
           id="student-card-finance"
-          className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 overflow-hidden flex flex-col hover:border-amber-300 transition-all duration-200 sm:col-span-2 lg:col-span-1"
+          className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 overflow-hidden flex flex-col hover:border-amber-300 transition-all duration-200 md:col-span-2 xl:col-span-1"
         >
           {/* Compact Header */}
           <div className="py-2.5 px-3.5 sm:py-3 sm:px-4 border-b border-slate-100 bg-gradient-to-r from-amber-50/50 via-white to-slate-50/30 flex items-center justify-between gap-2.5">
@@ -540,13 +762,13 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                 <Wallet size={16} />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
                     Finance &amp; Économat
                   </h3>
-                  <span className={`text-[10px] font-black uppercase px-1.5 py-0.2 rounded-md border shrink-0 ${
-                    studentStats.globalDebt <= 0 
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                  <span className={`text-[10px] font-black uppercase px-1.5 py-0.5 rounded-md border shrink-0 ${
+                    studentStats.globalDebt <= 0
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-rose-50 text-rose-700 border-rose-200'
                   }`}>
                     {studentStats.globalDebt <= 0 ? 'À jour' : 'Solde restant'}
@@ -567,14 +789,14 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
           </div>
 
           {/* Body: Compact Financial Breakdown & Wallet */}
-          <div className="p-2.5 sm:p-3 max-h-[300px] overflow-y-auto custom-scrollbar space-y-2 flex-1">
+          <div className="p-2.5 sm:p-3 max-h-[310px] overflow-y-auto custom-scrollbar space-y-2 flex-1">
             {/* Sleek Debt Banner */}
             <div className="p-2.5 sm:p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-2 shadow-xs">
               <div>
                 <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 block">
                   Solde à Régler
                 </span>
-                <span className="text-base sm:text-lg font-black font-mono">
+                <span className="text-base sm:text-lg font-black font-mono tabular-nums">
                   {studentStats.globalDebt <= 0 ? '0 HTG' : `${studentStats.globalDebt.toLocaleString()} HTG`}
                 </span>
               </div>
@@ -582,18 +804,30 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                 <span className="text-[9.5px] font-bold text-emerald-400 uppercase tracking-wider block">
                   Total Versé
                 </span>
-                <span className="text-xs sm:text-sm font-bold text-emerald-300 font-mono">
+                <span className="text-xs sm:text-sm font-bold text-emerald-300 font-mono tabular-nums">
                   +{studentStats.totalPaid.toLocaleString()} G
                 </span>
               </div>
             </div>
+
+            {studentStats.discountAmount > 0 && (
+              <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-between text-[11px] text-emerald-800">
+                <span className="font-semibold flex items-center gap-1">
+                  <Sparkles size={12} className="text-emerald-600 shrink-0" />
+                  Réduction / Bourse appliquée
+                </span>
+                <span className="font-black font-mono">-{studentStats.discountAmount.toLocaleString()} HTG</span>
+              </div>
+            )}
 
             {/* Category breakdown rows */}
             <div className="space-y-1.5">
               {/* Inscription / Admission */}
               <div className="p-2 px-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60 flex items-center justify-between text-xs">
                 <div>
-                  <span className="font-bold text-slate-800 block text-[11px]">Frais d'Admission</span>
+                  <span className="font-bold text-slate-800 block text-[11px]">
+                    {isUniversity ? "Frais d'Admission" : "Frais d'Inscription"}
+                  </span>
                   <span className="text-[9.5px] text-slate-400">Exigible: {studentStats.admissionExpected?.toLocaleString()} HTG</span>
                 </div>
                 <div className="text-right">
@@ -603,10 +837,10 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                 </div>
               </div>
 
-              {/* Scolarité (Écolage) */}
+              {/* Scolarité / Frais Académiques / Frais de Formation */}
               <div className="p-2 px-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60 flex items-center justify-between text-xs">
                 <div>
-                  <span className="font-bold text-slate-800 block text-[11px]">Écolage Annuel</span>
+                  <span className="font-bold text-slate-800 block text-[11px]">{terminology.tuition}</span>
                   <span className="text-[9.5px] text-slate-400">Exigible: {studentStats.tuitionExpected?.toLocaleString()} HTG</span>
                 </div>
                 <div className="text-right">
@@ -646,22 +880,29 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                 </div>
               )}
 
-              {/* Portefeuille Étudiant / Renflouement Express */}
+              {/* Portefeuille Numérique / Renflouement Express */}
               <div className="p-2.5 rounded-xl bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/90 flex flex-col gap-2 shadow-2xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <Wallet size={14} className="text-emerald-700" />
+                    <Wallet size={14} className="text-emerald-700 shrink-0" />
                     <span className="font-bold text-[11px] text-slate-800">Portefeuille Numérique</span>
                   </div>
-                  <span className="text-xs font-black text-emerald-800 font-mono">
-                    {(studentStats.wallet_balance_htg || 0).toLocaleString()} HTG
-                  </span>
+                  <div className="text-right font-mono">
+                    <span className="text-xs font-black text-emerald-800">
+                      {(studentStats.wallet_balance_htg || 0).toLocaleString()} HTG
+                    </span>
+                    {(studentStats.wallet_balance_usd || 0) > 0 && (
+                      <span className="block text-[10px] font-bold text-emerald-700">
+                        ${studentStats.wallet_balance_usd.toLocaleString()} USD
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenWalletTopUp}
                   className="w-full py-1.5 px-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 active:scale-95 text-white rounded-lg text-[11px] font-black shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                  title="Renflouer le portefeuille de l'élève en ligne via MonCash / Tranzak"
+                  title={`Renflouer le portefeuille de l'${studentLower} en ligne via MonCash / Tranzak`}
                 >
                   <Smartphone size={13} />
                   <span>Renflouer mon Portefeuille</span>
@@ -686,45 +927,203 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
         </div>
       </div>
 
-      {/* Course Detail Modal */}
+      {/* 4. DAILY STUDENT WORKSPACE: TODAY'S SCHEDULE & UPCOMING HOMEWORK */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4 items-stretch">
+        {/* Card A: Emploi du Temps du Jour */}
+        <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 overflow-hidden flex flex-col hover:border-purple-300 transition-all duration-200">
+          <div className="py-2.5 px-3.5 sm:py-3 sm:px-4 border-b border-slate-100 bg-gradient-to-r from-purple-50/50 via-white to-slate-50/30 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-purple-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                <Clock size={16} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
+                    Emploi du Temps
+                  </h3>
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border shrink-0 ${
+                    isTodaySchedule
+                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}>
+                    {scheduleDayLabel}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-medium truncate">
+                  Séances planifiées pour votre {classLower}
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/mon-horaire"
+              className="text-[11px] font-bold text-purple-600 hover:text-purple-800 bg-white hover:bg-purple-50 border border-slate-200/80 px-2.5 py-1 rounded-lg transition-all shadow-2xs flex items-center gap-0.5 shrink-0"
+            >
+              <span>Semaine</span>
+              <ChevronRight size={12} />
+            </Link>
+          </div>
+
+          <div className="p-2.5 sm:p-3 max-h-[240px] overflow-y-auto custom-scrollbar space-y-1.5 flex-1">
+            {dayScheduleBlocks.length === 0 ? (
+              <div className="text-center py-6 px-3 space-y-1">
+                <Calendar size={24} className="mx-auto text-slate-300 stroke-[1.5]" />
+                <p className="text-xs font-bold text-slate-700">Aucune séance programmée</p>
+                <p className="text-[11px] text-slate-400">
+                  Consultez l'horaire hebdomadaire pour voir les créneaux de votre {classLower}.
+                </p>
+              </div>
+            ) : (
+              dayScheduleBlocks.map((block: any, idx: number) => {
+                const subjName = block.subject?.name || block.subject_name || terminology.subject;
+                const teacher = block.staff
+                  ? formatFullName(`${block.staff.first_name || ''} ${block.staff.last_name || ''}`)
+                  : null;
+                return (
+                  <div
+                    key={block.id || idx}
+                    className="p-2.5 rounded-xl bg-purple-50/40 border border-purple-100/90 flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="px-2 py-1 rounded-lg bg-white border border-purple-200/80 text-[10.5px] font-black text-purple-700 font-mono shrink-0 tabular-nums">
+                        {(block.start_time || '').substring(0, 5)}–{(block.end_time || '').substring(0, 5)}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">{subjName}</p>
+                        <p className="text-[10.5px] text-slate-500 truncate">
+                          {teacher || `${terminology.teacher} à confirmer`}
+                        </p>
+                      </div>
+                    </div>
+                    <CheckCircle2 size={14} className="text-purple-400 shrink-0" />
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Card B: Mes Devoirs & Échéances */}
+        <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 overflow-hidden flex flex-col hover:border-violet-300 transition-all duration-200">
+          <div className="py-2.5 px-3.5 sm:py-3 sm:px-4 border-b border-slate-100 bg-gradient-to-r from-violet-50/50 via-white to-slate-50/30 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                <CheckSquare size={16} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
+                    Devoirs &amp; Travaux
+                  </h3>
+                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 shrink-0 tabular-nums">
+                    {upcomingHomeworks.length}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-medium truncate">
+                  Échéances et consignes de vos {terminology.teachers.toLowerCase()}
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/mes-devoirs"
+              className="text-[11px] font-bold text-violet-600 hover:text-violet-800 bg-white hover:bg-violet-50 border border-slate-200/80 px-2.5 py-1 rounded-lg transition-all shadow-2xs flex items-center gap-0.5 shrink-0"
+            >
+              <span>Ouvrir</span>
+              <ChevronRight size={12} />
+            </Link>
+          </div>
+
+          <div className="p-2.5 sm:p-3 max-h-[240px] overflow-y-auto custom-scrollbar space-y-1.5 flex-1">
+            {upcomingHomeworks.length === 0 ? (
+              <div className="text-center py-6 px-3 space-y-1">
+                <CheckSquare size={24} className="mx-auto text-slate-300 stroke-[1.5]" />
+                <p className="text-xs font-bold text-slate-700">Aucun devoir en attente</p>
+                <p className="text-[11px] text-slate-400">
+                  Les nouveaux travaux assignés par vos {terminology.teachers.toLowerCase()} apparaîtront ici.
+                </p>
+              </div>
+            ) : (
+              upcomingHomeworks.slice(0, 6).map((hw: any) => {
+                const subjectObj = Array.isArray(hw.subject) ? hw.subject[0] : hw.subject;
+                const dueFormatted = hw.dueDateOnly
+                  ? new Date(`${hw.dueDateOnly}T00:00:00`).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })
+                  : '--';
+                return (
+                  <Link
+                    key={hw.id}
+                    to="/mes-devoirs"
+                    className="p-2.5 rounded-xl bg-slate-50/70 hover:bg-violet-50/50 border border-slate-200/70 hover:border-violet-200 transition-all flex items-center justify-between gap-2.5 group"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-slate-900 group-hover:text-violet-700 truncate">
+                        {hw.title}
+                      </p>
+                      <p className="text-[10.5px] text-slate-500 truncate mt-0.5">
+                        {subjectObj?.name || terminology.subject}
+                        {hw.due_time ? ` · avant ${String(hw.due_time).substring(0, 5)}` : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-black border shrink-0 whitespace-nowrap ${
+                        hw.isToday
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : hw.isPast
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-violet-50 text-violet-700 border-violet-200'
+                      }`}
+                    >
+                      {hw.isToday ? "Aujourd'hui" : dueFormatted}
+                    </span>
+                  </Link>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Course Detail Modal (Responsive on mobile/tablet/desktop) */}
       {selectedCourseDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200 border border-slate-200">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-indigo-50/40">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-indigo-600 text-white rounded-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200 border border-slate-200">
+            <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between bg-indigo-50/40">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2.5 bg-indigo-600 text-white rounded-2xl shrink-0">
                   <BookOpen size={20} />
                 </div>
-                <div>
-                  <h4 className="text-base font-black text-slate-900">
+                <div className="min-w-0">
+                  <h4 className="text-base font-black text-slate-900 truncate">
                     {selectedCourseDetail.subject?.name || selectedCourseDetail.name}
                   </h4>
-                  <p className="text-xs text-slate-500 font-medium">Fiche descriptive de la matière</p>
+                  <p className="text-xs text-slate-500 font-medium truncate">
+                    Fiche descriptive ({terminology.subject})
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedCourseDetail(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-white rounded-xl transition-colors"
+                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-white rounded-xl transition-colors shrink-0"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/70">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    {Number(selectedCourseDetail.coefficient || 1) > 20 ? 'Barème Officiel' : 'Coefficient'}
+                    {Number(selectedCourseDetail.coefficient || 1) > 20 ? 'Barème Officiel' : terminology.creditsOrCoef}
                   </span>
                   <span className="text-sm font-black text-slate-800">
                     {Number(selectedCourseDetail.coefficient || 1) > 20
                       ? `Sur ${selectedCourseDetail.coefficient} pts`
-                      : `Coeff. ${selectedCourseDetail.coefficient || 1}`}
+                      : `${terminology.creditsOrCoef} ${selectedCourseDetail.coefficient || 1}`}
                   </span>
                 </div>
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/70">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Année Académique</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                    {terminology.academicYear}
+                  </span>
                   <span className="text-sm font-bold text-slate-800">
                     {academicYearLabel || 'Session active'}
                   </span>
@@ -732,31 +1131,32 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
               </div>
 
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-1.5">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Professeur Référent</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  {terminology.teacher} Référent
+                </span>
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs">
+                  <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs shrink-0">
                     <User size={14} />
                   </div>
-                  <div>
-                    <p className="text-xs font-bold text-slate-900">
-                      {selectedCourseDetail.staff 
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {selectedCourseDetail.staff
                         ? formatFullName(`${selectedCourseDetail.staff.first_name || ''} ${selectedCourseDetail.staff.last_name || ''}`)
-                        : 'Enseignant non assigné'
-                      }
+                        : `${terminology.teacher} non assigné`}
                     </p>
                     <p className="text-[10px] text-slate-400">Corps professoral actif</p>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedCourseDetail(null);
                     navigate('/mon-horaire');
                   }}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
+                  className="px-4 py-2.5 sm:py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all text-center"
                 >
                   Voir l'horaire
                 </button>
@@ -766,7 +1166,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                     setSelectedCourseDetail(null);
                     navigate('/mes-cours');
                   }}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all"
+                  className="px-4 py-2.5 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all text-center"
                 >
                   Ouvrir l'Espace Cours
                 </button>

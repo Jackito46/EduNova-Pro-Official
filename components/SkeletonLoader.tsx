@@ -436,26 +436,30 @@ export const ModernDashboardSkeleton: React.FC<{
 
     {variant === 'student' ? (
       <>
-        {/* 3 Student KPI Cards Skeleton */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-3">
+        {/* 4 Student KPI Cards Skeleton */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-3">
               <div className="flex items-center justify-between">
                 <Skeleton className="h-3.5 w-28" />
                 <Skeleton className="h-9 w-9 bg-indigo-50/80 rounded-xl shrink-0" />
               </div>
               <div className="space-y-2 pt-1">
-                <Skeleton className="h-7 w-32" />
+                <Skeleton className="h-7 w-28" />
+                <Skeleton className="h-2 w-full rounded-full" />
                 <Skeleton className="h-3 w-24" />
               </div>
             </div>
           ))}
         </div>
 
-        {/* 3 Student Modules Skeleton (Matières, Notes, Finance) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {/* 3 Student Modules Skeleton (Cours, Notes, Finance) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {[1, 2, 3].map((col) => (
-            <div key={col} className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-4">
+            <div
+              key={col}
+              className={`bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-4 ${col === 3 ? 'md:col-span-2 xl:col-span-1' : ''}`}
+            >
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-2.5">
                   <Skeleton className="h-8 w-8 rounded-xl shrink-0" />

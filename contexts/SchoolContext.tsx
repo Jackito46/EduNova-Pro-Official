@@ -13,6 +13,10 @@ interface SchoolContextType {
   setCurrentCampusId: (id: string | null) => void;
   refreshCampuses: () => Promise<void>;
   activeAcademicYear: AcademicYear | null;
+  academicYears: AcademicYear[];
+  selectedAcademicYearId: string;
+  setSelectedAcademicYearId: (id: string) => void;
+  selectedAcademicYear: AcademicYear | null;
   refreshActiveYear: () => Promise<void>;
   globalModules: string[];
   isModuleEnabled: (moduleId: string) => boolean;
@@ -49,6 +53,37 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
       return cached ? JSON.parse(cached) : null;
     } catch { return null; }
   });
+  const [academicYears, setAcademicYears] = useState<AcademicYear[]>(() => {
+    if (!schoolId) return [];
+    try {
+      const cached = localStorage.getItem(`edunova_cached_years_${schoolId}`);
+      const parsed = cached ? JSON.parse(cached) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
+  const [selectedAcademicYearId, setSelectedAcademicYearIdState] = useState<string>(() => {
+    if (!schoolId) return '';
+    try {
+      const sessionKey = `edunova_selected_year_${schoolId}_${user?.id || 'user'}`;
+      const saved = sessionStorage.getItem(sessionKey);
+      if (saved) return saved;
+      const cachedActive = localStorage.getItem(`edunova_cached_active_year_${schoolId}`);
+      if (cachedActive) {
+        const parsed = JSON.parse(cachedActive);
+        if (parsed?.id) return parsed.id;
+      }
+    } catch {}
+    return '';
+  });
+
+  const handleSetSelectedAcademicYearId = useCallback((yearId: string) => {
+    setSelectedAcademicYearIdState(yearId);
+    if (schoolId && yearId) {
+      try {
+        sessionStorage.setItem(`edunova_selected_year_${schoolId}_${user?.id || 'user'}`, yearId);
+      } catch {}
+    }
+  }, [schoolId, user?.id]);
   const [globalModules, setGlobalModules] = useState<string[]>(() => {
     try {
       const cached = localStorage.getItem('edunova_cached_global_modules');
@@ -287,9 +322,18 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
 
     // Instant hydration from cache
     try {
+      const cachedYears = localStorage.getItem(yearsCacheKey);
+      if (cachedYears) {
+        const parsedYears = JSON.parse(cachedYears);
+        if (Array.isArray(parsedYears)) setAcademicYears(parsedYears);
+      }
       const cached = localStorage.getItem(activeCacheKey);
       if (cached) {
-        setActiveAcademicYear(JSON.parse(cached));
+        const parsedActive = JSON.parse(cached);
+        setActiveAcademicYear(parsedActive);
+        if (!selectedAcademicYearId && parsedActive?.id) {
+          setSelectedAcademicYearIdState(parsedActive.id);
+        }
       }
     } catch {}
 
@@ -313,6 +357,7 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
         return;
       }
 
+      setAcademicYears(yearsData);
       try {
         localStorage.setItem(yearsCacheKey, JSON.stringify(yearsData));
         localStorage.setItem(`edunova_has_session_${schoolId}`, 'true');
@@ -331,6 +376,10 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
         try {
           localStorage.setItem(activeCacheKey, JSON.stringify(dbActive));
         } catch {}
+        setSelectedAcademicYearIdState(prev => {
+          if (prev && yearsData.some((y: any) => y.id === prev)) return prev;
+          return dbActive!.id;
+        });
       }
 
     } catch (e) {
@@ -467,6 +516,14 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     return getTerminology((school?.school_type as SchoolType) || SchoolType.CLASSIC);
   }, [school?.school_type]);
 
+  const selectedAcademicYear = useMemo(() => {
+    if (selectedAcademicYearId && academicYears.length > 0) {
+      const found = academicYears.find(y => y.id === selectedAcademicYearId);
+      if (found) return found;
+    }
+    return activeAcademicYear;
+  }, [selectedAcademicYearId, academicYears, activeAcademicYear]);
+
   const contextValue = useMemo(() => ({
     school, 
     terminology, 
@@ -477,6 +534,10 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     setCurrentCampusId: handleSetCampusId,
     refreshCampuses: fetchCampuses,
     activeAcademicYear,
+    academicYears,
+    selectedAcademicYearId: selectedAcademicYearId || activeAcademicYear?.id || '',
+    setSelectedAcademicYearId: handleSetSelectedAcademicYearId,
+    selectedAcademicYear,
     refreshActiveYear: fetchActiveAcademicYear,
     globalModules,
     isModuleEnabled,
@@ -488,6 +549,10 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     campuses, 
     currentCampusId, 
     activeAcademicYear,
+    academicYears,
+    selectedAcademicYearId,
+    handleSetSelectedAcademicYearId,
+    selectedAcademicYear,
     globalModules,
     isModuleEnabled,
     fetchGlobalModules

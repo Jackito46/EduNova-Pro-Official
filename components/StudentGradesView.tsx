@@ -132,7 +132,7 @@ export const StudentGradesView: React.FC<StudentGradesViewProps> = ({ user }) =>
               </span>
             </h1>
             <p className="text-xs text-slate-500 font-medium">
-              Année Académique : <span className="text-slate-800 font-bold">{activeYear?.label || '--'}</span>
+              {terminology.academicYear} : <span className="text-slate-800 font-bold">{activeYear?.label || '--'}</span>
             </p>
           </div>
         </div>
@@ -152,7 +152,7 @@ export const StudentGradesView: React.FC<StudentGradesViewProps> = ({ user }) =>
           </div>
           <h3 className="text-sm font-bold text-slate-700 mb-1">Aucune note enregistrée</h3>
           <p className="text-slate-500 font-medium text-xs max-w-sm mx-auto">
-            Les résultats d'évaluations et examens apparaîtront ici dès leur validation par les enseignants.
+            Les résultats d'évaluations et examens apparaîtront ici dès leur validation par les {terminology.teachers.toLowerCase()}.
           </p>
         </div>
       ) : (
@@ -222,7 +222,7 @@ export const StudentGradesView: React.FC<StudentGradesViewProps> = ({ user }) =>
                                   {grade.subject?.name || grade.subject_id}
                                 </span>
                                 <span className="text-[10px] font-medium text-slate-400">
-                                  {ev?.name || (coef > 1 ? `Coefficient ${coef}` : 'Évaluation périodique')}
+                                  {ev?.name || (coef > 1 ? `${terminology.creditsOrCoef} ${coef}` : 'Évaluation périodique')}
                                 </span>
                               </div>
                             </td>

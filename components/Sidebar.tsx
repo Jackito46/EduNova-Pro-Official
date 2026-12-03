@@ -487,11 +487,18 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
 
           {user.role === UserRole.STUDENT && (
             <div className="space-y-1 pt-2">
-               {renderMenuHeader("espaceEtudiant", "Mon Espace ÉduNova", GraduationCap)}
+               {renderMenuHeader("espaceEtudiant", `Mon Espace ${terminology.student}`, GraduationCap)}
                {openMenus.espaceEtudiant && (
                  <div className="space-y-0.5 animate-in slide-in-from-top-2 duration-200 border-l-2 border-slate-200/80 ml-2.5 pl-1">
                    {renderNavLink({ name: 'Mon Profil', path: '/profil' }, true, UserCircle)}
-                   {renderNavLink({ name: 'Mes Cours', path: '/mes-cours' }, true, BookOpen)}
+                   {renderNavLink({
+                     name: school?.school_type === 'UNIVERSITY'
+                       ? 'Mes Cours (UE)'
+                       : school?.school_type === 'PROFESSIONAL'
+                       ? 'Mes Modules'
+                       : 'Mes Matières',
+                     path: '/mes-cours'
+                   }, true, BookOpen)}
                    {renderNavLink({ name: 'Mes Devoirs', path: '/mes-devoirs' }, true, CheckSquare)}
                    {renderNavLink({ name: 'Mon Horaire', path: '/mon-horaire' }, true, Clock)}
                    {isExamsEnabled && renderNavLink({ name: 'Mes Notes', path: '/mes-notes' }, true, TrendingUp)}
