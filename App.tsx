@@ -346,7 +346,16 @@ const App: React.FC = () => {
       
       if (data) {
         console.log("App.tsx: Profile synced successfully");
-        const profile = data as UserProfile;
+        const profile = data as UserProfile & { student_id?: string };
+        if (profile.role === UserRole.STUDENT && !profile.student_id) {
+          try {
+            const { data: sessionRes } = await supabase.auth.getSession();
+            const metaStudentId = sessionRes?.session?.user?.user_metadata?.student_id;
+            if (metaStudentId) {
+              profile.student_id = metaStudentId;
+            }
+          } catch {}
+        }
         if (isRecovery) {
           profile.force_password_change = true;
         } else if (profile.expires_at && new Date(profile.expires_at).getTime() <= Date.now() && profile.role !== 'SUPER_ADMIN' && !profile.is_super_admin) {

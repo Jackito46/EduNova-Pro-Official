@@ -63,6 +63,7 @@ import { ConnectionRetryFallback as RetryableError } from './ConnectionRetryFall
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { formatStudentName, formatFullName } from '../utils/formatters';
 import { displayIdentifier, normalizeIdentifier } from '../utils/authHelpers';
+import { resolveAuthenticatedStudent } from '../utils/studentResolver';
 import { canCurrentUserAccessOfflineVault } from './RoleGuard';
 import { NotificationBanner } from './NotificationBanner';
 import { AutonomousAdminWarningBanner } from './AutonomousAdminWarningBanner';
@@ -401,9 +402,14 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     }
     fetchInFlightRef.current = true;
 
-    const cacheKey = `edunova_dash_cache_v2_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}`;
-    const defaultCacheKey = `edunova_dash_cache_v2_${user.school_id}_default_${currentCampusId || 'all'}_${user.role}`;
-    const legacyCacheKey = `edunova_dash_cache_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}`;
+    const isPersonalPortal = user.role === UserRole.STUDENT || user.role === UserRole.PARENT;
+    const cachePrefix = isPersonalPortal ? 'edunova_dash_cache_v3' : 'edunova_dash_cache_v2';
+    const cacheUserSuffix = isPersonalPortal ? `_${user.id || user.email || 'user'}` : '';
+    const cacheKey = `${cachePrefix}_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`;
+    const defaultCacheKey = `${cachePrefix}_${user.school_id}_default_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`;
+    const legacyCacheKey = isPersonalPortal
+      ? `${cachePrefix}_session_${user.school_id}_${selectedYearId || 'default'}_${user.role}${cacheUserSuffix}`
+      : `edunova_dash_cache_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}`;
 
     let hasLoadedFromCache = false;
     let cachedTimestamp: number | null = null;
@@ -1075,86 +1081,19 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           setTeacherStats(computedTeacherStats);
         }
       } else if (user.role === UserRole.STUDENT) {
-        // Resolve student robustly across school scope, identifiers, and name order (First Last / Last First)
-        const userSchoolId = user.school_id || school?.id;
-        const rawEmail = (user.email || '').trim().toLowerCase();
-        const shortId = displayIdentifier(rawEmail).toLowerCase();
-        const normId = normalizeIdentifier(rawEmail).toLowerCase();
-        const studentIdFromUser = (user as any)?.student_id;
-
-        const nameParts = (user.full_name || '').trim().split(/\s+/).filter(Boolean);
-        const firstPart = nameParts[0] || '';
-        const restParts = nameParts.slice(1).join(' ');
-
-        const studentOrConditions: string[] = [];
-        if (studentIdFromUser) {
-          studentOrConditions.push(`id.eq."${studentIdFromUser}"`);
-        }
-        [rawEmail, shortId, normId]
-          .filter(Boolean)
-          .forEach(idVal => {
-            studentOrConditions.push(`parent_email.ilike."${idVal}"`);
-          });
-
-        if (firstPart && restParts) {
-          studentOrConditions.push(`and(first_name.ilike."${firstPart}%",last_name.ilike."%${restParts}%")`);
-          studentOrConditions.push(`and(last_name.ilike."${firstPart}%",first_name.ilike."%${restParts}%")`);
-        }
-
-        let studentQuery = supabase
-          .from('students')
-          .select('*, class:classes(id, name)')
-          .order('created_at', { ascending: false })
-          .limit(1);
-
-        if (userSchoolId) {
-          studentQuery = studentQuery.eq('school_id', userSchoolId);
-        }
-        if (studentOrConditions.length > 0) {
-          studentQuery = studentQuery.or(studentOrConditions.join(','));
-        }
-
-        let { data: studentData } = await studentQuery.maybeSingle();
-
-        // Accent-insensitive JS fallback within school
-        if (!studentData && userSchoolId) {
-          const { data: schoolStudents } = await supabase
-            .from('students')
-            .select('*, class:classes(id, name)')
-            .eq('school_id', userSchoolId);
-
-          const normText = (v: string) =>
-            (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-          const normFullName = normText(user.full_name || '');
-
-          studentData = (schoolStudents || []).find((s: any) => {
-            if (studentIdFromUser && s.id === studentIdFromUser) return true;
-            const pEmail = (s.parent_email || '').trim().toLowerCase();
-            if (pEmail && (pEmail === rawEmail || pEmail === shortId || pEmail === normId)) return true;
-            const fl = normText(`${s.first_name || ''} ${s.last_name || ''}`);
-            const lf = normText(`${s.last_name || ''} ${s.first_name || ''}`);
-            return normFullName.length > 0 && (fl === normFullName || lf === normFullName);
-          }) || null;
-        }
+        // Resolve exact student by priority: student_id -> parent_email -> name fallback (avoids homonym confusion)
+        let studentData = await resolveAuthenticatedStudent(
+          user,
+          activeYear.id,
+          user.school_id || school?.id || null
+        );
 
         if (studentData) {
-          // Fetch enrollments early to resolve active class for current year and returning status
+          // Fetch enrollments for returning student admission fee calculation
           const { data: enrollmentsData } = await supabase
             .from('enrollments')
-            .select('academic_year_id, class_id, class:classes(id, name)')
+            .select('academic_year_id')
             .eq('student_id', studentData.id);
-
-          const activeEnrollment = (enrollmentsData || []).find((e: any) => e.academic_year_id === activeYear.id);
-          if (activeEnrollment?.class_id && activeEnrollment.class_id !== studentData.class_id) {
-            const enrolledClass = Array.isArray(activeEnrollment.class)
-              ? activeEnrollment.class[0]
-              : activeEnrollment.class;
-            studentData = {
-              ...studentData,
-              class_id: activeEnrollment.class_id,
-              class: enrolledClass || studentData.class
-            };
-          }
 
           setCurrentStudent(studentData);
 
@@ -1885,7 +1824,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         const serialized = JSON.stringify(persistentPayload);
         localStorage.setItem(cacheKey, serialized);
         localStorage.setItem(defaultCacheKey, serialized);
-        localStorage.setItem(`edunova_dash_cache_v2_${user.school_id}_${activeYear.id}_${currentCampusId || 'all'}_${user.role}`, serialized);
+        localStorage.setItem(`${cachePrefix}_${user.school_id}_${activeYear.id}_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`, serialized);
         sessionStorage.setItem(legacyCacheKey, serialized);
       } catch (e) {}
 

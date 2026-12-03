@@ -484,7 +484,11 @@ const Login: React.FC<LoginProps> = ({
           Promise.resolve(profilePromise).then(res => {
             if (!res.error && res.data) {
               try {
-                window.localStorage.setItem('edunova_user_profile', JSON.stringify({ ...res.data, current_session_id: sessionId }));
+                window.localStorage.setItem('edunova_user_profile', JSON.stringify({
+                  ...res.data,
+                  ...(meta.student_id ? { student_id: meta.student_id } : {}),
+                  current_session_id: sessionId
+                }));
               } catch(err) {}
             }
           }).catch(() => {});
@@ -493,10 +497,12 @@ const Login: React.FC<LoginProps> = ({
         // Robust fallback: If profile is not found or timed out, synthesize from user session metadata
         let finalProfile: UserProfile;
         if (profile) {
-          finalProfile = profile as UserProfile;
+          finalProfile = {
+            ...profile,
+            ...(meta.student_id && !(profile as any).student_id ? { student_id: meta.student_id } : {})
+          } as UserProfile;
         } else {
           console.warn("Table profiles lente ou inaccessible, synthèse immédiate du profil via session metadata");
-          const meta = authData.user.user_metadata || {};
           const isSuper = Boolean(meta.is_super_admin || meta.role === 'SUPER_ADMIN' || targetEmail.toLowerCase().includes('jackito'));
           finalProfile = {
             id: authData.user.id,
@@ -504,6 +510,7 @@ const Login: React.FC<LoginProps> = ({
             full_name: meta.full_name || meta.name || targetEmail.split('@')[0],
             role: (meta.role as any) || (isSuper ? 'SUPER_ADMIN' : 'SCHOOL_ADMIN'),
             school_id: meta.school_id || null,
+            ...(meta.student_id ? { student_id: meta.student_id } : {}),
             is_super_admin: isSuper,
             is_active: true,
             created_at: new Date().toISOString()
