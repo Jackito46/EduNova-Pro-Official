@@ -19,7 +19,10 @@ export const StudentGradesView: React.FC<StudentGradesViewProps> = ({ user }) =>
 
   useEffect(() => {
     const fetchGrades = async () => {
-      if (!studentData) {
+      if (!studentData || studentData.isEnrolledInTargetYear === false) {
+        setGrades([]);
+        setClassSubjects([]);
+        setEvaluationsMap({});
         setLoading(false);
         return;
       }
@@ -33,23 +36,28 @@ export const StudentGradesView: React.FC<StudentGradesViewProps> = ({ user }) =>
             .select('id, subject_id, coefficient')
             .eq('class_id', studentData.class_id);
           setClassSubjects(csData || []);
+        } else {
+          setClassSubjects([]);
         }
 
-        // Fetch grades (including untagged academic_year_id or fallback without column)
+        // Fetch grades (including untagged academic_year_id ONLY on the active session)
         let data: any[] | null = null;
         let error: any = null;
+        const isTargetActive = Boolean(!activeYear || activeYear.is_active || activeYear.status === 'ACTIVE');
 
         if (activeYear?.id) {
-          const res = await supabase
+          const baseQ = supabase
             .from('grades')
             .select('*, subject:subjects(id, name, code)')
-            .eq('student_id', studentData.id)
-            .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
+            .eq('student_id', studentData.id);
+          const res = isTargetActive
+            ? await baseQ.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+            : await baseQ.eq('academic_year_id', activeYear.id);
           data = res.data;
           error = res.error;
         }
 
-        if (!activeYear?.id || error) {
+        if (!activeYear?.id || (error && isTargetActive)) {
           const retry = await supabase
             .from('grades')
             .select('*, subject:subjects(id, name, code)')

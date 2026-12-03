@@ -22,7 +22,9 @@ import {
   CalendarCheck,
   CheckSquare,
   UserCircle,
-  Sparkles
+  Sparkles,
+  RefreshCw,
+  ArrowLeft
 } from 'lucide-react';
 
 interface StudentDashboardGridProps {
@@ -65,6 +67,12 @@ interface StudentDashboardGridProps {
   homeworks?: any[];
   onOpenWalletTopUp: () => void;
   academicYearLabel?: string;
+  selectedSession?: any;
+  activeSession?: any;
+  onSelectSession?: (yearId: string) => void;
+  isEnrolledInSelectedSession?: boolean;
+  previousSessionArrears?: number;
+  isSwitchingSession?: boolean;
 }
 
 const WEEK_DAYS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
@@ -78,7 +86,13 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
   schedule = [],
   homeworks = [],
   onOpenWalletTopUp,
-  academicYearLabel
+  academicYearLabel,
+  selectedSession,
+  activeSession,
+  onSelectSession,
+  isEnrolledInSelectedSession = true,
+  previousSessionArrears = 0,
+  isSwitchingSession = false
 }) => {
   const navigate = useNavigate();
   const { terminology, school } = useSchool();
@@ -244,8 +258,95 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
   const attAbsent = studentStats.attendanceAbsent || 0;
   const attRate = attTotal > 0 ? studentStats.attendanceRate : 100;
 
+  const isFutureSession = selectedSession?.status === 'FUTURE';
+  const isActiveSession = Boolean(!selectedSession || selectedSession?.is_active || selectedSession?.status === 'ACTIVE');
+  const sessionDisplayLabel = selectedSession?.label || selectedSession?.name || academicYearLabel || terminology.academicYear;
+
   return (
     <div id="student-dashboard-grid-root" className="space-y-4 sm:space-y-5 animate-in fade-in duration-300">
+      {/* 0. SESSION SWITCHING & FUTURE/ARCHIVED CONTEXT BANNER */}
+      {(isSwitchingSession || !isActiveSession) && (
+        <div
+          className={`rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 border shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-all ${
+            isFutureSession
+              ? 'bg-gradient-to-r from-amber-50/90 via-white to-indigo-50/60 border-amber-200/90'
+              : 'bg-gradient-to-r from-slate-50 via-white to-indigo-50/50 border-slate-200/90'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
+                isSwitchingSession
+                  ? 'bg-indigo-50 text-indigo-600 border-indigo-200'
+                  : isFutureSession
+                  ? 'bg-amber-100/80 text-amber-700 border-amber-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {isSwitchingSession ? (
+                <RefreshCw size={15} className="animate-spin" />
+              ) : (
+                <Calendar size={15} />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-black text-slate-900">
+                  {isSwitchingSession
+                    ? `Actualisation de la session ${sessionDisplayLabel}...`
+                    : isFutureSession
+                    ? `Session à venir (${sessionDisplayLabel})`
+                    : `Archive · ${sessionDisplayLabel}`}
+                </span>
+                {!isSwitchingSession && (
+                  <span
+                    className={`text-[10px] font-black px-1.5 py-0.5 rounded-md border ${
+                      !isEnrolledInSelectedSession
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : isFutureSession
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {!isEnrolledInSelectedSession
+                      ? 'Réinscription en attente'
+                      : isFutureSession
+                      ? 'Pré-inscrit(e)'
+                      : 'Session clôturée'}
+                  </span>
+                )}
+              </div>
+              {!isSwitchingSession && (
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                  {!isEnrolledInSelectedSession
+                    ? `Votre dossier n'est pas encore rattaché à une ${classLower} pour ${sessionDisplayLabel}.`
+                    : isFutureSession
+                    ? `Votre ${classLower} et les frais prévus pour ${sessionDisplayLabel} sont prêts.`
+                    : `Consultation en lecture seule de vos archives pour ${sessionDisplayLabel}.`}
+                  {previousSessionArrears > 0 && (
+                    <span className="ml-1 font-bold text-rose-600">
+                      • Solde session en cours : {previousSessionArrears.toLocaleString()} HTG.
+                    </span>
+                  )}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {!isActiveSession && activeSession?.id && onSelectSession && (
+            <button
+              type="button"
+              onClick={() => onSelectSession(activeSession.id)}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-2xs transition-all shrink-0 cursor-pointer"
+            >
+              <ArrowLeft size={13} />
+              <span>Revenir à {activeSession.label || 'la session active'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className={isSwitchingSession ? 'space-y-4 sm:space-y-5 opacity-60 pointer-events-none transition-opacity duration-200' : 'space-y-4 sm:space-y-5 transition-opacity duration-200'}>
       {/* 1. TOP 4-CARD RESPONSIVE KPI BAR (1 col mobile, 2x2 tablet, 4 cols desktop) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Ma Classe / Discipline / Formation */}
@@ -403,10 +504,24 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                       />
                     </div>
                   )}
-                  <p className={`text-[11px] font-bold flex items-center gap-1.5 ${studentStats.globalDebt <= 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${studentStats.globalDebt <= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                  <p className={`text-[11px] font-bold flex items-center gap-1.5 ${
+                    !isEnrolledInSelectedSession && studentStats.totalDue === 0
+                      ? 'text-slate-500'
+                      : studentStats.globalDebt <= 0
+                      ? 'text-emerald-600'
+                      : 'text-rose-500'
+                  }`}>
+                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      !isEnrolledInSelectedSession && studentStats.totalDue === 0
+                        ? 'bg-amber-400'
+                        : studentStats.globalDebt <= 0
+                        ? 'bg-emerald-500'
+                        : 'bg-rose-500'
+                    }`} />
                     <span className="truncate">
-                      {studentStats.globalDebt <= 0
+                      {!isEnrolledInSelectedSession && studentStats.totalDue === 0
+                        ? 'Aucun frais exigé sur cette session'
+                        : studentStats.globalDebt <= 0
                         ? `Compte ${terminology.tuition.toLowerCase()} en règle`
                         : `Solde restant : ${studentStats.globalDebt.toLocaleString()} HTG`}
                     </span>
@@ -767,11 +882,17 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                     Finance &amp; Économat
                   </h3>
                   <span className={`text-[10px] font-black uppercase px-1.5 py-0.5 rounded-md border shrink-0 ${
-                    studentStats.globalDebt <= 0
+                    !isEnrolledInSelectedSession && studentStats.totalDue === 0
+                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      : studentStats.globalDebt <= 0
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-rose-50 text-rose-700 border-rose-200'
                   }`}>
-                    {studentStats.globalDebt <= 0 ? 'À jour' : 'Solde restant'}
+                    {!isEnrolledInSelectedSession && studentStats.totalDue === 0
+                      ? 'Non inscrit(e)'
+                      : studentStats.globalDebt <= 0
+                      ? 'À jour'
+                      : 'Solde restant'}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 font-medium truncate">
@@ -822,6 +943,12 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
 
             {/* Category breakdown rows */}
             <div className="space-y-1.5">
+              {!isEnrolledInSelectedSession && studentStats.totalDue === 0 ? (
+                <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70 text-[11px] text-amber-800 leading-relaxed">
+                  Aucun frais généré pour <strong>{sessionDisplayLabel}</strong> tant que votre inscription dans cette session n'est pas finalisée.
+                </div>
+              ) : (
+                <>
               {/* Inscription / Admission */}
               <div className="p-2 px-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60 flex items-center justify-between text-xs">
                 <div>
@@ -849,6 +976,8 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                   </span>
                 </div>
               </div>
+                </>
+              )}
 
               {/* Frais Divers Obligatoires */}
               {((studentStats.miscExpected || 0) > 0 || (studentStats.miscPaid || 0) > 0) && (
@@ -1175,6 +1304,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

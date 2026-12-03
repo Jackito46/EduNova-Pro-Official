@@ -84,19 +84,43 @@ import { ClassRevenueModal } from './ClassRevenueModal';
 
 const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
-  const { terminology, currentCampusId, campuses, school, activeAcademicYear, isModuleEnabled } = useSchool();
+  const { terminology, currentCampusId, campuses, school, activeAcademicYear, academicYears: contextAcademicYears, selectedAcademicYearId, setSelectedAcademicYearId, isModuleEnabled } = useSchool();
   const isPresencesEnabled = isModuleEnabled('attendance');
   const isDisciplineEnabled = isModuleEnabled('discipline');
   const isFinanceEnabled = isModuleEnabled('finance');
   const isExamsEnabled = isModuleEnabled('exams');
 
-  const [academicYears, setAcademicYears] = useState<any[]>([]);
-  const [selectedYearId, setSelectedYearId] = useState<string>('');
+  const [academicYears, setAcademicYears] = useState<any[]>(() => contextAcademicYears || []);
+  const [selectedYearId, setSelectedYearId] = useState<string>(() => selectedAcademicYearId || '');
+  const [studentEnrolledYearIds, setStudentEnrolledYearIds] = useState<string[]>([]);
+  const [isEnrolledInSelectedSession, setIsEnrolledInSelectedSession] = useState<boolean>(true);
+  const [previousSessionArrears, setPreviousSessionArrears] = useState<number>(0);
+  const [isSwitchingSession, setIsSwitchingSession] = useState<boolean>(false);
+  const academicYearsRef = useRef<any[]>(contextAcademicYears || []);
   const activeAcademicYearRef = useRef(activeAcademicYear);
   activeAcademicYearRef.current = activeAcademicYear;
   const fetchInFlightRef = useRef(false);
   const autoResolvedYearIdRef = useRef<string | null>(null);
   const canOpenOfflineVault = canCurrentUserAccessOfflineVault(user);
+
+  useEffect(() => {
+    if (contextAcademicYears && contextAcademicYears.length > 0) {
+      academicYearsRef.current = contextAcademicYears;
+      setAcademicYears(prev => (prev.length === 0 ? contextAcademicYears : prev));
+    }
+  }, [contextAcademicYears]);
+
+  useEffect(() => {
+    if (selectedAcademicYearId && selectedAcademicYearId !== selectedYearId) {
+      setSelectedYearId(selectedAcademicYearId);
+    }
+  }, [selectedAcademicYearId, selectedYearId]);
+
+  const handleSelectAcademicYear = useCallback((yearId: string) => {
+    autoResolvedYearIdRef.current = null;
+    setSelectedYearId(yearId);
+    setSelectedAcademicYearId(yearId);
+  }, [setSelectedAcademicYearId]);
   
   const roleLabels: Record<string, string> = {
     'super_admin': 'Super Administrateur',
@@ -257,6 +281,21 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     
     return data;
   }, [classChartData, revenueSearch, revenueSortType]);
+
+  const visibleAcademicYears = useMemo(() => {
+    if (user.role !== UserRole.STUDENT) return academicYears;
+    const enrolledSet = new Set(studentEnrolledYearIds);
+    const filtered = academicYears.filter(
+      (y: any) => y.is_active || y.status === 'ACTIVE' || y.status === 'FUTURE' || enrolledSet.has(y.id) || y.id === selectedYearId
+    );
+    const list = filtered.length > 0 ? filtered : academicYears;
+    return [...list].sort((a: any, b: any) => {
+      const rank = (s: any) => (s.is_active || s.status === 'ACTIVE' ? 0 : s.status === 'FUTURE' ? 1 : 2);
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
+      return String(b.label || b.name || '').localeCompare(String(a.label || a.name || ''));
+    });
+  }, [academicYears, user.role, studentEnrolledYearIds, selectedYearId]);
   const [aiInsight, setAiInsight] = useState<string | null>(null);
   const [studentAiGreeting, setStudentAiGreeting] = useState<string | null>(null);
   const [teacherAiGreeting, setTeacherAiGreeting] = useState<string | null>(null);
@@ -455,10 +494,19 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         applied = true;
       }
       if (parsed.currentStudent) setCurrentStudent(parsed.currentStudent);
-      if (parsed.studentCourses) setStudentCourses(parsed.studentCourses);
-      if (parsed.studentRecentGrades) setStudentRecentGrades(parsed.studentRecentGrades);
-      if (parsed.studentSchedule) setStudentSchedule(parsed.studentSchedule);
-      if (parsed.studentHomeworks) setStudentHomeworks(parsed.studentHomeworks);
+      if (Array.isArray(parsed.studentCourses)) setStudentCourses(parsed.studentCourses);
+      if (Array.isArray(parsed.studentRecentGrades)) setStudentRecentGrades(parsed.studentRecentGrades);
+      if (Array.isArray(parsed.studentSchedule)) setStudentSchedule(parsed.studentSchedule);
+      if (Array.isArray(parsed.studentHomeworks)) setStudentHomeworks(parsed.studentHomeworks);
+      if (typeof parsed.isEnrolledInSelectedSession === 'boolean') {
+        setIsEnrolledInSelectedSession(parsed.isEnrolledInSelectedSession);
+      }
+      if (typeof parsed.previousSessionArrears === 'number') {
+        setPreviousSessionArrears(parsed.previousSessionArrears);
+      }
+      if (Array.isArray(parsed.studentEnrolledYearIds)) {
+        setStudentEnrolledYearIds(parsed.studentEnrolledYearIds);
+      }
       if (parsed.parentStats) {
         setParentStats(parsed.parentStats);
         applied = true;
@@ -471,7 +519,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
     // Hydrate immediately from persistent localStorage (<5ms), regardless of age when offline/unstable
     try {
-      const candidateKeys = [cacheKey, defaultCacheKey, legacyCacheKey];
+      const candidateKeys = selectedYearId
+        ? [cacheKey, legacyCacheKey]
+        : [cacheKey, defaultCacheKey, legacyCacheKey];
       for (const k of candidateKeys) {
         const cachedStr = localStorage.getItem(k) || sessionStorage.getItem(k);
         if (cachedStr) {
@@ -480,6 +530,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             hasLoadedFromCache = true;
             cachedTimestamp = parsed.timestamp || null;
             setLoading(false);
+            setIsSwitchingSession(false);
             break;
           }
         }
@@ -495,29 +546,39 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         setError("Mode hors-ligne actif : aucune donnée du tableau de bord n'a encore été mise en cache sur cet appareil.");
       }
       setLoading(false);
+      setIsSwitchingSession(false);
       return;
     }
 
     if (!hasLoadedFromCache) {
-      setLoading(true);
+      if (user.role === UserRole.STUDENT && currentStudent) {
+        setIsSwitchingSession(true);
+      } else {
+        setLoading(true);
+      }
     }
     setError(null);
 
     try {
-      // Étape 1 : Récupérer l'année active en premier avec délai borné
-      const { data: allYears, error: yearsError } = await withTimeout(
-        supabase
-          .from('academic_years')
-          .select('*')
-          .eq('school_id', user.school_id)
-          .order('label', { ascending: false }),
-        8000,
-        'Délai dépassé lors du chargement des années scolaires.'
-      );
+      // Étape 1 : Récupérer les années scolaires (ou réutiliser le cache mémoire lors d'un switch rapide)
+      let allYears: any[] | null = (!forceRefresh && academicYearsRef.current && academicYearsRef.current.length > 0 && selectedYearId)
+        ? academicYearsRef.current
+        : null;
 
-      if (yearsError) throw yearsError;
+      if (!allYears) {
+        const { data: fetchedYears, error: yearsError } = await withTimeout(
+          supabase
+            .from('academic_years')
+            .select('*')
+            .eq('school_id', user.school_id)
+            .order('label', { ascending: false }),
+          8000,
+          'Délai dépassé lors du chargement des années scolaires.'
+        );
 
-      if (allYears) {
+        if (yearsError) throw yearsError;
+        allYears = fetchedYears || [];
+        academicYearsRef.current = allYears;
         setAcademicYears(allYears);
       }
 
@@ -529,24 +590,28 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       if (!activeYear) {
         setLoading(false);
+        setIsSwitchingSession(false);
         return;
       }
 
       if (!selectedYearId && activeYear.id) {
         autoResolvedYearIdRef.current = activeYear.id;
         setSelectedYearId(activeYear.id);
+        setSelectedAcademicYearId(activeYear.id);
       } else if (selectedYearId !== activeYear.id) {
         setSelectedYearId(activeYear.id);
+        setSelectedAcademicYearId(activeYear.id);
       }
 
       setSchoolInfo(prev => ({ ...prev, activeYearName: activeYear.label }));
 
       // Fast-path dédié à l'Espace Élève : évite les 11 requêtes globales établissement (vitesse < 1s)
       if (user.role === UserRole.STUDENT) {
+        const targetYearStatus = activeYear.status || (activeYear.is_active ? 'ACTIVE' : null);
         const [{ data: rateData }, studentData] = await withTimeout(
           Promise.all([
             supabase.from('exchange_rates').select('*').eq('school_id', user.school_id).order('effective_date', { ascending: false }).limit(1),
-            resolveAuthenticatedStudent(user, activeYear.id, user.school_id || school?.id || null)
+            resolveAuthenticatedStudent(user, activeYear.id, user.school_id || school?.id || null, targetYearStatus)
           ]),
           10000,
           'Délai dépassé lors du chargement de votre dossier élève.'
@@ -556,6 +621,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         if (studentData) {
           setCurrentStudent(studentData);
+          const isTargetActiveSession = Boolean(activeYear.is_active || activeYear.status === 'ACTIVE');
+          const isTargetFutureSession = activeYear.status === 'FUTURE';
+          const enrolledInTarget = studentData.isEnrolledInTargetYear !== false;
+          setIsEnrolledInSelectedSession(enrolledInTarget);
 
           const [
             enrollmentsResStudent,
@@ -571,35 +640,48 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           ] = await withTimeout(
             Promise.all([
               supabase.from('enrollments').select('academic_year_id').eq('student_id', studentData.id),
-              studentData.class_id
+              enrolledInTarget && studentData.class_id
                 ? supabase
                     .from('class_subjects')
                     .select('id, class_id, subject_id, coefficient, subject:subjects(id, name, description, category)')
                     .eq('class_id', studentData.class_id)
                 : Promise.resolve({ data: [], error: null } as any),
-              studentData.class_id
+              enrolledInTarget && studentData.class_id
                 ? supabase
                     .from('staff_assignments')
                     .select('id, subject_id, subject_name, day_of_week, start_time, end_time, staff:staff(first_name, last_name), subject:subjects(id, name, description, category)')
                     .eq('class_id', studentData.class_id)
                     .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
                 : Promise.resolve({ data: [], error: null } as any),
-              supabase
-                .from('grades')
-                .select('*, subject:subjects(id, name)')
-                .eq('student_id', studentData.id)
-                .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
-                .order('created_at', { ascending: false }),
-              supabase
-                .from('fee_plans')
-                .select('*')
-                .eq('class_id', studentData.class_id)
-                .eq('academic_year_id', activeYear.id)
-                .maybeSingle(),
-              supabase
-                .from('student_ad_hoc_fees')
-                .select('id, custom_amount, campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, academic_year_id)')
-                .eq('student_id', studentData.id),
+              enrolledInTarget
+                ? (isTargetActiveSession
+                    ? supabase
+                        .from('grades')
+                        .select('*, subject:subjects(id, name)')
+                        .eq('student_id', studentData.id)
+                        .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+                        .order('created_at', { ascending: false })
+                    : supabase
+                        .from('grades')
+                        .select('*, subject:subjects(id, name)')
+                        .eq('student_id', studentData.id)
+                        .eq('academic_year_id', activeYear.id)
+                        .order('created_at', { ascending: false }))
+                : Promise.resolve({ data: [], error: null } as any),
+              enrolledInTarget && studentData.class_id
+                ? supabase
+                    .from('fee_plans')
+                    .select('*')
+                    .eq('class_id', studentData.class_id)
+                    .eq('academic_year_id', activeYear.id)
+                    .maybeSingle()
+                : Promise.resolve({ data: null, error: null } as any),
+              enrolledInTarget
+                ? supabase
+                    .from('student_ad_hoc_fees')
+                    .select('id, custom_amount, campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, academic_year_id)')
+                    .eq('student_id', studentData.id)
+                : Promise.resolve({ data: [], error: null } as any),
               supabase
                 .from('payments')
                 .select('*, campaign:ad_hoc_campaigns(id, name)')
@@ -611,14 +693,24 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 schoolId: user.school_id,
                 exchangeRateFallback: currentExchangeRate
               }).catch(() => null),
-              supabase
-                .from('student_attendances')
-                .select('id, status, date')
-                .eq('student_id', studentData.id)
-                .order('date', { ascending: false })
-                .limit(60)
-                .then(r => r, () => ({ data: [], error: null } as any)),
-              studentData.class_id
+              enrolledInTarget && !isTargetFutureSession
+                ? (() => {
+                    let q = supabase
+                      .from('student_attendances')
+                      .select('id, status, date')
+                      .eq('student_id', studentData.id)
+                      .order('date', { ascending: false })
+                      .limit(60);
+                    if (!isTargetActiveSession && activeYear.start_date) {
+                      q = q.gte('date', String(activeYear.start_date).slice(0, 10));
+                    }
+                    if (!isTargetActiveSession && activeYear.end_date) {
+                      q = q.lte('date', String(activeYear.end_date).slice(0, 10));
+                    }
+                    return q.then(r => r, () => ({ data: [], error: null } as any));
+                  })()
+                : Promise.resolve({ data: [], error: null } as any),
+              enrolledInTarget && studentData.class_id
                 ? supabase
                     .from('homework_assignments')
                     .select('id, title, due_date, due_time, status, submission_type, subject_id, subject:subjects(id, name)')
@@ -634,6 +726,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           );
 
           const enrollmentsData = enrollmentsResStudent?.data || [];
+          const enrolledYearIds = Array.from(new Set(enrollmentsData.map((e: any) => e.academic_year_id).filter(Boolean))) as string[];
+          setStudentEnrolledYearIds(enrolledYearIds);
           const assignData = staffAssignRes?.data || [];
           const scheduleBlocks = assignData.filter((a: any) => a.day_of_week && a.start_time);
           setStudentSchedule(scheduleBlocks);
@@ -789,7 +883,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             !isWalletDeposit(p)
           );
           const activePayments = validStudentPayments.filter((p: any) =>
-            !p.academic_year_id || p.academic_year_id === activeYear.id
+            isTargetActiveSession
+              ? (!p.academic_year_id || p.academic_year_id === activeYear.id)
+              : p.academic_year_id === activeYear.id
           );
 
           const isAdmissionPayment = (p: any) => {
@@ -831,21 +927,27 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           const campaignPayments = activePayments.filter((p: any) => isCampaignPayment(p));
 
           const hasPriorEnrollments = enrollmentsData.some((e: any) => e.academic_year_id !== activeYear.id);
-          const plannedAdmHTG = hasPriorEnrollments
+          const plannedAdmHTG = !enrolledInTarget
+            ? 0
+            : hasPriorEnrollments
             ? Number(planData?.reenrollment_fee || (planData?.inscription_fee ? 0 : 3375))
             : Number(planData?.inscription_fee || 3375);
-          const plannedAdmUSD = hasPriorEnrollments
+          const plannedAdmUSD = !enrolledInTarget
+            ? 0
+            : hasPriorEnrollments
             ? Number(planData?.reenrollment_fee_usd || 0)
             : Number(planData?.inscription_fee_usd || 0);
 
-          const baseFeeHTG = Number(planData?.tuition_fee || 85000);
-          const baseFeeUSD = Number(planData?.tuition_fee_usd || 0);
-          const plannedTuitionHTG = studentData.is_foreign && planData?.foreign_tuition_fee ? Number(planData.foreign_tuition_fee) : baseFeeHTG;
+          const baseFeeHTG = !enrolledInTarget ? 0 : Number(planData?.tuition_fee || 85000);
+          const baseFeeUSD = !enrolledInTarget ? 0 : Number(planData?.tuition_fee_usd || 0);
+          const plannedTuitionHTG = !enrolledInTarget
+            ? 0
+            : (studentData.is_foreign && planData?.foreign_tuition_fee ? Number(planData.foreign_tuition_fee) : baseFeeHTG);
           const plannedTuitionUSD = baseFeeUSD;
 
-          const plannedMiscHTG = planData?.is_misc_mandatory ? Number(planData.misc_fee_htg || 0) : 0;
-          const plannedMiscUSD = planData?.is_misc_mandatory ? Number(planData.misc_fee_usd || 0) : 0;
-          const studentDiscount = Number(studentData.discount_amount || 0);
+          const plannedMiscHTG = (!enrolledInTarget || !planData?.is_misc_mandatory) ? 0 : Number(planData.misc_fee_htg || 0);
+          const plannedMiscUSD = (!enrolledInTarget || !planData?.is_misc_mandatory) ? 0 : Number(planData.misc_fee_usd || 0);
+          const studentDiscount = !enrolledInTarget ? 0 : Number(studentData.discount_amount || 0);
 
           const admBreakdown = computeFeeCategoryBalance(plannedAdmHTG, plannedAdmUSD, admissionPayments, currentExchangeRate);
           const tuitionBreakdown = computeFeeCategoryBalance(plannedTuitionHTG, plannedTuitionUSD, tuitionPayments, currentExchangeRate, studentDiscount);
@@ -854,7 +956,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           let campTotalExpected = 0;
           let campPaid = 0;
           let campRemaining = 0;
-          if (activeCampaignFees.length > 0) {
+          if (enrolledInTarget && activeCampaignFees.length > 0) {
             activeCampaignFees.forEach((fee: any) => {
               const reqAmt = fee.custom_amount !== null && fee.custom_amount !== undefined ? Number(fee.custom_amount) : Number(fee.campaign?.amount || 0);
               const curr = String(fee.currency || fee.campaign?.currency || 'HTG').toUpperCase();
@@ -874,17 +976,28 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               campPaid += cBreakdown.paidHTGEquiv;
               campRemaining += cBreakdown.remainingHTGEquiv;
             });
-          } else if (campaignsExpected > 0) {
+          } else if (enrolledInTarget && campaignsExpected > 0) {
             campTotalExpected = campaignsExpected;
             const cBreakdown = computeFeeCategoryBalance(campaignsExpected, 0, campaignPayments, currentExchangeRate);
             campPaid = cBreakdown.paidHTGEquiv;
             campRemaining = cBreakdown.remainingHTGEquiv;
+          } else if (campaignPayments.length > 0) {
+            const cBreakdown = computeFeeCategoryBalance(0, 0, campaignPayments, currentExchangeRate);
+            campPaid = cBreakdown.paidHTGEquiv;
           }
 
           const totalPaid = admBreakdown.paidHTGEquiv + tuitionBreakdown.paidHTGEquiv + miscBreakdown.paidHTGEquiv + campPaid;
-          const totalExpected = admBreakdown.effectiveDueHTG + tuitionBreakdown.effectiveDueHTG + miscBreakdown.effectiveDueHTG + campTotalExpected;
-          const globalDebt = admBreakdown.remainingHTGEquiv + tuitionBreakdown.remainingHTGEquiv + miscBreakdown.remainingHTGEquiv + campRemaining;
-          const effectiveGlobalDebt = auditResult !== null ? auditResult.totalArrears : globalDebt;
+          const totalExpected = enrolledInTarget
+            ? (admBreakdown.effectiveDueHTG + tuitionBreakdown.effectiveDueHTG + miscBreakdown.effectiveDueHTG + campTotalExpected)
+            : 0;
+          const globalDebt = enrolledInTarget
+            ? (admBreakdown.remainingHTGEquiv + tuitionBreakdown.remainingHTGEquiv + miscBreakdown.remainingHTGEquiv + campRemaining)
+            : 0;
+          const effectiveGlobalDebt = (isTargetActiveSession && enrolledInTarget && auditResult !== null)
+            ? auditResult.totalArrears
+            : globalDebt;
+          const prevArrears = (!isTargetActiveSession && auditResult?.totalArrears) ? auditResult.totalArrears : 0;
+          setPreviousSessionArrears(prevArrears);
 
           const walletCredits = allStudentPayments.filter((p: any) => isPaymentCompleted(p) && isWalletDeposit(p));
           const walletDebits = allStudentPayments.filter((p: any) => isPaymentCompleted(p) && (
@@ -898,8 +1011,12 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             ? Math.max(0, totalCredits - totalDebits)
             : Number(studentData.wallet_balance_htg || 0);
 
+          const computedClassName = enrolledInTarget
+            ? (studentData.class?.name || 'Non assignée')
+            : (isTargetFutureSession ? 'Réinscription en attente' : 'Non inscrit(e)');
+
           const computedStudentStatsFast = {
-            className: studentData.class?.name || 'Non assignée',
+            className: computedClassName,
             attendanceRate: realAttendanceRate,
             attendanceTotal,
             attendancePresent,
@@ -937,16 +1054,21 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             activeYearLabel: activeYear.label,
             studentStats: computedStudentStatsFast,
             currentStudent: studentData,
-            studentCourses: classSubjectsList.length > 0 ? classSubjectsList : undefined,
-            studentRecentGrades: detailedGrades.length > 0 ? detailedGrades : undefined,
+            studentCourses: classSubjectsList,
+            studentRecentGrades: detailedGrades,
             studentSchedule: scheduleBlocks,
             studentHomeworks: rawHomeworks,
+            isEnrolledInSelectedSession: enrolledInTarget,
+            previousSessionArrears: prevArrears,
+            studentEnrolledYearIds: enrolledYearIds,
             timestamp: nowTs
           };
           try {
             const serialized = JSON.stringify(studentPayload);
             localStorage.setItem(cacheKey, serialized);
-            localStorage.setItem(defaultCacheKey, serialized);
+            if (isTargetActiveSession) {
+              localStorage.setItem(defaultCacheKey, serialized);
+            }
             localStorage.setItem(`${cachePrefix}_${user.school_id}_${activeYear.id}_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`, serialized);
             sessionStorage.setItem(legacyCacheKey, serialized);
           } catch {}
@@ -1886,8 +2008,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     } finally {
       fetchInFlightRef.current = false;
       setLoading(false);
+      setIsSwitchingSession(false);
     }
-  }, [user.school_id, user.role, user.email, user.full_name, currentCampusId, selectedYearId]);
+  }, [user.school_id, user.role, user.email, user.full_name, currentCampusId, selectedYearId, setSelectedAcademicYearId]);
 
   useEffect(() => {
     fetchDashboardStats();
@@ -2283,11 +2406,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
 
                 {/* Modern Academic Session Dropdown Selector */}
-                {academicYears.length > 0 && (
+                {visibleAcademicYears.length > 0 && (
                   <AcademicSessionPill
-                    academicYears={academicYears}
+                    academicYears={visibleAcademicYears}
                     selectedYearId={selectedYearId}
-                    onSelectYear={(yearId) => setSelectedYearId(yearId)}
+                    onSelectYear={handleSelectAcademicYear}
                     size="sm"
                     colorScheme="indigo"
                   />
@@ -3288,20 +3411,31 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
         </div>
       ) : user.role === UserRole.STUDENT ? (
-        <StudentDashboardGrid
-          user={user}
-          student={currentStudent}
-          studentStats={studentStats}
-          courses={studentCourses}
-          grades={studentRecentGrades}
-          schedule={studentSchedule}
-          homeworks={studentHomeworks}
-          onOpenWalletTopUp={() => {
-            setSelectedWalletStudent(currentStudent);
-            setShowStudentWalletTopUp(true);
-          }}
-          academicYearLabel={activeAcademicYear?.label || (activeAcademicYear as any)?.name || academicYears.find(y => y.id === selectedYearId)?.name || academicYears.find(y => y.id === selectedYearId)?.label}
-        />
+        (() => {
+          const selectedSessionObj = academicYears.find(y => y.id === selectedYearId) || activeAcademicYear;
+          return (
+            <StudentDashboardGrid
+              user={user}
+              student={currentStudent}
+              studentStats={studentStats}
+              courses={studentCourses}
+              grades={studentRecentGrades}
+              schedule={studentSchedule}
+              homeworks={studentHomeworks}
+              onOpenWalletTopUp={() => {
+                setSelectedWalletStudent(currentStudent);
+                setShowStudentWalletTopUp(true);
+              }}
+              academicYearLabel={selectedSessionObj?.label || (selectedSessionObj as any)?.name}
+              selectedSession={selectedSessionObj}
+              activeSession={activeAcademicYear}
+              onSelectSession={handleSelectAcademicYear}
+              isEnrolledInSelectedSession={isEnrolledInSelectedSession}
+              previousSessionArrears={previousSessionArrears}
+              isSwitchingSession={isSwitchingSession}
+            />
+          );
+        })()
       ) : user.role === UserRole.PARENT ? (
         <ParentDashboardView 
           user={user}

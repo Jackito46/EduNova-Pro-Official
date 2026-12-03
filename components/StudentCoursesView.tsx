@@ -25,7 +25,8 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
 
   useEffect(() => {
     const fetchCourses = async () => {
-      if (!studentData?.class_id) {
+      if (!studentData?.class_id || studentData?.isEnrolledInTargetYear === false) {
+        setSubjects([]);
         setLoading(false);
         return;
       }
@@ -93,7 +94,10 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
             .select('subject_id, subject:subjects(*)')
             .eq('student_id', studentData.id);
           if (activeYear?.id) {
-            gradesQuery = gradesQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
+            const isTargetActive = Boolean(activeYear.is_active || activeYear.status === 'ACTIVE');
+            gradesQuery = isTargetActive
+              ? gradesQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+              : gradesQuery.eq('academic_year_id', activeYear.id);
           }
           const { data: gradeSubjects } = await gradesQuery;
           (gradeSubjects || []).forEach((g: any) => {

@@ -38,9 +38,11 @@ interface StudentFinanceViewProps {
 
 export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) => {
   const location = useLocation();
-  const { school, terminology } = useSchool();
+  const { school, terminology, activeAcademicYear, setSelectedAcademicYearId } = useSchool();
   const isMultiCurrency = Boolean(school?.global_settings?.multi_currency_enabled);
   const { studentData, activeYear, loading: studentLoading } = useStudent(user);
+  const isEnrolledInSelectedYear = studentData?.isEnrolledInTargetYear !== false;
+  const isTargetActiveSession = Boolean(!activeYear || activeYear.is_active || activeYear.status === 'ACTIVE');
   const [payments, setPayments] = useState<any[]>([]);
   const [feePlan, setFeePlan] = useState<any>(null);
   const [adHocCampaigns, setAdHocCampaigns] = useState<any[]>([]);
@@ -287,31 +289,38 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
             .eq('school_id', user.school_id)
             .order('effective_date', { ascending: false })
             .limit(1),
-          supabase
-            .from('fee_plans')
-            .select('*')
-            .eq('class_id', studentData.class_id)
-            .eq('academic_year_id', activeYear.id)
-            .maybeSingle(),
+          isEnrolledInSelectedYear && studentData.class_id
+            ? supabase
+                .from('fee_plans')
+                .select('*')
+                .eq('class_id', studentData.class_id)
+                .eq('academic_year_id', activeYear.id)
+                .maybeSingle()
+            : Promise.resolve({ data: null, error: null } as any),
           supabase
             .from('payments')
             .select('*, campaign:ad_hoc_campaigns(id, name, currency, amount)')
             .eq('student_id', studentData.id)
             .order('created_at', { ascending: false }),
-          supabase
-            .from('student_ad_hoc_fees')
-            .select(`
-              id,
-              custom_amount,
-              adjustment_reason,
-              campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, due_date, type, academic_year_id)
-            `)
-            .eq('student_id', studentData.id)
+          isEnrolledInSelectedYear
+            ? supabase
+                .from('student_ad_hoc_fees')
+                .select(`
+                  id,
+                  custom_amount,
+                  adjustment_reason,
+                  campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, due_date, type, academic_year_id)
+                `)
+                .eq('student_id', studentData.id)
+            : Promise.resolve({ data: [], error: null } as any)
         ]);
 
         const currentRate = Number(rateRes?.[0]?.rate_usd_to_htg || rateRes?.[0]?.rate || 135.0);
         setExchangeRate(currentRate);
         setFeePlan(planData);
+        if (!isEnrolledInSelectedYear) {
+          setAdHocCampaigns([]);
+        }
 
         if (paymentsErr) {
           console.error("Erreur chargement payments dans StudentFinanceView:", paymentsErr);
@@ -319,7 +328,9 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
 
         const validSessionPayments = (paymentsData || []).filter((p: any) => {
           if (!activeYear?.id) return true;
-          return !p.academic_year_id || p.academic_year_id === activeYear.id;
+          return isTargetActiveSession
+            ? (!p.academic_year_id || p.academic_year_id === activeYear.id)
+            : p.academic_year_id === activeYear.id;
         });
 
         let allPayments = [...validSessionPayments];
@@ -429,7 +440,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
       }
     };
     fetchFinances();
-  }, [studentData, activeYear, user.school_id]);
+  }, [studentData, activeYear, user.school_id, isEnrolledInSelectedYear, isTargetActiveSession]);
 
 
   if (studentLoading || loading) {
@@ -536,22 +547,26 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
   const campaignPayments = feePayments.filter(p => isCampPmt(p));
   const tuitionPayments = feePayments.filter(p => !isCampPmt(p) && !isAdmissionPayment(p) && !isMiscPayment(p));
 
-  // Frais prévus
-  const admissionNativeHTG = Number(feePlan?.inscription_fee || 0);
-  const admissionNativeUSD = Number(feePlan?.inscription_fee_usd || 0);
+  // Frais prévus (zéro tant que l'élève n'est pas inscrit dans la session sélectionnée)
+  const admissionNativeHTG = isEnrolledInSelectedYear ? Number(feePlan?.inscription_fee || 0) : 0;
+  const admissionNativeUSD = isEnrolledInSelectedYear ? Number(feePlan?.inscription_fee_usd || 0) : 0;
 
-  const baseTuitionFee = Number(feePlan?.tuition_fee || 85000);
-  const tuitionNativeUSD = Number(feePlan?.tuition_fee_usd || 0);
-  const tuitionNativeHTG = studentData.is_foreign && feePlan?.foreign_tuition_fee 
-    ? Number(feePlan.foreign_tuition_fee) 
+  const baseTuitionFee = isEnrolledInSelectedYear ? Number(feePlan?.tuition_fee || 85000) : 0;
+  const tuitionNativeUSD = isEnrolledInSelectedYear ? Number(feePlan?.tuition_fee_usd || 0) : 0;
+  const tuitionNativeHTG = !isEnrolledInSelectedYear
+    ? 0
+    : studentData.is_foreign && feePlan?.foreign_tuition_fee
+    ? Number(feePlan.foreign_tuition_fee)
     : baseTuitionFee;
 
-  const hasMiscFee = feePlan?.is_misc_mandatory || Number(feePlan?.misc_fee_usd || 0) > 0 || Number(feePlan?.misc_fee_htg || 0) > 0;
-  const miscNativeHTG = Number(feePlan?.misc_fee_htg || 0);
-  const miscNativeUSD = Number(feePlan?.misc_fee_usd || 0);
+  const hasMiscFee = isEnrolledInSelectedYear && Boolean(
+    feePlan?.is_misc_mandatory || Number(feePlan?.misc_fee_usd || 0) > 0 || Number(feePlan?.misc_fee_htg || 0) > 0
+  );
+  const miscNativeHTG = isEnrolledInSelectedYear ? Number(feePlan?.misc_fee_htg || 0) : 0;
+  const miscNativeUSD = isEnrolledInSelectedYear ? Number(feePlan?.misc_fee_usd || 0) : 0;
 
   // Remises
-  const totalDiscount = Number(studentData.discount_amount || 0);
+  const totalDiscount = isEnrolledInSelectedYear ? Number(studentData.discount_amount || 0) : 0;
 
   // Calculs via le moteur financier unifié multi-devises
   const admissionDetails = getFormattedFeeRowDetails(admissionNativeHTG, admissionNativeUSD, admissionPayments, exchangeRate, 0);
@@ -700,6 +715,26 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
           </div>
         </div>
       </div>
+
+      {!isEnrolledInSelectedYear && (
+        <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <Info size={16} className="text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+            <p className="text-xs text-amber-900 font-medium">
+              Inscription en attente pour la session <strong>{activeYear?.label || '--'}</strong> : aucun frais scolaire n'est encore exigible sur cette session.
+            </p>
+          </div>
+          {activeAcademicYear?.id && activeAcademicYear.id !== activeYear?.id && (
+            <button
+              type="button"
+              onClick={() => setSelectedAcademicYearId(activeAcademicYear.id)}
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-2xs transition-all shrink-0 cursor-pointer"
+            >
+              Revenir à {activeAcademicYear.label}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Bannière Portefeuille Numérique de l'Élève & Renflouement en Ligne */}
       <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-cyan-50 border border-emerald-200/90 rounded-2xl p-3 sm:p-3.5 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">

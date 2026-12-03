@@ -17,7 +17,8 @@ export const StudentScheduleView: React.FC<StudentScheduleViewProps> = ({ user }
 
   useEffect(() => {
     const fetchSchedule = async () => {
-      if (!studentData?.class_id || !activeYear) {
+      if (!studentData?.class_id || !activeYear || studentData.isEnrolledInTargetYear === false) {
+        setSchedule([]);
         setLoading(false);
         return;
       }
