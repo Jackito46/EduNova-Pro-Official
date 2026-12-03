@@ -188,11 +188,6 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
                       <h3 className="font-bold text-slate-800 text-sm leading-tight group-hover:text-indigo-600 transition-colors line-clamp-1">
                         {item.subject?.name}
                       </h3>
-                      {item.subject?.code && (
-                        <span className="text-[10px] font-mono text-slate-400 font-bold uppercase">
-                          {item.subject.code}
-                        </span>
-                      )}
                     </div>
                   </div>
                   {item.coefficient > 1 && (
@@ -211,7 +206,7 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
                 <div className="flex items-center gap-1.5 text-slate-600">
                   <User size={13} className="text-slate-400" />
                   <span className="font-medium truncate max-w-[170px]">
-                    {item.staff ? `${item.staff.first_name} ${item.staff.last_name}` : 'Enseignant non désigné'}
+                    {item.staff ? `${item.staff.first_name} ${item.staff.last_name}` : 'Professeur à confirmer'}
                   </span>
                 </div>
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">

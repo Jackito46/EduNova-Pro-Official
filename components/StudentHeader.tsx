@@ -116,7 +116,7 @@ export const StudentHeader: React.FC<StudentHeaderProps> = ({ user }) => {
         </Link>
 
         {/* Navigation Tabs - Compact segmented rhythm */}
-        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto custom-scrollbar py-0.5 -mx-1 px-1">
+        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap lg:flex-nowrap overflow-x-auto custom-scrollbar py-0.5 -mx-1 px-1">
           {navItems.map((item) => {
             const isActive = location.pathname === item.path;
             const Icon = item.icon;
@@ -138,8 +138,8 @@ export const StudentHeader: React.FC<StudentHeaderProps> = ({ user }) => {
           })}
 
           {(activeYear?.label || (activeYear as any)?.name) && (
-            <div className="hidden xl:inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-500 bg-slate-50 border border-slate-200/70 px-2 py-1 rounded-xl whitespace-nowrap ml-0.5">
-              <Calendar size={11} className="text-slate-400" />
+            <div className="hidden 2xl:inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-500 bg-slate-50 border border-slate-200/70 px-2.5 py-1.5 rounded-xl whitespace-nowrap shrink-0 ml-0.5">
+              <Calendar size={11} className="text-slate-400 shrink-0" />
               <span>{activeYear?.label || (activeYear as any)?.name}</span>
             </div>
           )}

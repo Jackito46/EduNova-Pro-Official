@@ -524,6 +524,382 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       setSchoolInfo(prev => ({ ...prev, activeYearName: activeYear.label }));
 
+      // Fast-path dédié à l'Espace Élève : évite les 11 requêtes globales établissement (vitesse < 1s)
+      if (user.role === UserRole.STUDENT) {
+        const [{ data: rateData }, studentData] = await withTimeout(
+          Promise.all([
+            supabase.from('exchange_rates').select('*').eq('school_id', user.school_id).order('effective_date', { ascending: false }).limit(1),
+            resolveAuthenticatedStudent(user, activeYear.id, user.school_id || school?.id || null)
+          ]),
+          10000,
+          'Délai dépassé lors du chargement de votre dossier élève.'
+        );
+
+        const currentExchangeRate = rateData?.[0]?.rate_usd_to_htg || rateData?.[0]?.rate || 132.50;
+
+        if (studentData) {
+          setCurrentStudent(studentData);
+
+          const [
+            enrollmentsResStudent,
+            csRes,
+            staffAssignRes,
+            gradesPrimaryRes,
+            planRes,
+            campaignFeesRes,
+            paymentsStudentRes,
+            auditResult
+          ] = await withTimeout(
+            Promise.all([
+              supabase.from('enrollments').select('academic_year_id').eq('student_id', studentData.id),
+              studentData.class_id
+                ? supabase
+                    .from('class_subjects')
+                    .select('id, class_id, subject_id, coefficient, subject:subjects(id, name, description, category)')
+                    .eq('class_id', studentData.class_id)
+                : Promise.resolve({ data: [], error: null } as any),
+              studentData.class_id
+                ? supabase
+                    .from('staff_assignments')
+                    .select('subject_id, staff:staff(first_name, last_name), subject:subjects(id, name, description, category)')
+                    .eq('class_id', studentData.class_id)
+                    .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+                : Promise.resolve({ data: [], error: null } as any),
+              supabase
+                .from('grades')
+                .select('*, subject:subjects(id, name)')
+                .eq('student_id', studentData.id)
+                .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+                .order('created_at', { ascending: false }),
+              supabase
+                .from('fee_plans')
+                .select('*')
+                .eq('class_id', studentData.class_id)
+                .eq('academic_year_id', activeYear.id)
+                .maybeSingle(),
+              supabase
+                .from('student_ad_hoc_fees')
+                .select('id, custom_amount, campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, academic_year_id)')
+                .eq('student_id', studentData.id),
+              supabase
+                .from('payments')
+                .select('*, campaign:ad_hoc_campaigns(id, name)')
+                .eq('student_id', studentData.id)
+                .neq('status', 'ANNULE')
+                .order('created_at', { ascending: false }),
+              computeCertifiedStudentArrears({
+                studentId: studentData.id,
+                schoolId: user.school_id,
+                exchangeRateFallback: currentExchangeRate
+              }).catch(() => null)
+            ]),
+            12000,
+            'Délai dépassé lors de la récupération de vos matières, notes et scolarité.'
+          );
+
+          const enrollmentsData = enrollmentsResStudent?.data || [];
+          const assignData = staffAssignRes?.data || [];
+          const classSubjectsList: any[] = (csRes?.data || []).map((cs: any) => {
+            const subjObj = Array.isArray(cs.subject) ? cs.subject[0] : cs.subject;
+            const assignment = assignData.find((a: any) => a.subject_id === (subjObj?.id || cs.subject_id));
+            const staffMember = assignment?.staff;
+            return {
+              ...cs,
+              subject: subjObj,
+              staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
+            };
+          });
+
+          let rawGrades: any[] = gradesPrimaryRes?.data || [];
+          if (gradesPrimaryRes?.error) {
+            const { data: fallbackGrades } = await supabase
+              .from('grades')
+              .select('*, subject:subjects(id, name)')
+              .eq('student_id', studentData.id)
+              .order('created_at', { ascending: false });
+            rawGrades = fallbackGrades || [];
+          }
+
+          const evalsMap: Record<string, any> = {};
+          const evalIds = Array.from(new Set(rawGrades.map((g: any) => g.course_evaluation_id).filter(Boolean)));
+          if (evalIds.length > 0) {
+            try {
+              const { data: evalsData } = await supabase
+                .from('course_evaluations')
+                .select('id, name, total_marks')
+                .in('id', evalIds);
+              (evalsData || []).forEach((ev: any) => {
+                evalsMap[ev.id] = ev;
+              });
+            } catch {}
+          }
+
+          const knownSubjectIds = new Set(
+            classSubjectsList.map((cs: any) => cs.subject?.id || cs.subject_id).filter(Boolean)
+          );
+          assignData.forEach((a: any) => {
+            const sObj = Array.isArray(a.subject) ? a.subject[0] : a.subject;
+            const sId = a.subject_id || sObj?.id;
+            if (sId && sObj && !knownSubjectIds.has(sId)) {
+              knownSubjectIds.add(sId);
+              const staffMember = a.staff;
+              classSubjectsList.push({
+                id: `assign-${sId}`,
+                class_id: studentData.class_id,
+                subject_id: sId,
+                coefficient: 1,
+                subject: sObj,
+                staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
+              });
+            }
+          });
+          rawGrades.forEach((g: any) => {
+            const sObj = Array.isArray(g.subject) ? g.subject[0] : g.subject;
+            const sId = g.subject_id || sObj?.id;
+            if (sId && sObj && !knownSubjectIds.has(sId)) {
+              knownSubjectIds.add(sId);
+              const assignment = assignData.find((a: any) => a.subject_id === sId);
+              const staffMember = assignment?.staff;
+              classSubjectsList.push({
+                id: `grade-subj-${sId}`,
+                class_id: studentData.class_id,
+                subject_id: sId,
+                coefficient: 1,
+                subject: sObj,
+                staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
+              });
+            }
+          });
+          setStudentCourses(classSubjectsList);
+
+          const coefBySubjectId = new Map<string, number>();
+          classSubjectsList.forEach((cs: any) => {
+            const sId = cs.subject?.id || cs.subject_id;
+            if (sId) coefBySubjectId.set(sId, Number(cs.coefficient) || 1);
+          });
+          const isMaxPointsSystem = classSubjectsList.some((cs: any) => Number(cs.coefficient) > 20);
+          const maxRawScore = rawGrades.reduce((m: number, g: any) => Math.max(m, Number(g.score) || 0), 0);
+          const defaultGradeScale = isMaxPointsSystem
+            ? 10
+            : (maxRawScore > 20 ? 100 : (rawGrades.length > 0 && maxRawScore <= 10 ? 10 : 20));
+
+          const detailedGrades = rawGrades.map((g: any) => {
+            const subjObj = Array.isArray(g.subject) ? g.subject[0] : g.subject;
+            const ev = g.course_evaluation_id ? evalsMap[g.course_evaluation_id] : null;
+            const coef = coefBySubjectId.get(g.subject_id) || 1;
+            const maxScore = (isMaxPointsSystem && coef > 20)
+              ? coef
+              : (Number(ev?.total_marks) || Number(g.base) || defaultGradeScale);
+            return {
+              ...g,
+              subject: subjObj,
+              coefficient: coef,
+              max_score: maxScore,
+              evaluation_title: ev?.name || g.evaluation_title || (g.term ? `Évaluation · ${g.term}` : 'Évaluation périodique')
+            };
+          });
+          setStudentRecentGrades(detailedGrades);
+
+          const averageScale = isMaxPointsSystem ? 10 : defaultGradeScale;
+          let avg = 0;
+          if (detailedGrades.length > 0) {
+            if (isMaxPointsSystem) {
+              const totalScorePts = detailedGrades.reduce((acc: number, g: any) => acc + (Number(g.score) || 0), 0);
+              const totalMaxPts = detailedGrades.reduce((acc: number, g: any) => acc + (Number(g.max_score) || 100), 0);
+              avg = totalMaxPts > 0 ? (totalScorePts / totalMaxPts) * 10 : 0;
+            } else {
+              let weightedSum = 0;
+              let totalCoef = 0;
+              detailedGrades.forEach((g: any) => {
+                const coef = Number(g.coefficient) || 1;
+                const maxScore = Number(g.max_score) || averageScale;
+                const score = Number(g.score) || 0;
+                if (maxScore > 0) {
+                  weightedSum += (score / maxScore) * averageScale * coef;
+                  totalCoef += coef;
+                }
+              });
+              avg = totalCoef > 0 ? weightedSum / totalCoef : 0;
+            }
+          }
+
+          const planData = planRes?.data;
+          const campaignFees = campaignFeesRes?.data || [];
+          const activeCampaignFees = campaignFees.filter((f: any) => f.campaign && f.campaign.academic_year_id === activeYear.id);
+          const campaignsExpected = activeCampaignFees.reduce((sum: number, fee: any) => {
+            const reqAmt = fee.custom_amount !== null && fee.custom_amount !== undefined ? Number(fee.custom_amount) : Number(fee.campaign.amount || 0);
+            return sum + reqAmt;
+          }, 0);
+
+          const allStudentPayments = paymentsStudentRes?.data || [];
+          const validStudentPayments = allStudentPayments.filter((p: any) =>
+            !p.payment_method?.toUpperCase().includes('EN ATTENTE') &&
+            !p.payment_method?.toUpperCase().includes('REJETÉ') &&
+            !isWalletDeposit(p)
+          );
+          const activePayments = validStudentPayments.filter((p: any) =>
+            !p.academic_year_id || p.academic_year_id === activeYear.id
+          );
+
+          const isAdmissionPayment = (p: any) => {
+            const feeType = (p.fee_type || '').toLowerCase();
+            const nature = (p.nature || '').toLowerCase();
+            const type = (p.type || '').toLowerCase();
+            const desc = (p.description || '').toLowerCase();
+            return (
+              feeType.includes('inscri') || feeType.includes('admiss') || feeType.includes('reinscri') || feeType.includes('réinscri') ||
+              nature.includes('inscri') || nature.includes('admiss') || nature.includes('reinscri') || nature.includes('réinscri') ||
+              nature.includes('entree') || nature.includes('entrée') ||
+              type.includes('inscri') || type.includes('admiss') || type.includes('reinscri') || type.includes('réinscri') ||
+              type.includes('entree') || type.includes('entrée') ||
+              desc.includes('inscri') || desc.includes('admiss') || desc.includes('reinscri') || desc.includes('réinscri')
+            );
+          };
+          const isMiscPayment = (p: any) => {
+            const feeType = (p.fee_type || '').toLowerCase();
+            const nature = (p.nature || '').toLowerCase();
+            const type = (p.type || '').toLowerCase();
+            const desc = (p.description || '').toLowerCase();
+            return (
+              feeType.includes('divers') || feeType.includes('misc') ||
+              nature.includes('divers') || nature.includes('misc') ||
+              type.includes('divers') || type.includes('misc') ||
+              desc.includes('divers') || desc.includes('misc')
+            );
+          };
+          const isCampaignPayment = (p: any) => Boolean(
+            p.ad_hoc_campaign_id || p.fee_type === 'AD_HOC' || p.fee_type === 'CAMPAGNE' || p.fee_type === 'CAMPAIGN' ||
+            p.campaign_id || p.campaign?.id ||
+            (p.nature || '').toLowerCase().includes('campagne') || (p.nature || '').toLowerCase().includes('assurance') ||
+            (p.type || '').toLowerCase().includes('campagne') || (p.type || '').toLowerCase().includes('assurance')
+          );
+
+          const admissionPayments = activePayments.filter((p: any) => !isCampaignPayment(p) && isAdmissionPayment(p));
+          const miscPayments = activePayments.filter((p: any) => !isCampaignPayment(p) && !isAdmissionPayment(p) && isMiscPayment(p));
+          const tuitionPayments = activePayments.filter((p: any) => !isCampaignPayment(p) && !isAdmissionPayment(p) && !isMiscPayment(p));
+          const campaignPayments = activePayments.filter((p: any) => isCampaignPayment(p));
+
+          const hasPriorEnrollments = enrollmentsData.some((e: any) => e.academic_year_id !== activeYear.id);
+          const plannedAdmHTG = hasPriorEnrollments
+            ? Number(planData?.reenrollment_fee || (planData?.inscription_fee ? 0 : 3375))
+            : Number(planData?.inscription_fee || 3375);
+          const plannedAdmUSD = hasPriorEnrollments
+            ? Number(planData?.reenrollment_fee_usd || 0)
+            : Number(planData?.inscription_fee_usd || 0);
+
+          const baseFeeHTG = Number(planData?.tuition_fee || 85000);
+          const baseFeeUSD = Number(planData?.tuition_fee_usd || 0);
+          const plannedTuitionHTG = studentData.is_foreign && planData?.foreign_tuition_fee ? Number(planData.foreign_tuition_fee) : baseFeeHTG;
+          const plannedTuitionUSD = baseFeeUSD;
+
+          const plannedMiscHTG = planData?.is_misc_mandatory ? Number(planData.misc_fee_htg || 0) : 0;
+          const plannedMiscUSD = planData?.is_misc_mandatory ? Number(planData.misc_fee_usd || 0) : 0;
+          const studentDiscount = Number(studentData.discount_amount || 0);
+
+          const admBreakdown = computeFeeCategoryBalance(plannedAdmHTG, plannedAdmUSD, admissionPayments, currentExchangeRate);
+          const tuitionBreakdown = computeFeeCategoryBalance(plannedTuitionHTG, plannedTuitionUSD, tuitionPayments, currentExchangeRate, studentDiscount);
+          const miscBreakdown = computeFeeCategoryBalance(plannedMiscHTG, plannedMiscUSD, miscPayments, currentExchangeRate);
+
+          let campTotalExpected = 0;
+          let campPaid = 0;
+          let campRemaining = 0;
+          if (activeCampaignFees.length > 0) {
+            activeCampaignFees.forEach((fee: any) => {
+              const reqAmt = fee.custom_amount !== null && fee.custom_amount !== undefined ? Number(fee.custom_amount) : Number(fee.campaign?.amount || 0);
+              const curr = String(fee.currency || fee.campaign?.currency || 'HTG').toUpperCase();
+              const pHTG = curr === 'USD' ? 0 : reqAmt;
+              const pUSD = curr === 'USD' ? reqAmt : 0;
+              const fId = fee.id || fee.campaign?.id || fee.campaign_id;
+              const fName = (fee.name || fee.campaign?.name || '').toLowerCase();
+
+              const cPayments = campaignPayments.filter((p: any) => {
+                if (fId && (p.ad_hoc_campaign_id === fId || p.campaign_id === fId)) return true;
+                if (p.campaign?.id && fId && p.campaign.id === fId) return true;
+                const nat = (p.nature || p.label || p.type || p.description || '').toLowerCase();
+                return fName && nat && (nat.includes(fName) || (fName.includes('assurance') && nat.includes('assurance')));
+              });
+              const cBreakdown = computeFeeCategoryBalance(pHTG, pUSD, cPayments, currentExchangeRate);
+              campTotalExpected += cBreakdown.effectiveDueHTG;
+              campPaid += cBreakdown.paidHTGEquiv;
+              campRemaining += cBreakdown.remainingHTGEquiv;
+            });
+          } else if (campaignsExpected > 0) {
+            campTotalExpected = campaignsExpected;
+            const cBreakdown = computeFeeCategoryBalance(campaignsExpected, 0, campaignPayments, currentExchangeRate);
+            campPaid = cBreakdown.paidHTGEquiv;
+            campRemaining = cBreakdown.remainingHTGEquiv;
+          }
+
+          const totalPaid = admBreakdown.paidHTGEquiv + tuitionBreakdown.paidHTGEquiv + miscBreakdown.paidHTGEquiv + campPaid;
+          const totalExpected = admBreakdown.effectiveDueHTG + tuitionBreakdown.effectiveDueHTG + miscBreakdown.effectiveDueHTG + campTotalExpected;
+          const globalDebt = admBreakdown.remainingHTGEquiv + tuitionBreakdown.remainingHTGEquiv + miscBreakdown.remainingHTGEquiv + campRemaining;
+          const effectiveGlobalDebt = auditResult !== null ? auditResult.totalArrears : globalDebt;
+
+          const walletCredits = allStudentPayments.filter((p: any) => isPaymentCompleted(p) && isWalletDeposit(p));
+          const walletDebits = allStudentPayments.filter((p: any) => isPaymentCompleted(p) && (
+            p.payment_method === 'Portefeuille' ||
+            (p.payment_method && String(p.payment_method).toLowerCase().includes('portefeuille')) ||
+            (p.method && String(p.method).toLowerCase().includes('portefeuille'))
+          ));
+          const totalCredits = walletCredits.reduce((s: number, p: any) => s + (Number(p.amount_htg_equivalent || p.amount) || 0), 0);
+          const totalDebits = walletDebits.reduce((s: number, p: any) => s + (Number(p.amount_htg_equivalent || p.amount) || 0), 0);
+          const certifiedWalletHTG = (walletCredits.length > 0 || walletDebits.length > 0)
+            ? Math.max(0, totalCredits - totalDebits)
+            : Number(studentData.wallet_balance_htg || 0);
+
+          const computedStudentStatsFast = {
+            className: studentData.class?.name || 'Non assignée',
+            attendanceRate: 85,
+            averageGrade: Number(avg.toFixed(2)),
+            averageScale,
+            paymentsStatus: effectiveGlobalDebt > 0 ? ('En retard' as const) : ('À jour' as const),
+            globalDebt: effectiveGlobalDebt,
+            totalPaid,
+            totalDue: totalExpected,
+            admissionExpected: admBreakdown.effectiveDueHTG,
+            admissionPaid: admBreakdown.paidHTGEquiv,
+            admissionBalance: admBreakdown.remainingHTGEquiv,
+            tuitionExpected: tuitionBreakdown.effectiveDueHTG,
+            tuitionPaid: tuitionBreakdown.paidHTGEquiv,
+            tuitionBalance: tuitionBreakdown.remainingHTGEquiv,
+            miscExpected: miscBreakdown.effectiveDueHTG,
+            miscPaid: miscBreakdown.paidHTGEquiv,
+            miscBalance: miscBreakdown.remainingHTGEquiv,
+            campaignsExpected: campTotalExpected,
+            campaignsPaid: campPaid,
+            campaignsBalance: campRemaining,
+            discountAmount: studentDiscount,
+            hasCampaigns: activeCampaignFees.length > 0 || campTotalExpected > 0,
+            wallet_balance_htg: certifiedWalletHTG,
+            wallet_balance_usd: Number(studentData.wallet_balance_usd || 0)
+          };
+          setStudentStats(computedStudentStatsFast);
+
+          const nowTs = Date.now();
+          const studentPayload = {
+            academicYears: allYears || undefined,
+            activeYearLabel: activeYear.label,
+            studentStats: computedStudentStatsFast,
+            currentStudent: studentData,
+            studentCourses: classSubjectsList.length > 0 ? classSubjectsList : undefined,
+            studentRecentGrades: detailedGrades.length > 0 ? detailedGrades : undefined,
+            timestamp: nowTs
+          };
+          try {
+            const serialized = JSON.stringify(studentPayload);
+            localStorage.setItem(cacheKey, serialized);
+            localStorage.setItem(defaultCacheKey, serialized);
+            localStorage.setItem(`${cachePrefix}_${user.school_id}_${activeYear.id}_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`, serialized);
+            sessionStorage.setItem(legacyCacheKey, serialized);
+          } catch {}
+
+          setCacheMeta({ isStale: false, updatedAt: nowTs });
+        }
+
+        setError(null);
+        return;
+      }
+
       // Étape 2 : Lancement PARALLÈLE des requêtes de données massives (colonnes ciblées pour vitesse maximale)
       let studentsQuery = supabase.from('students').select('id, reference_number, first_name, last_name, gender, status, class_id, campus_id, discount_amount, discount_label, created_at').eq('school_id', user.school_id);
       let paymentsQuery = supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, fee_type, nature, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id).or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
@@ -1079,423 +1455,6 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             totalEvaluations
           };
           setTeacherStats(computedTeacherStats);
-        }
-      } else if (user.role === UserRole.STUDENT) {
-        // Resolve exact student by priority: student_id -> parent_email -> name fallback (avoids homonym confusion)
-        let studentData = await resolveAuthenticatedStudent(
-          user,
-          activeYear.id,
-          user.school_id || school?.id || null
-        );
-
-        if (studentData) {
-          // Fetch enrollments for returning student admission fee calculation
-          const { data: enrollmentsData } = await supabase
-            .from('enrollments')
-            .select('academic_year_id')
-            .eq('student_id', studentData.id);
-
-          setCurrentStudent(studentData);
-
-          // Fetch class subjects for courses card (only valid schema columns)
-          let classSubjectsList: any[] = [];
-          let assignData: any[] = [];
-          if (studentData.class_id) {
-            try {
-              const [{ data: csData, error: csErr }, { data: staffAssignData }] = await Promise.all([
-                supabase
-                  .from('class_subjects')
-                  .select('id, class_id, subject_id, coefficient, subject:subjects(id, name, code, description, category)')
-                  .eq('class_id', studentData.class_id),
-                supabase
-                  .from('staff_assignments')
-                  .select('subject_id, staff:staff(first_name, last_name), subject:subjects(id, name, code, description, category)')
-                  .eq('class_id', studentData.class_id)
-                  .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
-              ]);
-
-              if (csErr) {
-                console.error("Error querying class_subjects:", csErr);
-              }
-              assignData = staffAssignData || [];
-
-              classSubjectsList = (csData || []).map((cs: any) => {
-                const subjObj = Array.isArray(cs.subject) ? cs.subject[0] : cs.subject;
-                const assignment = assignData.find((a: any) => a.subject_id === (subjObj?.id || cs.subject_id));
-                const staffMember = assignment?.staff;
-                return {
-                  ...cs,
-                  subject: subjObj,
-                  staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
-                };
-              });
-            } catch (courseErr) {
-              console.error("Error loading student courses:", courseErr);
-            }
-          }
-
-          // Fetch detailed grades for evaluations card (only valid schema columns)
-          let rawGrades: any[] = [];
-          try {
-            const { data: dgData, error: dgError } = await supabase
-              .from('grades')
-              .select('*, subject:subjects(id, name, code)')
-              .eq('student_id', studentData.id)
-              .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
-              .order('created_at', { ascending: false });
-
-            if (!dgError && dgData) {
-              rawGrades = dgData;
-            } else {
-              const { data: fallbackGrades } = await supabase
-                .from('grades')
-                .select('*, subject:subjects(id, name, code)')
-                .eq('student_id', studentData.id)
-                .order('created_at', { ascending: false });
-              rawGrades = fallbackGrades || [];
-            }
-          } catch (gradeErr) {
-            console.error("Error loading student grades:", gradeErr);
-          }
-
-          // Batch fetch evaluation metadata (title + total_marks) if linked
-          const evalsMap: Record<string, any> = {};
-          const evalIds = Array.from(new Set(rawGrades.map((g: any) => g.course_evaluation_id).filter(Boolean)));
-          if (evalIds.length > 0) {
-            try {
-              const { data: evalsData } = await supabase
-                .from('course_evaluations')
-                .select('id, name, total_marks')
-                .in('id', evalIds);
-              (evalsData || []).forEach((ev: any) => {
-                evalsMap[ev.id] = ev;
-              });
-            } catch (evErr) {}
-          }
-
-          // Supplement classSubjectsList with subjects from staff_assignments or grades if unlinked in class_subjects
-          const knownSubjectIds = new Set(
-            classSubjectsList.map((cs: any) => cs.subject?.id || cs.subject_id).filter(Boolean)
-          );
-          assignData.forEach((a: any) => {
-            const sObj = Array.isArray(a.subject) ? a.subject[0] : a.subject;
-            const sId = a.subject_id || sObj?.id;
-            if (sId && sObj && !knownSubjectIds.has(sId)) {
-              knownSubjectIds.add(sId);
-              const staffMember = a.staff;
-              classSubjectsList.push({
-                id: `assign-${sId}`,
-                class_id: studentData.class_id,
-                subject_id: sId,
-                coefficient: 1,
-                subject: sObj,
-                staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
-              });
-            }
-          });
-          rawGrades.forEach((g: any) => {
-            const sObj = Array.isArray(g.subject) ? g.subject[0] : g.subject;
-            const sId = g.subject_id || sObj?.id;
-            if (sId && sObj && !knownSubjectIds.has(sId)) {
-              knownSubjectIds.add(sId);
-              const assignment = assignData.find((a: any) => a.subject_id === sId);
-              const staffMember = assignment?.staff;
-              classSubjectsList.push({
-                id: `grade-subj-${sId}`,
-                class_id: studentData.class_id,
-                subject_id: sId,
-                coefficient: 1,
-                subject: sObj,
-                staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
-              });
-            }
-          });
-          setStudentCourses(classSubjectsList);
-
-          // Build coefficient map & detect Haitian max-points system (coef > 20, matching ReportCardsView)
-          const coefBySubjectId = new Map<string, number>();
-          classSubjectsList.forEach((cs: any) => {
-            const sId = cs.subject?.id || cs.subject_id;
-            if (sId) coefBySubjectId.set(sId, Number(cs.coefficient) || 1);
-          });
-          const isMaxPointsSystem = classSubjectsList.some((cs: any) => Number(cs.coefficient) > 20);
-
-          const maxRawScore = rawGrades.reduce((m: number, g: any) => Math.max(m, Number(g.score) || 0), 0);
-          const defaultGradeScale = isMaxPointsSystem
-            ? 10
-            : (maxRawScore > 20 ? 100 : (rawGrades.length > 0 && maxRawScore <= 10 ? 10 : 20));
-
-          const detailedGrades = rawGrades.map((g: any) => {
-            const subjObj = Array.isArray(g.subject) ? g.subject[0] : g.subject;
-            const ev = g.course_evaluation_id ? evalsMap[g.course_evaluation_id] : null;
-            const coef = coefBySubjectId.get(g.subject_id) || 1;
-            const maxScore = (isMaxPointsSystem && coef > 20)
-              ? coef
-              : (Number(ev?.total_marks) || Number(g.base) || defaultGradeScale);
-            return {
-              ...g,
-              subject: subjObj,
-              coefficient: coef,
-              max_score: maxScore,
-              evaluation_title: ev?.name || g.evaluation_title || (g.term ? `Évaluation · ${g.term}` : 'Évaluation périodique')
-            };
-          });
-          setStudentRecentGrades(detailedGrades);
-
-          // Compute official weighted average (matching Haitian max-points /10 or coefficient-weighted /20|/100)
-          const averageScale = isMaxPointsSystem ? 10 : defaultGradeScale;
-          let avg = 0;
-          if (detailedGrades.length > 0) {
-            if (isMaxPointsSystem) {
-              const totalScorePts = detailedGrades.reduce((acc: number, g: any) => acc + (Number(g.score) || 0), 0);
-              const totalMaxPts = detailedGrades.reduce((acc: number, g: any) => acc + (Number(g.max_score) || 100), 0);
-              avg = totalMaxPts > 0 ? (totalScorePts / totalMaxPts) * 10 : 0;
-            } else {
-              let weightedSum = 0;
-              let totalCoef = 0;
-              detailedGrades.forEach((g: any) => {
-                const coef = Number(g.coefficient) || 1;
-                const maxScore = Number(g.max_score) || averageScale;
-                const score = Number(g.score) || 0;
-                if (maxScore > 0) {
-                  weightedSum += (score / maxScore) * averageScale * coef;
-                  totalCoef += coef;
-                }
-              });
-              avg = totalCoef > 0 ? weightedSum / totalCoef : 0;
-            }
-          }
-
-          // Fetch fee plan for the class
-          const { data: planData } = await supabase
-            .from('fee_plans')
-            .select('*')
-            .eq('class_id', studentData.class_id)
-            .eq('academic_year_id', activeYear.id)
-            .maybeSingle();
-
-          // Fetch assigned ad-hoc campaigns
-          const { data: campaignFees } = await supabase
-            .from('student_ad_hoc_fees')
-            .select(`
-              id,
-              custom_amount,
-              campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, academic_year_id)
-            `)
-            .eq('student_id', studentData.id);
-
-          // Filter campaigns belonging to active academic year
-          const activeCampaignFees = campaignFees?.filter((f: any) => f.campaign && f.campaign.academic_year_id === activeYear.id) || [];
-          const campaignsExpected = activeCampaignFees.reduce((sum: number, fee: any) => {
-            const reqAmt = fee.custom_amount !== null && fee.custom_amount !== undefined ? Number(fee.custom_amount) : Number(fee.campaign.amount || 0);
-            return sum + reqAmt;
-          }, 0);
-
-          // Fetch payments in active academic year
-          const { data: allStudentPayments, error: paymentsErr } = await supabase
-            .from('payments')
-            .select('*, campaign:ad_hoc_campaigns(id, name)')
-            .eq('student_id', studentData.id)
-            .neq('status', 'ANNULE')
-            .order('created_at', { ascending: false });
-
-          if (paymentsErr) {
-            console.error("Erreur chargement payments Dashboard student:", paymentsErr);
-          }
-
-          const validStudentPayments = (allStudentPayments || []).filter((p: any) => 
-            !p.payment_method?.toUpperCase().includes('EN ATTENTE') && 
-            !p.payment_method?.toUpperCase().includes('REJETÉ') &&
-            !isWalletDeposit(p)
-          );
-
-          // Payments for this session (including untagged payments)
-          const activePayments = validStudentPayments.filter((p: any) => 
-            !p.academic_year_id || p.academic_year_id === activeYear.id
-          );
-          
-          const isAdmissionPayment = (p: any) => {
-            const feeType = (p.fee_type || '').toLowerCase();
-            const nature = (p.nature || '').toLowerCase();
-            const type = (p.type || '').toLowerCase();
-            const desc = (p.description || '').toLowerCase();
-            return (
-              feeType.includes('inscri') ||
-              feeType.includes('admiss') ||
-              feeType.includes('reinscri') ||
-              feeType.includes('réinscri') ||
-              nature.includes('inscri') ||
-              nature.includes('admiss') ||
-              nature.includes('reinscri') ||
-              nature.includes('réinscri') ||
-              nature.includes('entree') ||
-              nature.includes('entrée') ||
-              type.includes('inscri') ||
-              type.includes('admiss') ||
-              type.includes('reinscri') ||
-              type.includes('réinscri') ||
-              type.includes('entree') ||
-              type.includes('entrée') ||
-              desc.includes('inscri') ||
-              desc.includes('admiss') ||
-              desc.includes('reinscri') ||
-              desc.includes('réinscri')
-            );
-          };
-
-          const isMiscPayment = (p: any) => {
-            const feeType = (p.fee_type || '').toLowerCase();
-            const nature = (p.nature || '').toLowerCase();
-            const type = (p.type || '').toLowerCase();
-            const desc = (p.description || '').toLowerCase();
-            return (
-              feeType.includes('divers') ||
-              feeType.includes('misc') ||
-              nature.includes('divers') ||
-              nature.includes('misc') ||
-              type.includes('divers') ||
-              type.includes('misc') ||
-              desc.includes('divers') ||
-              desc.includes('misc')
-            );
-          };
-
-          const isCampaignPayment = (p: any) => Boolean(
-            p.ad_hoc_campaign_id ||
-            p.fee_type === 'AD_HOC' ||
-            p.fee_type === 'CAMPAGNE' ||
-            p.fee_type === 'CAMPAIGN' ||
-            p.campaign_id ||
-            p.campaign?.id ||
-            (p.nature || '').toLowerCase().includes('campagne') ||
-            (p.nature || '').toLowerCase().includes('assurance') ||
-            (p.type || '').toLowerCase().includes('campagne') ||
-            (p.type || '').toLowerCase().includes('assurance')
-          );
-
-          // Separate payments into four distinct categories matching classical school economics
-          const admissionPayments = activePayments.filter((p: any) => !isCampaignPayment(p) && isAdmissionPayment(p));
-          const miscPayments = activePayments.filter((p: any) => !isCampaignPayment(p) && !isAdmissionPayment(p) && isMiscPayment(p));
-          const tuitionPayments = activePayments.filter((p: any) => !isCampaignPayment(p) && !isAdmissionPayment(p) && !isMiscPayment(p));
-          const campaignPayments = activePayments.filter((p: any) => isCampaignPayment(p));
-
-          // Determine if returning using already-fetched enrollmentsData
-          const hasPriorEnrollments = enrollmentsData?.some((e: any) => e.academic_year_id !== activeYear.id) || false;
-          
-          const plannedAdmHTG = hasPriorEnrollments 
-            ? Number(planData?.reenrollment_fee || (planData?.inscription_fee ? 0 : 3375)) 
-            : Number(planData?.inscription_fee || 3375);
-          const plannedAdmUSD = hasPriorEnrollments
-            ? Number(planData?.reenrollment_fee_usd || 0)
-            : Number(planData?.inscription_fee_usd || 0);
-
-          const baseFeeHTG = Number(planData?.tuition_fee || 85000);
-          const baseFeeUSD = Number(planData?.tuition_fee_usd || 0);
-          const plannedTuitionHTG = studentData.is_foreign && planData?.foreign_tuition_fee ? Number(planData.foreign_tuition_fee) : baseFeeHTG;
-          const plannedTuitionUSD = baseFeeUSD;
-
-          const plannedMiscHTG = planData?.is_misc_mandatory ? Number(planData.misc_fee_htg || 0) : 0;
-          const plannedMiscUSD = planData?.is_misc_mandatory ? Number(planData.misc_fee_usd || 0) : 0;
-
-          const studentDiscount = Number(studentData.discount_amount || 0);
-
-          const admBreakdown = computeFeeCategoryBalance(plannedAdmHTG, plannedAdmUSD, admissionPayments, currentExchangeRate);
-          const tuitionBreakdown = computeFeeCategoryBalance(plannedTuitionHTG, plannedTuitionUSD, tuitionPayments, currentExchangeRate, studentDiscount);
-          const miscBreakdown = computeFeeCategoryBalance(plannedMiscHTG, plannedMiscUSD, miscPayments, currentExchangeRate);
-
-          // Campagnes et activités parascolaires
-          let campTotalExpected = 0;
-          let campPaid = 0;
-          let campRemaining = 0;
-
-          if (activeCampaignFees.length > 0) {
-            activeCampaignFees.forEach((fee: any) => {
-              const reqAmt = fee.custom_amount !== null && fee.custom_amount !== undefined ? Number(fee.custom_amount) : Number(fee.campaign?.amount || 0);
-              const curr = String(fee.currency || fee.campaign?.currency || 'HTG').toUpperCase();
-              const pHTG = curr === 'USD' ? 0 : reqAmt;
-              const pUSD = curr === 'USD' ? reqAmt : 0;
-              const fId = fee.id || fee.campaign?.id || fee.campaign_id;
-              const fName = (fee.name || fee.campaign?.name || '').toLowerCase();
-
-              const cPayments = campaignPayments.filter((p: any) => {
-                if (fId && (p.ad_hoc_campaign_id === fId || p.campaign_id === fId)) return true;
-                if (p.campaign?.id && fId && p.campaign.id === fId) return true;
-                const nat = (p.nature || p.label || p.type || p.description || '').toLowerCase();
-                return fName && nat && (nat.includes(fName) || (fName.includes('assurance') && nat.includes('assurance')));
-              });
-
-              const cBreakdown = computeFeeCategoryBalance(pHTG, pUSD, cPayments, currentExchangeRate);
-              campTotalExpected += cBreakdown.effectiveDueHTG;
-              campPaid += cBreakdown.paidHTGEquiv;
-              campRemaining += cBreakdown.remainingHTGEquiv;
-            });
-          } else if (campaignsExpected > 0) {
-            campTotalExpected = campaignsExpected;
-            const cBreakdown = computeFeeCategoryBalance(campaignsExpected, 0, campaignPayments, currentExchangeRate);
-            campPaid = cBreakdown.paidHTGEquiv;
-            campRemaining = cBreakdown.remainingHTGEquiv;
-          }
-
-          const totalPaid = admBreakdown.paidHTGEquiv + tuitionBreakdown.paidHTGEquiv + miscBreakdown.paidHTGEquiv + campPaid;
-          const totalExpected = admBreakdown.effectiveDueHTG + tuitionBreakdown.effectiveDueHTG + miscBreakdown.effectiveDueHTG + campTotalExpected;
-          const globalDebt = admBreakdown.remainingHTGEquiv + tuitionBreakdown.remainingHTGEquiv + miscBreakdown.remainingHTGEquiv + campRemaining;
-
-          // Interrogation de l'audit de dette globale certifié pour conformité totale avec l'Administration
-          let certifiedAuditDebt: number | null = null;
-          try {
-            const audit = await computeCertifiedStudentArrears({
-              studentId: studentData.id,
-              schoolId: user.school_id,
-              exchangeRateFallback: currentExchangeRate
-            });
-            certifiedAuditDebt = audit.totalArrears;
-          } catch (e) {}
-
-          const effectiveGlobalDebt = certifiedAuditDebt !== null ? certifiedAuditDebt : globalDebt;
-
-          // Calcul dynamique certifié du portefeuille (Crédits dépôts - Débits règlements)
-          const walletCredits = (allStudentPayments || []).filter((p: any) => isPaymentCompleted(p) && isWalletDeposit(p));
-          const walletDebits = (allStudentPayments || []).filter((p: any) => isPaymentCompleted(p) && (
-            p.payment_method === 'Portefeuille' ||
-            (p.payment_method && String(p.payment_method).toLowerCase().includes('portefeuille')) ||
-            (p.method && String(p.method).toLowerCase().includes('portefeuille'))
-          ));
-          const totalCredits = walletCredits.reduce((s: number, p: any) => s + (Number(p.amount_htg_equivalent || p.amount) || 0), 0);
-          const totalDebits = walletDebits.reduce((s: number, p: any) => s + (Number(p.amount_htg_equivalent || p.amount) || 0), 0);
-          const certifiedWalletHTG = (walletCredits.length > 0 || walletDebits.length > 0)
-            ? Math.max(0, totalCredits - totalDebits)
-            : Number(studentData.wallet_balance_htg || 0);
-
-          computedStudentObj = studentData;
-          computedStudentCourses = classSubjectsList;
-          computedStudentGrades = detailedGrades;
-          computedStudentStats = {
-            className: studentData.class?.name || 'Non assigné',
-            attendanceRate: 85,
-            averageGrade: Number(avg.toFixed(2)),
-            averageScale,
-            paymentsStatus: effectiveGlobalDebt > 0 ? 'En retard' : 'À jour',
-            globalDebt: effectiveGlobalDebt,
-            totalPaid,
-            totalDue: totalExpected,
-            admissionExpected: admBreakdown.effectiveDueHTG,
-            admissionPaid: admBreakdown.paidHTGEquiv,
-            admissionBalance: admBreakdown.remainingHTGEquiv,
-            tuitionExpected: tuitionBreakdown.effectiveDueHTG,
-            tuitionPaid: tuitionBreakdown.paidHTGEquiv,
-            tuitionBalance: tuitionBreakdown.remainingHTGEquiv,
-            miscExpected: miscBreakdown.effectiveDueHTG,
-            miscPaid: miscBreakdown.paidHTGEquiv,
-            miscBalance: miscBreakdown.remainingHTGEquiv,
-            campaignsExpected: campTotalExpected,
-            campaignsPaid: campPaid,
-            campaignsBalance: campRemaining,
-            discountAmount: studentDiscount,
-            hasCampaigns: activeCampaignFees.length > 0 || campTotalExpected > 0,
-            wallet_balance_htg: certifiedWalletHTG,
-            wallet_balance_usd: Number(studentData.wallet_balance_usd || 0)
-          };
-          setStudentStats(computedStudentStats);
         }
       } else if (user.role === UserRole.PARENT) {
         const userSchoolId = user.school_id || school?.id;
@@ -2125,10 +2084,31 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   );
 
   if (loading) {
+    const isStudentRole = user.role === UserRole.STUDENT;
+    const isParentRole = user.role === UserRole.PARENT;
+    const isTeacherRole = user.role === UserRole.TEACHER;
+
+    const loadingTitle = isStudentRole
+      ? `Préparation de votre Espace ${terminology.student}...`
+      : isParentRole
+        ? "Préparation de votre Espace Parent..."
+        : isTeacherRole
+          ? `Préparation de votre Espace ${terminology.teacher}...`
+          : "Chargement du Tableau de Bord...";
+
+    const loadingSubtitle = isStudentRole
+      ? "Récupération de votre classe, de vos matières, notes et situation financière..."
+      : isParentRole
+        ? "Chargement des dossiers scolaires et relevés de vos enfants..."
+        : isTeacherRole
+          ? "Chargement de vos classes, matières et évaluations..."
+          : `Synchronisation sécurisée des indicateurs clés, finances et effectifs ${terminology.students.toLowerCase()}...`;
+
     return (
       <ModernDashboardSkeleton 
-        title="Chargement du Tableau de Bord..."
-        subtitle={`Synchronisation sécurisée des indicateurs clés, finances et effectifs ${terminology.students.toLowerCase()}...`}
+        title={loadingTitle}
+        subtitle={loadingSubtitle}
+        variant={isStudentRole ? 'student' : 'admin'}
         onRetry={() => fetchDashboardStats(true)}
       />
     );

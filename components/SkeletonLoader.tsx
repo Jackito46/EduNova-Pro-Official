@@ -416,14 +416,16 @@ export const ModernDashboardSkeleton: React.FC<{
   title?: string;
   subtitle?: string;
   onRetry?: () => void;
+  variant?: 'admin' | 'student';
 }> = ({
   title = "Initialisation du Tableau de Bord...",
-  subtitle = "Chargement sécurisé des indicateurs clés, finances et données académiques...",
-  onRetry
+  subtitle = "Chargement sécurisé des données...",
+  onRetry,
+  variant = 'admin'
 }) => (
-  <div className="space-y-8 animate-in fade-in duration-300 max-w-7xl mx-auto w-full p-4 md:p-8">
+  <div className="space-y-6 animate-in fade-in duration-300 max-w-7xl mx-auto w-full p-4 md:p-6">
     {/* Light White Card Header with Single Unified Fluid Loading State */}
-    <div className="bg-white p-8 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col items-center justify-center text-center">
+    <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col items-center justify-center text-center">
       <FluidLoadingState
         message={title}
         subtext={subtitle}
@@ -432,51 +434,102 @@ export const ModernDashboardSkeleton: React.FC<{
       />
     </div>
 
-    {/* 4 Bento KPI Cards Skeletons */}
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-      {[1, 2, 3, 4].map((i) => (
-        <div key={i} className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-sm flex flex-col justify-between space-y-4">
-          <div className="flex items-center justify-between">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-11 w-11 bg-indigo-50/80 rounded-2xl shrink-0" />
-          </div>
-          <div className="space-y-2 pt-2">
-            <Skeleton className="h-8 w-32" />
-            <Skeleton className="h-3 w-20" />
-          </div>
-        </div>
-      ))}
-    </div>
-
-    {/* Charts & Details Skeletons */}
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <div className="lg:col-span-2 bg-white border border-slate-200/80 rounded-3xl p-6 shadow-sm space-y-6">
-        <div className="flex items-center justify-between">
-          <Skeleton className="h-5 w-48" />
-          <Skeleton className="h-8 w-24 rounded-xl" />
-        </div>
-        <div className="h-64 flex items-end justify-between gap-3 pt-6 border-t border-slate-100">
-          {[40, 65, 30, 85, 50, 70, 90, 60, 75, 45, 80, 55].map((h, idx) => (
-            <div key={idx} className="flex-1 bg-gradient-to-t from-indigo-100/60 to-slate-100 rounded-t-xl animate-pulse" style={{ height: `${h}%` }} />
-          ))}
-        </div>
-      </div>
-
-      <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-sm space-y-5">
-        <Skeleton className="h-5 w-36" />
-        <div className="space-y-3 pt-2">
-          {[1, 2, 3, 4, 5].map((j) => (
-            <div key={j} className="w-full h-12 bg-slate-50/80 rounded-2xl border border-slate-100 flex items-center px-4 justify-between">
-              <div className="flex items-center gap-3">
-                <Skeleton className="h-8 w-8 rounded-xl shrink-0" />
+    {variant === 'student' ? (
+      <>
+        {/* 3 Student KPI Cards Skeleton */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-3">
+              <div className="flex items-center justify-between">
                 <Skeleton className="h-3.5 w-28" />
+                <Skeleton className="h-9 w-9 bg-indigo-50/80 rounded-xl shrink-0" />
               </div>
-              <Skeleton className="h-3.5 w-16" />
+              <div className="space-y-2 pt-1">
+                <Skeleton className="h-7 w-32" />
+                <Skeleton className="h-3 w-24" />
+              </div>
             </div>
           ))}
         </div>
-      </div>
-    </div>
+
+        {/* 3 Student Modules Skeleton (Matières, Notes, Finance) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((col) => (
+            <div key={col} className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <Skeleton className="h-8 w-8 rounded-xl shrink-0" />
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-4 w-28" />
+                    <Skeleton className="h-2.5 w-20" />
+                  </div>
+                </div>
+                <Skeleton className="h-7 w-16 rounded-lg" />
+              </div>
+              <div className="space-y-2.5">
+                {[1, 2, 3, 4].map((row) => (
+                  <div key={row} className="p-3 rounded-xl bg-slate-50/80 border border-slate-100 flex items-center justify-between">
+                    <div className="space-y-1.5 flex-1 pr-3">
+                      <Skeleton className="h-3.5 w-3/4" />
+                      <Skeleton className="h-2.5 w-1/2" />
+                    </div>
+                    <Skeleton className="h-6 w-14 rounded-lg shrink-0" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </>
+    ) : (
+      <>
+        {/* 4 Bento KPI Cards Skeletons */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-sm flex flex-col justify-between space-y-4">
+              <div className="flex items-center justify-between">
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-11 w-11 bg-indigo-50/80 rounded-2xl shrink-0" />
+              </div>
+              <div className="space-y-2 pt-2">
+                <Skeleton className="h-8 w-32" />
+                <Skeleton className="h-3 w-20" />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Charts & Details Skeletons */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 bg-white border border-slate-200/80 rounded-3xl p-6 shadow-sm space-y-6">
+            <div className="flex items-center justify-between">
+              <Skeleton className="h-5 w-48" />
+              <Skeleton className="h-8 w-24 rounded-xl" />
+            </div>
+            <div className="h-64 flex items-end justify-between gap-3 pt-6 border-t border-slate-100">
+              {[40, 65, 30, 85, 50, 70, 90, 60, 75, 45, 80, 55].map((h, idx) => (
+                <div key={idx} className="flex-1 bg-gradient-to-t from-indigo-100/60 to-slate-100 rounded-t-xl animate-pulse" style={{ height: `${h}%` }} />
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-sm space-y-5">
+            <Skeleton className="h-5 w-36" />
+            <div className="space-y-3 pt-2">
+              {[1, 2, 3, 4, 5].map((j) => (
+                <div key={j} className="w-full h-12 bg-slate-50/80 rounded-2xl border border-slate-100 flex items-center px-4 justify-between">
+                  <div className="flex items-center gap-3">
+                    <Skeleton className="h-8 w-8 rounded-xl shrink-0" />
+                    <Skeleton className="h-3.5 w-28" />
+                  </div>
+                  <Skeleton className="h-3.5 w-16" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </>
+    )}
   </div>
 );
 

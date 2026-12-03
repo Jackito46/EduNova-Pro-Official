@@ -221,8 +221,8 @@ export const StudentGradesView: React.FC<StudentGradesViewProps> = ({ user }) =>
                                 <span className="font-bold text-slate-800 text-xs sm:text-sm">
                                   {grade.subject?.name || grade.subject_id}
                                 </span>
-                                <span className="text-[10px] font-mono text-slate-400 uppercase">
-                                  {grade.subject?.code ? `${grade.subject.code} · ` : ''}{ev?.name || (coef > 1 ? `Coef. ${coef}` : 'Évaluation')}
+                                <span className="text-[10px] font-medium text-slate-400">
+                                  {ev?.name || (coef > 1 ? `Coefficient ${coef}` : 'Évaluation périodique')}
                                 </span>
                               </div>
                             </td>

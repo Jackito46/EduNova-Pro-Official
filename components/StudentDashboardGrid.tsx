@@ -83,9 +83,8 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
     const query = courseSearch.toLowerCase();
     return courses.filter(c => {
       const subjectName = (c.subject?.name || c.name || '').toLowerCase();
-      const code = (c.subject?.code || c.code || '').toLowerCase();
       const teacher = c.staff ? `${c.staff.first_name || ''} ${c.staff.last_name || ''}`.toLowerCase() : '';
-      return subjectName.includes(query) || code.includes(query) || teacher.includes(query);
+      return subjectName.includes(query) || teacher.includes(query);
     });
   }, [courses, courseSearch]);
 
@@ -103,6 +102,31 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
     if (selectedTerm === 'ALL') return grades;
     return grades.filter(g => g.term === selectedTerm);
   }, [grades, selectedTerm]);
+
+  // Dynamic weighted average matching selected term filter
+  const displayedAverage = useMemo(() => {
+    if (selectedTerm === 'ALL' || filteredGrades.length === 0) {
+      return studentStats.averageGrade;
+    }
+    const scale = studentStats.averageScale || 20;
+    const isMaxPoints = courses.some(c => Number(c.coefficient) > 20) || scale === 10;
+    if (isMaxPoints) {
+      const totalPts = filteredGrades.reduce((acc, g) => acc + (Number(g.score) || 0), 0);
+      const totalMax = filteredGrades.reduce((acc, g) => acc + (Number(g.max_score || g.coefficient) || 100), 0);
+      return totalMax > 0 ? Number(((totalPts / totalMax) * 10).toFixed(2)) : 0;
+    }
+    let weightedSum = 0;
+    let totalCoef = 0;
+    filteredGrades.forEach(g => {
+      const coef = Number(g.coefficient) || 1;
+      const max = Number(g.max_score || scale);
+      if (max > 0) {
+        weightedSum += ((Number(g.score) || 0) / max) * scale * coef;
+        totalCoef += coef;
+      }
+    });
+    return totalCoef > 0 ? Number((weightedSum / totalCoef).toFixed(2)) : 0;
+  }, [selectedTerm, filteredGrades, studentStats.averageGrade, studentStats.averageScale, courses]);
 
   // Grade badge helper
   const getGradeScoreBadge = (score: number, maxScore: number = 20) => {
@@ -136,27 +160,27 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
   return (
     <div id="student-dashboard-grid-root" className="space-y-4 sm:space-y-4.5 animate-in fade-in duration-300">
       {/* 1. TOP COMPACT KPI BAR */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
         {/* Card 1: Ma Classe */}
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-xs hover:border-indigo-300 transition-all duration-200">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-indigo-300 transition-all duration-200">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
               Ma {terminology.class}
             </span>
-            <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100/80 shrink-0">
-              <GraduationCap size={16} />
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100/80 shrink-0">
+              <GraduationCap size={18} />
             </div>
           </div>
           <div>
             <p className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug">
-              {studentStats.className || 'Non assigné'}
+              {studentStats.className || 'Non assignée'}
             </p>
-            <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+            <div className="flex items-center gap-2 mt-2 flex-wrap">
               <span className="text-[11px] font-semibold text-slate-500">
                 {academicYearLabel || 'Session Académique'}
               </span>
               {courses.length > 0 && (
-                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-md bg-slate-100 text-slate-700">
+                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100">
                   {courses.length} {terminology.subjects.toLowerCase()}
                 </span>
               )}
@@ -165,18 +189,18 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
         </div>
 
         {/* Card 2: Ma Moyenne */}
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-xs hover:border-emerald-300 transition-all duration-200">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-emerald-300 transition-all duration-200">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
               Moyenne Académique
             </span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/80 shrink-0">
-              <TrendingUp size={16} />
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/80 shrink-0">
+              <TrendingUp size={18} />
             </div>
           </div>
           <div>
             <div className="flex items-baseline gap-1.5">
-              <p className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+              <p className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
                 {studentStats.averageGrade > 0 ? studentStats.averageGrade : '--'}
               </p>
               {studentStats.averageGrade > 0 && (
@@ -185,35 +209,63 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
             </div>
             {(() => {
               const scale = studentStats.averageScale || 20;
-              const ratio = scale > 0 ? studentStats.averageGrade / scale : 0;
+              const ratio = scale > 0 ? Math.min(1, Math.max(0, studentStats.averageGrade / scale)) : 0;
+              const pct = Math.round(ratio * 100);
               return (
-                <p className="mt-1 text-[11px] font-semibold flex items-center gap-1.5 text-slate-500">
-                  <span className={`w-1.5 h-1.5 rounded-full ${ratio >= 0.5 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                  <span>{ratio >= 0.7 ? 'Excellente progression' : ratio >= 0.5 ? 'Résultats satisfaisants' : 'Relevé disponible en continu'}</span>
-                </p>
+                <div className="mt-2 space-y-1.5">
+                  {studentStats.averageGrade > 0 && (
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${ratio >= 0.7 ? 'bg-emerald-500' : ratio >= 0.5 ? 'bg-blue-500' : 'bg-amber-500'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  )}
+                  <p className="text-[11px] font-semibold flex items-center gap-1.5 text-slate-500">
+                    <span className={`w-1.5 h-1.5 rounded-full ${ratio >= 0.5 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                    <span>{ratio >= 0.7 ? 'Excellente progression' : ratio >= 0.5 ? 'Résultats satisfaisants' : 'Relevé disponible en continu'}</span>
+                  </p>
+                </div>
               );
             })()}
           </div>
         </div>
 
         {/* Card 3: Situation Économat */}
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-xs hover:border-amber-300 transition-all duration-200 sm:col-span-2 lg:col-span-1">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/90 flex flex-col justify-between hover:shadow-sm hover:border-amber-300 transition-all duration-200 sm:col-span-2 lg:col-span-1">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
               Total Versé
             </span>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100/80 shrink-0">
-              <Receipt size={16} />
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100/80 shrink-0">
+              <Receipt size={18} />
             </div>
           </div>
           <div>
-            <p className="text-xl sm:text-2xl font-black text-amber-600 tracking-tight font-mono">
-              {studentStats.totalPaid.toLocaleString()} HTG
+            <p className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-mono tabular-nums">
+              {studentStats.totalPaid.toLocaleString()} <span className="text-sm font-bold text-amber-600">HTG</span>
             </p>
-            <p className={`mt-1 text-[11px] font-bold flex items-center gap-1.5 ${studentStats.globalDebt <= 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${studentStats.globalDebt <= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-              <span>{studentStats.globalDebt <= 0 ? 'Compte scolarité en règle' : `Solde restant : ${studentStats.globalDebt.toLocaleString()} HTG`}</span>
-            </p>
+            {(() => {
+              const paidPct = studentStats.totalDue > 0
+                ? Math.min(100, Math.max(0, Math.round((studentStats.totalPaid / studentStats.totalDue) * 100)))
+                : (studentStats.globalDebt <= 0 ? 100 : 0);
+              return (
+                <div className="mt-2 space-y-1.5">
+                  {studentStats.totalDue > 0 && (
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${studentStats.globalDebt <= 0 ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                        style={{ width: `${paidPct}%` }}
+                      />
+                    </div>
+                  )}
+                  <p className={`text-[11px] font-bold flex items-center gap-1.5 ${studentStats.globalDebt <= 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${studentStats.globalDebt <= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                    <span>{studentStats.globalDebt <= 0 ? 'Compte scolarité en règle' : `Solde restant : ${studentStats.globalDebt.toLocaleString()} HTG`}</span>
+                  </p>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -286,7 +338,6 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
             ) : (
               filteredCourses.map((c) => {
                 const subjectName = c.subject?.name || c.name || 'Matière';
-                const code = c.subject?.code || c.code || '';
                 const coeff = c.coefficient || c.subject?.coefficient || 1;
                 const teacherName = c.staff 
                   ? formatFullName(`${c.staff.first_name || ''} ${c.staff.last_name || ''}`)
@@ -296,36 +347,25 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                   <div
                     key={c.id || subjectName}
                     onClick={() => setSelectedCourseDetail(c)}
-                    className="p-2.5 rounded-xl bg-slate-50/60 hover:bg-indigo-50/40 border border-slate-200/70 hover:border-indigo-200 transition-all duration-150 cursor-pointer group flex items-center justify-between gap-2 shadow-2xs"
+                    className="p-2.5 sm:px-3 rounded-xl bg-slate-50/70 hover:bg-indigo-50/50 border border-slate-200/70 hover:border-indigo-200 transition-all duration-150 cursor-pointer group flex items-center justify-between gap-2.5"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-bold text-slate-900 text-xs group-hover:text-indigo-700 transition-colors">
-                          {subjectName}
-                        </span>
-                        {code && (
-                          <span className="text-[9.5px] font-mono font-semibold px-1 py-0.2 rounded bg-white text-slate-500 border border-slate-200">
-                            {code}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 mt-0.5 text-[10.5px] text-slate-500">
-                        {teacherName ? (
-                          <span className="flex items-center gap-1 text-slate-600 truncate">
-                            <User size={10} className="text-slate-400 shrink-0" />
-                            <span className="truncate">{teacherName}</span>
-                          </span>
-                        ) : (
-                          <span className="italic text-slate-400 text-[10px]">Non assigné</span>
-                        )}
-                        <span className="font-semibold text-indigo-700 bg-indigo-50 px-1 py-0.2 rounded text-[9.5px]">
-                          Coeff. {coeff}
+                      <p className="font-bold text-slate-900 text-xs sm:text-[13px] group-hover:text-indigo-700 transition-colors truncate">
+                        {subjectName}
+                      </p>
+                      <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
+                        <User size={11} className="text-slate-400 shrink-0" />
+                        <span className={`truncate ${teacherName ? 'text-slate-600 font-medium' : 'text-slate-400'}`}>
+                          {teacherName || 'Professeur à confirmer'}
                         </span>
                       </div>
                     </div>
 
-                    <div className="shrink-0 p-1 text-slate-300 group-hover:text-indigo-600 transition-colors">
-                      <ArrowUpRight size={14} />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-lg text-[10px] tabular-nums">
+                        {coeff > 20 ? `/${coeff}` : `Coef. ${coeff}`}
+                      </span>
+                      <ArrowUpRight size={14} className="text-slate-300 group-hover:text-indigo-600 transition-colors" />
                     </div>
                   </div>
                 );
@@ -370,9 +410,9 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                   <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
                     Mes Notes
                   </h3>
-                  {studentStats.averageGrade > 0 && (
-                    <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-100 shrink-0">
-                      Moy: {studentStats.averageGrade}
+                  {displayedAverage > 0 && (
+                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-100 shrink-0 tabular-nums">
+                      Moy: {displayedAverage} / {studentStats.averageScale || 20}
                     </span>
                   )}
                 </div>
@@ -674,15 +714,19 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/70">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Coefficient</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                    {Number(selectedCourseDetail.coefficient || 1) > 20 ? 'Barème Officiel' : 'Coefficient'}
+                  </span>
                   <span className="text-sm font-black text-slate-800">
-                    Coeff. {selectedCourseDetail.coefficient || selectedCourseDetail.subject?.coefficient || 1}
+                    {Number(selectedCourseDetail.coefficient || 1) > 20
+                      ? `Sur ${selectedCourseDetail.coefficient} pts`
+                      : `Coeff. ${selectedCourseDetail.coefficient || 1}`}
                   </span>
                 </div>
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/70">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Code Matière</span>
-                  <span className="text-sm font-mono font-bold text-slate-800">
-                    {selectedCourseDetail.subject?.code || selectedCourseDetail.code || 'N/A'}
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Année Académique</span>
+                  <span className="text-sm font-bold text-slate-800">
+                    {academicYearLabel || 'Session active'}
                   </span>
                 </div>
               </div>
