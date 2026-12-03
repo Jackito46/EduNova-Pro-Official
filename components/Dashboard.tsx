@@ -171,6 +171,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     className: '',
     attendanceRate: 0,
     averageGrade: 0,
+    averageScale: 20,
     paymentsStatus: 'À jour' as 'À jour' | 'En retard' | 'Inconnu',
     globalDebt: 0,
     totalPaid: 0,
@@ -429,7 +430,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         applied = true;
       }
       if (parsed.studentStats) {
-        setStudentStats(parsed.studentStats);
+        setStudentStats({ averageScale: 20, ...parsed.studentStats });
         applied = true;
       }
       if (parsed.currentStudent) setCurrentStudent(parsed.currentStudent);
@@ -1074,42 +1075,118 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           setTeacherStats(computedTeacherStats);
         }
       } else if (user.role === UserRole.STUDENT) {
-        // Try to find student by parent_email or full name
-        const firstName = user.full_name?.split(' ')[0] || '';
-        const lastName = user.full_name?.split(' ').slice(1).join(' ') || '';
-        const filterQuery = (firstName && lastName) 
-          ? `parent_email.eq."${user.email}",and(first_name.ilike."${firstName}%",last_name.ilike."%${lastName}%")`
-          : `parent_email.eq."${user.email}"`;
+        // Resolve student robustly across school scope, identifiers, and name order (First Last / Last First)
+        const userSchoolId = user.school_id || school?.id;
+        const rawEmail = (user.email || '').trim().toLowerCase();
+        const shortId = displayIdentifier(rawEmail).toLowerCase();
+        const normId = normalizeIdentifier(rawEmail).toLowerCase();
+        const studentIdFromUser = (user as any)?.student_id;
 
-        const { data: studentData } = await supabase
+        const nameParts = (user.full_name || '').trim().split(/\s+/).filter(Boolean);
+        const firstPart = nameParts[0] || '';
+        const restParts = nameParts.slice(1).join(' ');
+
+        const studentOrConditions: string[] = [];
+        if (studentIdFromUser) {
+          studentOrConditions.push(`id.eq."${studentIdFromUser}"`);
+        }
+        [rawEmail, shortId, normId]
+          .filter(Boolean)
+          .forEach(idVal => {
+            studentOrConditions.push(`parent_email.ilike."${idVal}"`);
+          });
+
+        if (firstPart && restParts) {
+          studentOrConditions.push(`and(first_name.ilike."${firstPart}%",last_name.ilike."%${restParts}%")`);
+          studentOrConditions.push(`and(last_name.ilike."${firstPart}%",first_name.ilike."%${restParts}%")`);
+        }
+
+        let studentQuery = supabase
           .from('students')
           .select('*, class:classes(id, name)')
-          .or(filterQuery)
-          .maybeSingle();
+          .order('created_at', { ascending: false })
+          .limit(1);
+
+        if (userSchoolId) {
+          studentQuery = studentQuery.eq('school_id', userSchoolId);
+        }
+        if (studentOrConditions.length > 0) {
+          studentQuery = studentQuery.or(studentOrConditions.join(','));
+        }
+
+        let { data: studentData } = await studentQuery.maybeSingle();
+
+        // Accent-insensitive JS fallback within school
+        if (!studentData && userSchoolId) {
+          const { data: schoolStudents } = await supabase
+            .from('students')
+            .select('*, class:classes(id, name)')
+            .eq('school_id', userSchoolId);
+
+          const normText = (v: string) =>
+            (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+          const normFullName = normText(user.full_name || '');
+
+          studentData = (schoolStudents || []).find((s: any) => {
+            if (studentIdFromUser && s.id === studentIdFromUser) return true;
+            const pEmail = (s.parent_email || '').trim().toLowerCase();
+            if (pEmail && (pEmail === rawEmail || pEmail === shortId || pEmail === normId)) return true;
+            const fl = normText(`${s.first_name || ''} ${s.last_name || ''}`);
+            const lf = normText(`${s.last_name || ''} ${s.first_name || ''}`);
+            return normFullName.length > 0 && (fl === normFullName || lf === normFullName);
+          }) || null;
+        }
 
         if (studentData) {
+          // Fetch enrollments early to resolve active class for current year and returning status
+          const { data: enrollmentsData } = await supabase
+            .from('enrollments')
+            .select('academic_year_id, class_id, class:classes(id, name)')
+            .eq('student_id', studentData.id);
+
+          const activeEnrollment = (enrollmentsData || []).find((e: any) => e.academic_year_id === activeYear.id);
+          if (activeEnrollment?.class_id && activeEnrollment.class_id !== studentData.class_id) {
+            const enrolledClass = Array.isArray(activeEnrollment.class)
+              ? activeEnrollment.class[0]
+              : activeEnrollment.class;
+            studentData = {
+              ...studentData,
+              class_id: activeEnrollment.class_id,
+              class: enrolledClass || studentData.class
+            };
+          }
+
           setCurrentStudent(studentData);
 
-          // Fetch class subjects for courses card
+          // Fetch class subjects for courses card (only valid schema columns)
           let classSubjectsList: any[] = [];
+          let assignData: any[] = [];
           if (studentData.class_id) {
             try {
-              const { data: csData } = await supabase
-                .from('class_subjects')
-                .select('id, coefficient, total_hours, subject:subjects(id, name, code, coefficient)')
-                .eq('class_id', studentData.class_id);
+              const [{ data: csData, error: csErr }, { data: staffAssignData }] = await Promise.all([
+                supabase
+                  .from('class_subjects')
+                  .select('id, class_id, subject_id, coefficient, subject:subjects(id, name, code, description, category)')
+                  .eq('class_id', studentData.class_id),
+                supabase
+                  .from('staff_assignments')
+                  .select('subject_id, staff:staff(first_name, last_name), subject:subjects(id, name, code, description, category)')
+                  .eq('class_id', studentData.class_id)
+                  .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+              ]);
 
-              const { data: assignData } = await supabase
-                .from('staff_assignments')
-                .select('subject_id, staff:staff(first_name, last_name)')
-                .eq('class_id', studentData.class_id)
-                .eq('academic_year_id', activeYear.id);
+              if (csErr) {
+                console.error("Error querying class_subjects:", csErr);
+              }
+              assignData = staffAssignData || [];
 
               classSubjectsList = (csData || []).map((cs: any) => {
-                const assignment = (assignData || []).find((a: any) => a.subject_id === cs.subject?.id || a.subject_id === cs.subject_id);
+                const subjObj = Array.isArray(cs.subject) ? cs.subject[0] : cs.subject;
+                const assignment = assignData.find((a: any) => a.subject_id === (subjObj?.id || cs.subject_id));
                 const staffMember = assignment?.staff;
                 return {
                   ...cs,
+                  subject: subjObj,
                   staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
                 };
               });
@@ -1117,36 +1194,138 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               console.error("Error loading student courses:", courseErr);
             }
           }
-          setStudentCourses(classSubjectsList);
 
-          // Fetch detailed grades for evaluations card
-          let detailedGrades: any[] = [];
+          // Fetch detailed grades for evaluations card (only valid schema columns)
+          let rawGrades: any[] = [];
           try {
             const { data: dgData, error: dgError } = await supabase
               .from('grades')
-              .select('id, score, max_score, term, evaluation_title, created_at, subject:subjects(name, code, coefficient)')
+              .select('*, subject:subjects(id, name, code)')
               .eq('student_id', studentData.id)
-              .eq('academic_year_id', activeYear.id)
+              .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
               .order('created_at', { ascending: false });
 
-            if (!dgError && dgData && dgData.length > 0) {
-              detailedGrades = dgData;
+            if (!dgError && dgData) {
+              rawGrades = dgData;
             } else {
               const { data: fallbackGrades } = await supabase
                 .from('grades')
-                .select('id, score, max_score, term, evaluation_title, created_at, subject:subjects(name, code, coefficient)')
+                .select('*, subject:subjects(id, name, code)')
                 .eq('student_id', studentData.id)
                 .order('created_at', { ascending: false });
-              detailedGrades = fallbackGrades || [];
+              rawGrades = fallbackGrades || [];
             }
           } catch (gradeErr) {
             console.error("Error loading student grades:", gradeErr);
           }
+
+          // Batch fetch evaluation metadata (title + total_marks) if linked
+          const evalsMap: Record<string, any> = {};
+          const evalIds = Array.from(new Set(rawGrades.map((g: any) => g.course_evaluation_id).filter(Boolean)));
+          if (evalIds.length > 0) {
+            try {
+              const { data: evalsData } = await supabase
+                .from('course_evaluations')
+                .select('id, name, total_marks')
+                .in('id', evalIds);
+              (evalsData || []).forEach((ev: any) => {
+                evalsMap[ev.id] = ev;
+              });
+            } catch (evErr) {}
+          }
+
+          // Supplement classSubjectsList with subjects from staff_assignments or grades if unlinked in class_subjects
+          const knownSubjectIds = new Set(
+            classSubjectsList.map((cs: any) => cs.subject?.id || cs.subject_id).filter(Boolean)
+          );
+          assignData.forEach((a: any) => {
+            const sObj = Array.isArray(a.subject) ? a.subject[0] : a.subject;
+            const sId = a.subject_id || sObj?.id;
+            if (sId && sObj && !knownSubjectIds.has(sId)) {
+              knownSubjectIds.add(sId);
+              const staffMember = a.staff;
+              classSubjectsList.push({
+                id: `assign-${sId}`,
+                class_id: studentData.class_id,
+                subject_id: sId,
+                coefficient: 1,
+                subject: sObj,
+                staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
+              });
+            }
+          });
+          rawGrades.forEach((g: any) => {
+            const sObj = Array.isArray(g.subject) ? g.subject[0] : g.subject;
+            const sId = g.subject_id || sObj?.id;
+            if (sId && sObj && !knownSubjectIds.has(sId)) {
+              knownSubjectIds.add(sId);
+              const assignment = assignData.find((a: any) => a.subject_id === sId);
+              const staffMember = assignment?.staff;
+              classSubjectsList.push({
+                id: `grade-subj-${sId}`,
+                class_id: studentData.class_id,
+                subject_id: sId,
+                coefficient: 1,
+                subject: sObj,
+                staff: staffMember ? (Array.isArray(staffMember) ? staffMember[0] : staffMember) : null
+              });
+            }
+          });
+          setStudentCourses(classSubjectsList);
+
+          // Build coefficient map & detect Haitian max-points system (coef > 20, matching ReportCardsView)
+          const coefBySubjectId = new Map<string, number>();
+          classSubjectsList.forEach((cs: any) => {
+            const sId = cs.subject?.id || cs.subject_id;
+            if (sId) coefBySubjectId.set(sId, Number(cs.coefficient) || 1);
+          });
+          const isMaxPointsSystem = classSubjectsList.some((cs: any) => Number(cs.coefficient) > 20);
+
+          const maxRawScore = rawGrades.reduce((m: number, g: any) => Math.max(m, Number(g.score) || 0), 0);
+          const defaultGradeScale = isMaxPointsSystem
+            ? 10
+            : (maxRawScore > 20 ? 100 : (rawGrades.length > 0 && maxRawScore <= 10 ? 10 : 20));
+
+          const detailedGrades = rawGrades.map((g: any) => {
+            const subjObj = Array.isArray(g.subject) ? g.subject[0] : g.subject;
+            const ev = g.course_evaluation_id ? evalsMap[g.course_evaluation_id] : null;
+            const coef = coefBySubjectId.get(g.subject_id) || 1;
+            const maxScore = (isMaxPointsSystem && coef > 20)
+              ? coef
+              : (Number(ev?.total_marks) || Number(g.base) || defaultGradeScale);
+            return {
+              ...g,
+              subject: subjObj,
+              coefficient: coef,
+              max_score: maxScore,
+              evaluation_title: ev?.name || g.evaluation_title || (g.term ? `Évaluation · ${g.term}` : 'Évaluation périodique')
+            };
+          });
           setStudentRecentGrades(detailedGrades);
 
-          const avg = detailedGrades && detailedGrades.length > 0 
-            ? detailedGrades.reduce((acc: number, g: any) => acc + Number(g.score), 0) / detailedGrades.length 
-            : 0;
+          // Compute official weighted average (matching Haitian max-points /10 or coefficient-weighted /20|/100)
+          const averageScale = isMaxPointsSystem ? 10 : defaultGradeScale;
+          let avg = 0;
+          if (detailedGrades.length > 0) {
+            if (isMaxPointsSystem) {
+              const totalScorePts = detailedGrades.reduce((acc: number, g: any) => acc + (Number(g.score) || 0), 0);
+              const totalMaxPts = detailedGrades.reduce((acc: number, g: any) => acc + (Number(g.max_score) || 100), 0);
+              avg = totalMaxPts > 0 ? (totalScorePts / totalMaxPts) * 10 : 0;
+            } else {
+              let weightedSum = 0;
+              let totalCoef = 0;
+              detailedGrades.forEach((g: any) => {
+                const coef = Number(g.coefficient) || 1;
+                const maxScore = Number(g.max_score) || averageScale;
+                const score = Number(g.score) || 0;
+                if (maxScore > 0) {
+                  weightedSum += (score / maxScore) * averageScale * coef;
+                  totalCoef += coef;
+                }
+              });
+              avg = totalCoef > 0 ? weightedSum / totalCoef : 0;
+            }
+          }
 
           // Fetch fee plan for the class
           const { data: planData } = await supabase
@@ -1261,11 +1440,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           const tuitionPayments = activePayments.filter((p: any) => !isCampaignPayment(p) && !isAdmissionPayment(p) && !isMiscPayment(p));
           const campaignPayments = activePayments.filter((p: any) => isCampaignPayment(p));
 
-          // Determine if returning to calculate registration fee
-          const { data: enrollmentsData } = await supabase
-            .from('enrollments')
-            .select('academic_year_id')
-            .eq('student_id', studentData.id);
+          // Determine if returning using already-fetched enrollmentsData
           const hasPriorEnrollments = enrollmentsData?.some((e: any) => e.academic_year_id !== activeYear.id) || false;
           
           const plannedAdmHTG = hasPriorEnrollments 
@@ -1359,6 +1534,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             className: studentData.class?.name || 'Non assigné',
             attendanceRate: 85,
             averageGrade: Number(avg.toFixed(2)),
+            averageScale,
             paymentsStatus: effectiveGlobalDebt > 0 ? 'En retard' : 'À jour',
             globalDebt: effectiveGlobalDebt,
             totalPaid,

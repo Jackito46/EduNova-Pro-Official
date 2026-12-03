@@ -28,7 +28,7 @@ export const StudentScheduleView: React.FC<StudentScheduleViewProps> = ({ user }
           .from('staff_assignments')
           .select('*, staff:staff(*)')
           .eq('class_id', studentData.class_id)
-          .eq('academic_year_id', activeYear.id);
+          .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
 
         if (error) throw error;
 
@@ -37,8 +37,8 @@ export const StudentScheduleView: React.FC<StudentScheduleViewProps> = ({ user }
             .from('staff_assignments')
             .select('*, staff:staff(*)')
             .eq('class_name', studentData.class.name)
-            .eq('academic_year_id', activeYear.id);
-          
+            .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
+
           if (!fallbackRes.error && fallbackRes.data && fallbackRes.data.length > 0) {
             data = fallbackRes.data;
           }

@@ -32,6 +32,7 @@ interface StudentDashboardGridProps {
     className: string;
     attendanceRate: number;
     averageGrade: number;
+    averageScale?: number;
     paymentsStatus: string;
     globalDebt: number;
     totalPaid: number;
@@ -179,13 +180,19 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
                 {studentStats.averageGrade > 0 ? studentStats.averageGrade : '--'}
               </p>
               {studentStats.averageGrade > 0 && (
-                <span className="text-xs font-bold text-slate-400">/ 20</span>
+                <span className="text-xs font-bold text-slate-400">/ {studentStats.averageScale || 20}</span>
               )}
             </div>
-            <p className="mt-1 text-[11px] font-semibold flex items-center gap-1.5 text-slate-500">
-              <span className={`w-1.5 h-1.5 rounded-full ${studentStats.averageGrade >= 10 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              <span>{studentStats.averageGrade >= 14 ? 'Excellente progression' : studentStats.averageGrade >= 10 ? 'Résultats satisfaisants' : 'Relevé disponible en continu'}</span>
-            </p>
+            {(() => {
+              const scale = studentStats.averageScale || 20;
+              const ratio = scale > 0 ? studentStats.averageGrade / scale : 0;
+              return (
+                <p className="mt-1 text-[11px] font-semibold flex items-center gap-1.5 text-slate-500">
+                  <span className={`w-1.5 h-1.5 rounded-full ${ratio >= 0.5 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                  <span>{ratio >= 0.7 ? 'Excellente progression' : ratio >= 0.5 ? 'Résultats satisfaisants' : 'Relevé disponible en continu'}</span>
+                </p>
+              );
+            })()}
           </div>
         </div>
 
@@ -428,7 +435,7 @@ export const StudentDashboardGrid: React.FC<StudentDashboardGridProps> = ({
               filteredGrades.map((g, idx) => {
                 const subjectTitle = g.subject?.name || 'Matière';
                 const score = Number(g.score);
-                const maxScore = Number(g.max_score || 20);
+                const maxScore = Number(g.max_score || g.base || studentStats.averageScale || 20);
                 const badge = getGradeScoreBadge(score, maxScore);
 
                 return (

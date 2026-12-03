@@ -17,7 +17,7 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
 
   useEffect(() => {
     const fetchCourses = async () => {
-      if (!studentData?.class_id || !activeYear) {
+      if (!studentData?.class_id) {
         setLoading(false);
         return;
       }
@@ -33,11 +33,16 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
         if (csError) throw csError;
 
         // 2. Fetch staff assignments for the class to get staff details
-        const { data: assignData, error: assignError } = await supabase
+        let assignQuery = supabase
           .from('staff_assignments')
-          .select('subject_id, staff:staff(first_name, last_name, nif_cin)')
-          .eq('class_id', studentData.class_id)
-          .eq('academic_year_id', activeYear.id);
+          .select('subject_id, staff:staff(first_name, last_name, nif_cin), subject:subjects(*)')
+          .eq('class_id', studentData.class_id);
+
+        if (activeYear?.id) {
+          assignQuery = assignQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
+        }
+
+        const { data: assignData, error: assignError } = await assignQuery;
 
         if (assignError) {
           console.error("Error fetching staff assignments: ", assignError);
@@ -52,6 +57,53 @@ export const StudentCoursesView: React.FC<StudentCoursesViewProps> = ({ user }) 
             staff: staffObj ? (Array.isArray(staffObj) ? staffObj[0] : staffObj) : null
           };
         });
+
+        const existingIds = new Set(merged.map((m: any) => m.subject_id || m.subject?.id).filter(Boolean));
+
+        // 4. Supplement with staff_assignments subjects if missing from class_subjects
+        (assignData || []).forEach((a: any) => {
+          const sObj = Array.isArray(a.subject) ? a.subject[0] : a.subject;
+          const sId = a.subject_id || sObj?.id;
+          if (sId && sObj && !existingIds.has(sId)) {
+            existingIds.add(sId);
+            const staffObj = a.staff;
+            merged.push({
+              id: `assign-${sId}`,
+              class_id: studentData.class_id,
+              subject_id: sId,
+              coefficient: 1,
+              subject: sObj,
+              staff: staffObj ? (Array.isArray(staffObj) ? staffObj[0] : staffObj) : null
+            });
+          }
+        });
+
+        // 5. Fallback: supplement from student's recorded grades if any subject is unlinked in class_subjects
+        if (studentData.id) {
+          let gradesQuery = supabase
+            .from('grades')
+            .select('subject_id, subject:subjects(*)')
+            .eq('student_id', studentData.id);
+          if (activeYear?.id) {
+            gradesQuery = gradesQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
+          }
+          const { data: gradeSubjects } = await gradesQuery;
+          (gradeSubjects || []).forEach((g: any) => {
+            const sObj = Array.isArray(g.subject) ? g.subject[0] : g.subject;
+            const sId = g.subject_id || sObj?.id;
+            if (sId && sObj && !existingIds.has(sId)) {
+              existingIds.add(sId);
+              merged.push({
+                id: `grade-subj-${sId}`,
+                class_id: studentData.class_id,
+                subject_id: sId,
+                coefficient: 1,
+                subject: sObj,
+                staff: null
+              });
+            }
+          });
+        }
 
         setSubjects(merged);
       } catch (err) {
