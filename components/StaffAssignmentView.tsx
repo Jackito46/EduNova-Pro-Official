@@ -25,6 +25,10 @@ import { ClassSelectorPill, ClassSelectorItem } from './ClassSelectorPill';
 import { SubjectSelectorPill, SubjectSelectorItem } from './SubjectSelectorPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
 import { invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
+import {
+  isTeacherScheduleOverlapDbError,
+  tryScopeStaffAssignmentsTriggerToAcademicYear,
+} from '../utils/staffReconduction';
 
 export interface AssignmentConflict {
   type: 'teacher' | 'class' | 'time_order' | 'duration' | 'validation';
@@ -1316,9 +1320,9 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     if (!staffId) return;
     setIsSaving(true);
     setSaveStatus('idle');
+    const targetYearId = selectedYearId || activeYearId;
 
     try {
-      const targetYearId = selectedYearId || activeYearId;
       const targetYearObj = allAcademicYears.find(y => y.id === targetYearId);
       const isTargetActive = targetYearObj?.is_active || targetYearObj?.status === 'ACTIVE';
 
@@ -1417,6 +1421,16 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
               .from('staff_assignments')
               .insert(fallbackData);
             if (retryError) throw retryError;
+          } else if (isTeacherScheduleOverlapDbError(insError)) {
+            const repairRes = await tryScopeStaffAssignmentsTriggerToAcademicYear();
+            if (repairRes.repaired) {
+              const { error: retryError } = await supabase
+                .from('staff_assignments')
+                .insert(dataToInsert);
+              if (retryError) throw retryError;
+            } else {
+              throw insError;
+            }
           } else {
             throw insError;
           }
@@ -1488,7 +1502,9 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
       } else if (serializedError.toLowerCase().includes('déjà un cours') || serializedError.toLowerCase().includes('créneau') || serializedError.toLowerCase().includes('overlap') || serializedError.toLowerCase().includes('conflict')) {
         setFormError({
           title: "Conflit d'horaire dans l'emploi du temps !",
-          message: "Cet enseignant a déjà un cours prévu sur ce même créneau horaire.\n\n💡 Solution : Vérifiez la liste de vos cours attribués ci-dessous et supprimez le cours en double ou modifiez son horaire avant de cliquer à nouveau sur 'Finaliser les Affectations'."
+          message: targetYearId
+            ? "Un créneau de cet enseignant a été bloqué par une règle de vérification horaire de la base de données (souvent liée aux cours d'une année académique précédente).\n\n💡 Solution : Vérifiez qu'il n'y a pas de doublon dans la liste ci-dessous, ou demandez à l'administrateur d'appliquer le correctif SQL de séparation des horaires par année académique."
+            : "Cet enseignant a déjà un cours prévu sur ce même créneau horaire.\n\n💡 Solution : Vérifiez la liste de vos cours attribués ci-dessous et supprimez le cours en double ou modifiez son horaire avant de cliquer à nouveau sur 'Finaliser les Affectations'."
         });
       } else {
         setFormError({

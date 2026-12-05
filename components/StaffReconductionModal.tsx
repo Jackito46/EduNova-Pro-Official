@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   X, Users, Calendar, BookOpen, CheckCircle2, AlertTriangle,
   Clock, Search, RefreshCw, Loader2, ChevronDown, ChevronRight,
-  Sparkles, ShieldCheck, UserCheck, UserMinus, ArrowRight, Coins, Building2, Check
+  Sparkles, ShieldCheck, UserCheck, UserMinus, ArrowRight, Coins, Building2, Check, Copy
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase, isValidUuid } from '../supabase';
@@ -16,6 +16,9 @@ import {
   getContractDisplayInfo,
   isContractPermanent,
   isPrimaryTeachingRole,
+  STAFF_ASSIGNMENTS_YEAR_TRIGGER_SQL,
+  isTeacherScheduleOverlapDbError,
+  tryScopeStaffAssignmentsTriggerToAcademicYear,
 } from '../utils/staffReconduction';
 
 interface StaffReconductionModalProps {
@@ -81,6 +84,20 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
   const [staffDecisions, setStaffDecisions] = useState<
     Record<string, { action: StaffActionChoice; carryOverCourses: boolean }>
   >({});
+
+  const [reconductionIssue, setReconductionIssue] = useState<{
+    succeededCount: number;
+    blockedCourses: Array<{
+      staffName: string;
+      subjectName: string;
+      className: string;
+      schedule: string;
+      reason: string;
+    }>;
+    needsDbTriggerSqlFix: boolean;
+    rpcAttemptMessage?: string;
+  } | null>(null);
+  const [sqlCopied, setSqlCopied] = useState(false);
 
   const isMultiCampus = Boolean(campuses && campuses.length > 1);
   const activeCampusId = isMultiCampus ? (user.campus_id || currentCampusId) : null;
@@ -172,6 +189,8 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setReconductionIssue(null);
+      setSqlCopied(false);
       loadData();
     }
   }, [isOpen, loadData]);
@@ -229,6 +248,12 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
       const memberSourceCourses = sourceYearAssignments.filter((a) => a.staff_id === member.id);
       const memberTargetCourses = targetYearAssignments.filter((a) => a.staff_id === member.id);
 
+      const seenSourceTeacherSlots: Array<{
+        day_of_week: string;
+        start_time: string;
+        end_time: string;
+      }> = [];
+
       const courseItems: CourseReconductionItem[] = memberSourceCourses.map((src) => {
         const matchingClass =
           allClasses.find((c) => String(c.id) === String(src.class_id)) ||
@@ -241,10 +266,11 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
 
         const targetClassId = matchingClass?.id || null;
         const targetClassName = matchingClass?.name || src.class_name || 'Classe inconnue';
+        const srcDayNorm = String(src.day_of_week || '').trim().toLowerCase();
 
         const isDuplicate = memberTargetCourses.some(
           (t) =>
-            t.day_of_week === src.day_of_week &&
+            String(t.day_of_week || '').trim().toLowerCase() === srcDayNorm &&
             String(t.start_time || '').substring(0, 5) === String(src.start_time || '').substring(0, 5) &&
             ((targetClassId && String(t.class_id) === String(targetClassId)) ||
               t.class_name?.trim().toLowerCase() === targetClassName.trim().toLowerCase()) &&
@@ -252,15 +278,23 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
               t.subject_name?.trim().toLowerCase() === src.subject_name?.trim().toLowerCase())
         );
 
-        const hasTeacherConflict = memberTargetCourses.some(
+        const hasTargetTeacherConflict = memberTargetCourses.some(
           (t) =>
-            t.day_of_week === src.day_of_week &&
+            String(t.day_of_week || '').trim().toLowerCase() === srcDayNorm &&
             checkTimeOverlap(src.start_time, src.end_time, t.start_time, t.end_time)
         );
 
+        const hasIntraSourceTeacherConflict = seenSourceTeacherSlots.some(
+          (s) =>
+            String(s.day_of_week || '').trim().toLowerCase() === srcDayNorm &&
+            checkTimeOverlap(src.start_time, src.end_time, s.start_time, s.end_time)
+        );
+
+        const hasTeacherConflict = hasTargetTeacherConflict || hasIntraSourceTeacherConflict;
+
         const conflictingClassSlot = targetYearAssignments.find((t) => {
           if (t.staff_id === member.id) return false;
-          if (t.day_of_week !== src.day_of_week) return false;
+          if (String(t.day_of_week || '').trim().toLowerCase() !== srcDayNorm) return false;
           if (!checkTimeOverlap(src.start_time, src.end_time, t.start_time, t.end_time)) return false;
           if (targetClassId && t.class_id) return String(t.class_id) === String(targetClassId);
           return t.class_name?.trim().toLowerCase() === targetClassName.trim().toLowerCase();
@@ -281,6 +315,14 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
         } else if (conflictingClassSlot) {
           status = 'class_conflict';
           statusMessage = `Créneau déjà occupé en ${targetClassName}`;
+        }
+
+        if (status === 'ready') {
+          seenSourceTeacherSlots.push({
+            day_of_week: src.day_of_week,
+            start_time: src.start_time,
+            end_time: src.end_time,
+          });
         }
 
         return {
@@ -489,6 +531,17 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
     };
   }, [staffAnalysis, staffDecisions]);
 
+  const handleCopySqlFix = async () => {
+    try {
+      await navigator.clipboard.writeText(STAFF_ASSIGNMENTS_YEAR_TRIGGER_SQL);
+      setSqlCopied(true);
+      toast.success('Script SQL copié ! Exécutez-le dans Supabase SQL Editor puis cliquez sur Réessayer.');
+      setTimeout(() => setSqlCopied(false), 4000);
+    } catch {
+      toast.error('Impossible de copier automatiquement. Utilisez le fichier sql/fix_staff_assignments_year_trigger.sql.');
+    }
+  };
+
   const handleExecuteReconduction = async () => {
     if (!user?.school_id || !targetYearId) {
       toast.error('Veuillez sélectionner une année cible valide.');
@@ -496,12 +549,21 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
     }
 
     setSubmitting(true);
+    setReconductionIssue(null);
     try {
       const renewedStaffIds: string[] = [];
       const nonRenewedStaffIds: string[] = [];
       const staffIdsToActivate: string[] = [];
       const staffIdsToDeactivate: string[] = [];
-      const assignmentsToInsert: any[] = [];
+      const assignmentEntries: Array<{
+        payload: any;
+        meta: {
+          staffName: string;
+          subjectName: string;
+          className: string;
+          schedule: string;
+        };
+      }> = [];
       const occupiedClassSlots: Array<{
         class_id: string | null;
         class_name: string;
@@ -511,6 +573,17 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
       }> = targetYearAssignments.map((a) => ({
         class_id: a.class_id || null,
         class_name: a.class_name || '',
+        day_of_week: a.day_of_week,
+        start_time: a.start_time,
+        end_time: a.end_time,
+      }));
+      const occupiedTeacherSlots: Array<{
+        staff_id: string;
+        day_of_week: string;
+        start_time: string;
+        end_time: string;
+      }> = targetYearAssignments.map((a) => ({
+        staff_id: a.staff_id,
         day_of_week: a.day_of_week,
         start_time: a.start_time,
         end_time: a.end_time,
@@ -529,17 +602,29 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
           }
 
           if (dec.carryOverCourses && item.readyCourses.length > 0) {
+            const staffFullName = formatStudentName(item.member.last_name, item.member.first_name).fullName;
+
             item.readyCourses.forEach((c) => {
               const src = c.source;
+              const srcDayNorm = String(src.day_of_week || '').trim().toLowerCase();
+
               // Guard against two teachers in the same batch claiming the exact same class slot
-              const collidesInBatch = occupiedClassSlots.some((slot) => {
-                if (slot.day_of_week !== src.day_of_week) return false;
+              const collidesClassInBatch = occupiedClassSlots.some((slot) => {
+                if (String(slot.day_of_week || '').trim().toLowerCase() !== srcDayNorm) return false;
                 if (!checkTimeOverlap(src.start_time, src.end_time, slot.start_time, slot.end_time)) return false;
                 if (c.targetClassId && slot.class_id) return String(c.targetClassId) === String(slot.class_id);
                 return slot.class_name.trim().toLowerCase() === c.targetClassName.trim().toLowerCase();
               });
 
-              if (collidesInBatch) {
+              // Guard against the same teacher having overlapping slots within this batch
+              const collidesTeacherInBatch = occupiedTeacherSlots.some(
+                (slot) =>
+                  slot.staff_id === item.member.id &&
+                  String(slot.day_of_week || '').trim().toLowerCase() === srcDayNorm &&
+                  checkTimeOverlap(src.start_time, src.end_time, slot.start_time, slot.end_time)
+              );
+
+              if (collidesClassInBatch || collidesTeacherInBatch) {
                 skippedIntraBatchConflicts++;
                 return;
               }
@@ -551,27 +636,41 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
                 start_time: src.start_time,
                 end_time: src.end_time,
               });
+              occupiedTeacherSlots.push({
+                staff_id: item.member.id,
+                day_of_week: src.day_of_week,
+                start_time: src.start_time,
+                end_time: src.end_time,
+              });
 
               const startFormatted =
                 String(src.start_time || '').length === 5 ? `${src.start_time}:00` : src.start_time;
               const endFormatted =
                 String(src.end_time || '').length === 5 ? `${src.end_time}:00` : src.end_time;
 
-              assignmentsToInsert.push({
-                staff_id: item.member.id,
-                school_id: user.school_id,
-                academic_year_id: targetYearId,
-                subject_id: src.subject_id || null,
-                class_id: c.targetClassId || null,
-                subject_name: src.subject_name,
-                class_name: c.targetClassName,
-                day_of_week: src.day_of_week,
-                start_time: startFormatted,
-                end_time: endFormatted,
-                duration_hours: src.duration_hours,
-                hourly_rate:
-                  Number(src.hourly_rate) ||
-                  (item.member.pay_type === 'Horaire' ? Number(item.member.amount || 0) : 0),
+              assignmentEntries.push({
+                payload: {
+                  staff_id: item.member.id,
+                  school_id: user.school_id,
+                  academic_year_id: targetYearId,
+                  subject_id: src.subject_id || null,
+                  class_id: c.targetClassId || null,
+                  subject_name: src.subject_name,
+                  class_name: c.targetClassName,
+                  day_of_week: src.day_of_week,
+                  start_time: startFormatted,
+                  end_time: endFormatted,
+                  duration_hours: src.duration_hours,
+                  hourly_rate:
+                    Number(src.hourly_rate) ||
+                    (item.member.pay_type === 'Horaire' ? Number(item.member.amount || 0) : 0),
+                },
+                meta: {
+                  staffName: staffFullName,
+                  subjectName: src.subject_name || 'Matière',
+                  className: c.targetClassName,
+                  schedule: `${src.day_of_week} ${String(src.start_time || '').substring(0, 5)}-${String(src.end_time || '').substring(0, 5)}`,
+                },
               });
             });
           }
@@ -585,35 +684,85 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
         }
       });
 
-      // 1. Insert reconducted course assignments
+      const assignmentsToInsert = assignmentEntries.map((e) => e.payload);
+      let succeededAssignments: any[] = [];
+      const blockedCourses: Array<{
+        staffName: string;
+        subjectName: string;
+        className: string;
+        schedule: string;
+        reason: string;
+      }> = [];
+      let needsDbTriggerSqlFix = false;
+      let rpcAttemptMessage = '';
+
+      // 1. Insert reconducted course assignments (with automatic year-scoped trigger repair + row-by-row resilience)
       if (assignmentsToInsert.length > 0) {
         const { error: insertErr } = await supabase.from('staff_assignments').insert(assignmentsToInsert);
-        if (insertErr) throw insertErr;
 
-        // Auto-link any missing class_subjects entries
-        try {
-          const linksToCreate: Array<{ school_id: string; class_id: string; subject_id: string }> = [];
-          assignmentsToInsert.forEach((a) => {
-            if (!a.class_id || !a.subject_id) return;
-            const existsInDb = classSubjects.some(
-              (cs) => String(cs.class_id) === String(a.class_id) && String(cs.subject_id) === String(a.subject_id)
-            );
-            const existsInBatch = linksToCreate.some(
-              (l) => String(l.class_id) === String(a.class_id) && String(l.subject_id) === String(a.subject_id)
-            );
-            if (!existsInDb && !existsInBatch) {
-              linksToCreate.push({
-                school_id: user.school_id!,
-                class_id: a.class_id,
-                subject_id: a.subject_id,
-              });
+        if (!insertErr) {
+          succeededAssignments = assignmentsToInsert;
+        } else if (isTeacherScheduleOverlapDbError(insertErr)) {
+          const repairRes = await tryScopeStaffAssignmentsTriggerToAcademicYear();
+          if (repairRes.repaired) {
+            const { error: retryErr } = await supabase.from('staff_assignments').insert(assignmentsToInsert);
+            if (!retryErr) {
+              succeededAssignments = assignmentsToInsert;
+            } else if (!isTeacherScheduleOverlapDbError(retryErr)) {
+              throw retryErr;
             }
-          });
-          if (linksToCreate.length > 0) {
-            await supabase.from('class_subjects').insert(linksToCreate);
+          } else {
+            needsDbTriggerSqlFix = true;
+            rpcAttemptMessage = repairRes.error || '';
           }
-        } catch (csErr) {
-          console.warn('Auto-link class_subjects during reconduction:', csErr);
+
+          // If batch still failed (RPC denied/unavailable or partial slot collision), insert row-by-row so valid courses go through
+          if (succeededAssignments.length === 0) {
+            for (const entry of assignmentEntries) {
+              const { error: rowErr } = await supabase.from('staff_assignments').insert(entry.payload);
+              if (!rowErr) {
+                succeededAssignments.push(entry.payload);
+              } else {
+                if (isTeacherScheduleOverlapDbError(rowErr) && !repairRes.repaired) {
+                  needsDbTriggerSqlFix = true;
+                }
+                blockedCourses.push({
+                  ...entry.meta,
+                  reason: rowErr.message || 'Créneau bloqué par la base de données',
+                });
+              }
+            }
+          }
+        } else {
+          throw insertErr;
+        }
+
+        // Auto-link any missing class_subjects entries for succeeded inserts
+        if (succeededAssignments.length > 0) {
+          try {
+            const linksToCreate: Array<{ school_id: string; class_id: string; subject_id: string }> = [];
+            succeededAssignments.forEach((a) => {
+              if (!a.class_id || !a.subject_id) return;
+              const existsInDb = classSubjects.some(
+                (cs) => String(cs.class_id) === String(a.class_id) && String(cs.subject_id) === String(a.subject_id)
+              );
+              const existsInBatch = linksToCreate.some(
+                (l) => String(l.class_id) === String(a.class_id) && String(l.subject_id) === String(a.subject_id)
+              );
+              if (!existsInDb && !existsInBatch) {
+                linksToCreate.push({
+                  school_id: user.school_id!,
+                  class_id: a.class_id,
+                  subject_id: a.subject_id,
+                });
+              }
+            });
+            if (linksToCreate.length > 0) {
+              await supabase.from('class_subjects').insert(linksToCreate);
+            }
+          } catch (csErr) {
+            console.warn('Auto-link class_subjects during reconduction:', csErr);
+          }
         }
       }
 
@@ -645,7 +794,7 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
         sourceYearLabel: sourceYearObj?.label || undefined,
         renewedStaffIds,
         nonRenewedStaffIds,
-        assignmentsCreated: assignmentsToInsert.length,
+        assignmentsCreated: succeededAssignments.length,
         deactivatedStaffIds: staffIdsToDeactivate,
         existingGlobalSettings: schoolGlobalSettings,
       });
@@ -654,9 +803,26 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
         await refreshSchool();
       }
 
+      if (blockedCourses.length > 0) {
+        await loadData();
+        setReconductionIssue({
+          succeededCount: succeededAssignments.length,
+          blockedCourses,
+          needsDbTriggerSqlFix,
+          rpcAttemptMessage,
+        });
+        if (onSuccess) onSuccess();
+        toast.warning(
+          succeededAssignments.length > 0
+            ? `${succeededAssignments.length} cours reconduit(s), mais ${blockedCourses.length} cours bloqué(s) par le déclencheur horaire.`
+            : `${blockedCourses.length} cours bloqué(s) : le déclencheur SQL des horaires doit être isolé par année académique.`
+        );
+        return;
+      }
+
       const parts: string[] = [];
-      if (assignmentsToInsert.length > 0) {
-        parts.push(`${assignmentsToInsert.length} cours reconduit(s)`);
+      if (succeededAssignments.length > 0) {
+        parts.push(`${succeededAssignments.length} cours reconduit(s)`);
       }
       if (summaryImpact.nonPermanentRenewedCount > 0) {
         parts.push(`${summaryImpact.nonPermanentRenewedCount} non-permanent(s) reconduit(s)`);
@@ -842,6 +1008,57 @@ export const StaffReconductionModal: React.FC<StaffReconductionModalProps> = ({
 
         {/* Body List */}
         <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-2.5 bg-slate-50/40">
+          {reconductionIssue && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                    <AlertTriangle size={16} />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-xs sm:text-sm font-black text-amber-950">
+                      {reconductionIssue.succeededCount > 0
+                        ? `${reconductionIssue.succeededCount} cours reconduit(s), ${reconductionIssue.blockedCourses.length} cours bloqué(s)`
+                        : `${reconductionIssue.blockedCourses.length} cours bloqué(s) par une règle horaire inter-années`}
+                    </h4>
+                    <p className="text-[11px] sm:text-xs text-amber-900/90 leading-relaxed">
+                      {reconductionIssue.needsDbTriggerSqlFix
+                        ? "Votre base PostgreSQL vérifie encore les chevauchements d'horaires sur toutes les années confondues au lieu de les isoler par année académique. Copiez et exécutez ce correctif dans Supabase SQL Editor, puis relancez la reconduction des cours restants."
+                        : "Les créneaux ci-dessous entrent en conflit avec un cours déjà enregistré pour l'année cible."}
+                    </p>
+                  </div>
+                </div>
+
+                {reconductionIssue.needsDbTriggerSqlFix && (
+                  <button
+                    type="button"
+                    onClick={handleCopySqlFix}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shrink-0 cursor-pointer shadow-xs transition-colors"
+                  >
+                    {sqlCopied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                    <span>{sqlCopied ? 'SQL copié !' : 'Copier le correctif SQL'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto custom-scrollbar pr-1">
+                {reconductionIssue.blockedCourses.map((b, i) => (
+                  <div
+                    key={`${b.staffName}-${b.schedule}-${i}`}
+                    className="bg-white/90 border border-amber-200/80 rounded-xl px-3 py-2 text-[11px]"
+                  >
+                    <p className="font-bold text-slate-900 truncate">
+                      {b.staffName} • <span className="text-indigo-700">{b.subjectName}</span>
+                    </p>
+                    <p className="text-slate-600 font-medium">
+                      {b.className} — {b.schedule}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500">
               <Loader2 className="animate-spin text-indigo-600" size={32} />

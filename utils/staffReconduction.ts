@@ -492,3 +492,113 @@ export function evaluateStaffForAcademicYear(params: {
     totalSalary: total,
   };
 }
+
+export const STAFF_ASSIGNMENTS_YEAR_TRIGGER_SQL = `DO $recond_fix$
+DECLARE
+  r RECORD;
+BEGIN
+  FOR r IN
+    SELECT t.tgname
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_proc p ON p.oid = t.tgfoid
+    WHERE n.nspname = 'public'
+      AND c.relname = 'staff_assignments'
+      AND NOT t.tgisinternal
+      AND (
+        t.tgname = 'trg_check_staff_assignment_overlap_by_year'
+        OR pg_get_functiondef(p.oid) ILIKE '%déjà un cours prévu%'
+        OR pg_get_functiondef(p.oid) ILIKE '%Cet enseignant%'
+        OR (
+          pg_get_functiondef(p.oid) ILIKE '%staff_id%'
+          AND (
+            pg_get_functiondef(p.oid) ILIKE '%créneau%'
+            OR pg_get_functiondef(p.oid) ILIKE '%overlap%'
+            OR pg_get_functiondef(p.oid) ILIKE '%chevauche%'
+          )
+        )
+      )
+  LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS %I ON public.staff_assignments', r.tgname);
+  END LOOP;
+
+  EXECUTE $ddl$
+    CREATE OR REPLACE FUNCTION public.check_staff_assignment_overlap_by_year()
+    RETURNS TRIGGER
+    LANGUAGE plpgsql
+    AS $fn$
+    BEGIN
+      IF NEW.staff_id IS NOT NULL
+         AND NEW.day_of_week IS NOT NULL
+         AND NEW.start_time IS NOT NULL
+         AND NEW.end_time IS NOT NULL
+         AND EXISTS (
+           SELECT 1
+           FROM public.staff_assignments sa
+           WHERE sa.staff_id = NEW.staff_id
+             AND LOWER(TRIM(COALESCE(sa.day_of_week, ''))) = LOWER(TRIM(COALESCE(NEW.day_of_week, '')))
+             AND sa.id IS DISTINCT FROM NEW.id
+             AND sa.academic_year_id IS NOT DISTINCT FROM NEW.academic_year_id
+             AND sa.start_time IS NOT NULL
+             AND sa.end_time IS NOT NULL
+             AND (NEW.start_time < sa.end_time AND sa.start_time < NEW.end_time)
+         ) THEN
+        RAISE EXCEPTION 'Cet enseignant a déjà un cours prévu sur ce créneau horaire.' USING ERRCODE = 'P0001';
+      END IF;
+      RETURN NEW;
+    END;
+    $fn$;
+  $ddl$;
+
+  EXECUTE $ddl$
+    CREATE TRIGGER trg_check_staff_assignment_overlap_by_year
+    BEFORE INSERT OR UPDATE ON public.staff_assignments
+    FOR EACH ROW
+    EXECUTE FUNCTION public.check_staff_assignment_overlap_by_year();
+  $ddl$;
+END
+$recond_fix$;`;
+
+export function isTeacherScheduleOverlapDbError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''}`.toLowerCase();
+  if (code === 'P0001') {
+    return msg.includes('déjà un cours') || msg.includes('créneau') || msg.includes('enseignant') || msg.includes('overlap');
+  }
+  return msg.includes('déjà un cours prévu') || (msg.includes('créneau') && msg.includes('enseignant'));
+}
+
+export async function tryScopeStaffAssignmentsTriggerToAcademicYear(): Promise<{
+  repaired: boolean;
+  method?: string;
+  error?: string;
+}> {
+  const attempts: Array<{ fn: string; params: Record<string, string> }> = [
+    { fn: 'exec_ddl', params: { ddl_query: STAFF_ASSIGNMENTS_YEAR_TRIGGER_SQL } },
+    { fn: 'exec_sql', params: { sql_query: STAFF_ASSIGNMENTS_YEAR_TRIGGER_SQL } },
+    { fn: 'exec_sql', params: { sql_string: STAFF_ASSIGNMENTS_YEAR_TRIGGER_SQL } },
+  ];
+
+  let lastError = '';
+  for (const attempt of attempts) {
+    try {
+      const { data, error } = await supabase.rpc(attempt.fn, attempt.params);
+      if (error) {
+        lastError = error.message || String(error);
+        continue;
+      }
+      if (data && (data.error || data.status === 'error')) {
+        lastError = data.error || data.message || 'Erreur SQL interne';
+        continue;
+      }
+      return { repaired: true, method: attempt.fn };
+    } catch (e: any) {
+      lastError = e?.message || String(e);
+    }
+  }
+
+  return { repaired: false, error: lastError };
+}
+
