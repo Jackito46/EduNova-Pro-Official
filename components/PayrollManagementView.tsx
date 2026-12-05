@@ -12,6 +12,13 @@ import { evaluatePayrollSensitivity } from '../utils/payrollSensitivity';
 import { isAutonomousAccount, AUTONOMOUS_RESTRICTION_MESSAGE } from '../utils/autonomousAdminGuard';
 import { DoubleRegardSubmitModal } from './DoubleRegardSubmitModal';
 import { AuditLogger } from '../utils/auditLogger';
+import { getAcademicYearScope } from '../utils/academicYearScope';
+import {
+  fetchStaffYearRenewalState,
+  evaluateStaffForAcademicYear,
+  getContractDisplayInfo,
+} from '../utils/staffReconduction';
+import { StaffReconductionModal } from './StaffReconductionModal';
 import { 
   Wallet, Calendar, CheckCircle, Clock, AlertCircle, 
   FileText, User, Plus, Search, DollarSign, Save, X,
@@ -92,7 +99,14 @@ const StaffPayrollCard: React.FC<StaffPayrollRowProps> = ({ member, slip, member
                 <span>Doublon ({duplicateCount} fiches)</span>
               </span>
             )}
-            <span className="text-xs font-bold text-slate-800">{member.pay_type}</span>
+            {(() => {
+              const cInfo = getContractDisplayInfo(member);
+              return (
+                <span className={`px-2 py-0.5 text-[10px] font-bold rounded-lg ${cInfo.badgeClass}`}>
+                  {cInfo.shortLabel}
+                </span>
+              );
+            })()}
             {member.phone && <span className="text-xs font-semibold text-slate-700">• {member.phone}</span>}
           </div>
         </div>
@@ -269,7 +283,14 @@ const StaffPayrollRow: React.FC<StaffPayrollRowProps> = ({ member, slip, memberA
       </td>
       <td className="px-4 py-3">
         <div className="font-bold text-slate-900">{roleLabel}</div>
-        <div className="text-xs font-bold text-slate-700">{member.pay_type}</div>
+        {(() => {
+          const cInfo = getContractDisplayInfo(member);
+          return (
+            <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${cInfo.badgeClass}`}>
+              {cInfo.shortLabel}
+            </span>
+          );
+        })()}
       </td>
       <td className="px-4 py-3">
         <div className="flex items-center gap-1.5 justify-end">
@@ -393,7 +414,7 @@ const StaffPayrollRow: React.FC<StaffPayrollRowProps> = ({ member, slip, memberA
 };
 
 const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) => {
-  const { school, currentCampusId, setCurrentCampusId, campuses, terminology } = useSchool();
+  const { school, currentCampusId, setCurrentCampusId, campuses, terminology, activeAcademicYear, selectedAcademicYear } = useSchool();
   const hasMultipleCampuses = Boolean((school?.has_multi_campus || (campuses && campuses.length > 1)) && campuses && campuses.length > 0);
 
   // RBAC : Identification des privilèges
@@ -455,6 +476,9 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
 
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [allSchoolStaff, setAllSchoolStaff] = useState<StaffMember[]>([]);
+  const [isReconductionModalOpen, setIsReconductionModalOpen] = useState(false);
+  const [pendingReconductionCount, setPendingReconductionCount] = useState(0);
+  const [academicYearsCount, setAcademicYearsCount] = useState(0);
   const [preparationStatusFilter, setPreparationStatusFilter] = useState<'ALL' | 'PREPARED' | 'MISSING' | 'DUPLICATE'>('ALL');
   const [periods, setPeriods] = useState<PayrollPeriod[]>([]);
   const [slips, setSlips] = useState<PayrollSlip[]>([]);
@@ -737,6 +761,16 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
     }
   }, [selectedPeriodId]);
 
+  useEffect(() => {
+    const handleYearUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user.school_id && detail.schoolId !== user.school_id) return;
+      fetchData();
+    };
+    window.addEventListener('edunova_academic_year_updated', handleYearUpdated);
+    return () => window.removeEventListener('edunova_academic_year_updated', handleYearUpdated);
+  }, [user.school_id, effectiveCampusId, selectedAcademicYear?.id, activeAcademicYear?.id]);
+
   const fetchData = async () => {
     if (!user.school_id) return;
     setLoading(true);
@@ -759,32 +793,76 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       const { data: allStaffData, error: staffError } = await staffQuery;
       if (staffError) throw staffError;
 
-      // Fetch active academic year
-      const { data: years } = await supabase.from('academic_years').select('id, status, is_active').eq('school_id', user.school_id);
-      const activeYear = years?.find(y => y.is_active || y.status === 'ACTIVE') || years?.[0];
+      // Fetch academic years with chronological fields
+      const { data: years } = await supabase.from('academic_years').select('*').eq('school_id', user.school_id);
+      const allYears = years || [];
+      setAcademicYearsCount(allYears.length);
+      const activeYear =
+        (selectedAcademicYear && allYears.find(y => y.id === selectedAcademicYear.id)) ||
+        (activeAcademicYear && allYears.find(y => y.id === activeAcademicYear.id)) ||
+        allYears.find(y => y.is_active || y.status === 'ACTIVE') ||
+        allYears[0];
+      const yearScope = activeYear ? getAcademicYearScope(allYears, activeYear) : null;
 
-      // Fetch assignments to calculate teaching hours across all school staff
-      let assignmentsQuery = supabase
+      // Fetch all assignments for school to detect prior-year teaching roles & isolate target year hours
+      const { data: allAssignmentsData } = await supabase
         .from('staff_assignments')
-        .select('staff_id, duration_hours, hourly_rate')
+        .select('id, staff_id, duration_hours, hourly_rate, academic_year_id')
         .eq('school_id', user.school_id);
-      
-      if (activeYear) {
-        assignmentsQuery = assignmentsQuery.eq('academic_year_id', activeYear.id);
-      }
-      const { data: assignmentsData } = await assignmentsQuery;
 
+      const renewalState = activeYear
+        ? await fetchStaffYearRenewalState(user.school_id, activeYear.id, schoolData?.global_settings || (school as any)?.global_settings)
+        : { renewedStaffIds: new Set<string>(), nonRenewedStaffIds: new Set<string>() };
+
+      const targetSlipsStaffRes = activeYear
+        ? await supabase.from('payroll_slips').select('staff_id').eq('school_id', user.school_id).eq('academic_year_id', activeYear.id)
+        : { data: [] as any[] };
+
+      const allSchoolAssignments = allAssignmentsData || [];
+      const activeAssignments = activeYear && yearScope
+        ? allSchoolAssignments.filter(a => a.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !a.academic_year_id))
+        : allSchoolAssignments;
+
+      const otherYearAssignedStaffIds = new Set<string>(
+        activeYear
+          ? allSchoolAssignments
+              .filter(a => a.academic_year_id && a.academic_year_id !== activeYear.id)
+              .map(a => a.staff_id)
+              .filter(Boolean)
+          : []
+      );
+
+      const staffIdsWithTargetSlips = new Set<string>(
+        (targetSlipsStaffRes?.data || []).map((sl: any) => sl.staff_id).filter(Boolean)
+      );
+
+      let awaitingCount = 0;
       const allStaffWithCalculatedSalary = (allStaffData || [])
         .filter(member => {
-          const isTeacher = member.role?.toLowerCase().includes('prof') || member.role?.toLowerCase().includes('enseignant') || member.role?.toLowerCase().includes('teacher');
-          const memberAssignments = assignmentsData?.filter(a => a.staff_id === member.id) || [];
-          if (isTeacher && memberAssignments.length === 0) {
-            return false;
+          const memberTargetAssignments = activeAssignments.filter(a => a.staff_id === member.id);
+          if (activeYear && yearScope) {
+            const evaluated = evaluateStaffForAcademicYear({
+              member,
+              memberTargetAssignments,
+              hadOtherYearCourses: otherYearAssignedStaffIds.has(member.id),
+              targetYear: activeYear,
+              yearScope,
+              renewalState,
+              staffIdsWithTargetSlips,
+              schoolId: user.school_id,
+            });
+            if (!evaluated.eligibleForPayroll) {
+              if (evaluated.awaitingReconduction) awaitingCount += 1;
+              return false;
+            }
+            return true;
           }
+          const isTeacher = member.role?.toLowerCase().includes('prof') || member.role?.toLowerCase().includes('enseignant') || member.role?.toLowerCase().includes('teacher');
+          if (isTeacher && memberTargetAssignments.length === 0) return false;
           return true;
         })
         .map(member => {
-          const memberAssignments = assignmentsData?.filter(a => a.staff_id === member.id) || [];
+          const memberAssignments = activeAssignments.filter(a => a.staff_id === member.id);
           const teachingSalary = memberAssignments.reduce((sum, a) => {
             const rate = a.hourly_rate || (member.pay_type === 'Horaire' ? (member.amount || 0) : 0);
             return sum + (a.duration_hours * rate * 4);
@@ -793,6 +871,8 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
           const calculated_base_salary = fixedSalary + teachingSalary;
           return { ...member, calculated_base_salary };
         });
+
+      setPendingReconductionCount(awaitingCount);
 
       setAllSchoolStaff(isAnnexeAdmin && user.campus_id
         ? allStaffWithCalculatedSalary.filter(s => s.campus_id === user.campus_id)
@@ -2175,6 +2255,21 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
                 </button>
               )}
             </div>
+            {academicYearsCount > 1 && (isSuperUser || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR) && (
+              <button
+                type="button"
+                onClick={() => setIsReconductionModalOpen(true)}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 font-bold text-xs sm:text-sm transition-all shadow-sm active:scale-95 cursor-pointer shrink-0"
+              >
+                <RefreshCcw className="w-4 h-4" />
+                <span>Reconduire Personnel & Cours</span>
+                {pendingReconductionCount > 0 && (
+                  <span className="px-1.5 py-0.5 bg-white/20 text-white rounded-full text-[10px] font-black">
+                    {pendingReconductionCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               onClick={handlePrepareAll}
               disabled={loading || !currentPeriod || currentPeriod.status === 'VALIDATED' || currentPeriod.status === 'CLOSED'}
@@ -5617,6 +5712,16 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
           fetchData();
         }}
       />
+
+      {isReconductionModalOpen && (
+        <StaffReconductionModal
+          isOpen={isReconductionModalOpen}
+          onClose={() => setIsReconductionModalOpen(false)}
+          user={user}
+          initialTargetYearId={selectedAcademicYear?.id || activeAcademicYear?.id}
+          onSuccess={fetchData}
+        />
+      )}
     </div>
   );
 };

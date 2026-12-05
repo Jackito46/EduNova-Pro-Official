@@ -43,10 +43,13 @@ import { ReevaluationModal, ReevaluatedStudentItem } from './ReevaluationModal';
 import { GatewayWebhookSimulatorModal } from './GatewayWebhookSimulatorModal';
 import { GatewayDiagnosticModal } from './GatewayDiagnosticModal';
 import { ApiVaultService } from '../services/apiVaultService';
+import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { getAcademicYearScope, isPayrollPeriodInAcademicYear } from '../utils/academicYearScope';
 
 const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
-  const { terminology, currentCampusId, campuses, school, activeAcademicYear } = useSchool();
+  const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear } = useSchool();
+  const targetContextYear = selectedAcademicYear || activeAcademicYear;
   const [isClosureModalOpen, setIsClosureModalOpen] = useState(false);
   const [isWebhookSimulatorOpen, setIsWebhookSimulatorOpen] = useState(false);
   const [isGatewayDiagnosticOpen, setIsGatewayDiagnosticOpen] = useState(false);
@@ -131,7 +134,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const financeCacheKey = `edunova_finance_cache_${user?.school_id || 'default'}_${currentCampusId || 'all'}`;
+  const financeCacheKey = `edunova_finance_cache_${user?.school_id || 'default'}_${targetContextYear?.id || 'default'}_${currentCampusId || 'all'}`;
 
   // Hydratation instantanée du cache (< 5ms) au montage pour éliminer la latence
   useEffect(() => {
@@ -278,7 +281,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       // Lancement simultané de TOUTES les requêtes en parallèle (1 seul aller-retour réseau)
       let paymentsQuery = supabase
         .from('payments')
-        .select('id, amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, fee_type, nature, ad_hoc_campaign_id, created_at, student_id, campaign:ad_hoc_campaigns(id, name)')
+        .select('id, amount, amount_htg_equivalent, currency, payment_method, method, status, moncash_status, fee_type, nature, description, notes, payment_type, type, academic_year_id, ad_hoc_campaign_id, created_at, student_id, campaign:ad_hoc_campaigns(id, name)')
         .eq('school_id', user.school_id);
       if (activeCampusId && isValidUuid(activeCampusId)) {
         paymentsQuery = paymentsQuery.eq('campus_id', activeCampusId);
@@ -294,7 +297,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       
       let expensesQuery = supabase
         .from('expenses')
-        .select('id, amount, amount_htg_equivalent, currency')
+        .select('id, amount, amount_htg_equivalent, currency, academic_year_id, expense_date, created_at')
         .eq('school_id', user.school_id);
       if (activeCampusId && isValidUuid(activeCampusId)) {
         expensesQuery = expensesQuery.or(`campus_id.eq.${activeCampusId},campus_id.is.null`);
@@ -302,7 +305,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       let payrollQuery = supabase
         .from('payroll_slips')
-        .select('id, net_salary, base_salary, status, staff:staff_id(id, campus_id)')
+        .select('id, net_salary, base_salary, status, staff:staff_id(id, campus_id), period:period_id(id, month, year)')
         .eq('school_id', user.school_id)
         .eq('status', 'PAID');
 
@@ -344,26 +347,47 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         activeYearQuery
       ]);
 
-      const payments = paymentsRes.data || [];
-      const supplies = suppliesRes.data || [];
-      const expensesData = expensesRes.data || [];
-      const salaryData = payrollRes.data || [];
+      const allYears = activeYearRes.data || [];
+      const activeYear = (targetContextYear && allYears.find((y: any) => y.id === targetContextYear.id)) ||
+                         targetContextYear ||
+                         allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') || 
+                         allYears[0];
+      const yearScope = getAcademicYearScope(allYears, activeYear);
+
+      const paymentsRaw = paymentsRes.data || [];
+      const payments = activeYear
+        ? paymentsRaw.filter((p: any) =>
+            p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
+          )
+        : paymentsRaw;
+
+      const suppliesRaw = suppliesRes.data || [];
+      const supplies = activeYear
+        ? suppliesRaw.filter((s: any) =>
+            s.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !s.academic_year_id)
+          )
+        : suppliesRaw;
+
+      const expensesRaw = expensesRes.data || [];
+      const expensesData = activeYear
+        ? expensesRaw.filter((e: any) =>
+            e.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !e.academic_year_id)
+          )
+        : expensesRaw;
+
+      const salaryRaw = payrollRes.data || [];
+      const salaryData = activeYear
+        ? salaryRaw.filter((s: any) => {
+            const periodObj = Array.isArray(s.period) ? s.period[0] : s.period;
+            return isPayrollPeriodInAcademicYear(periodObj, activeYear, yearScope);
+          })
+        : salaryRaw;
+
       const students = studentsRes.data || [];
-      let plans = plansRes.data || [];
-      if (plansRes.error || plans.length === 0) {
-        const fallbackPlans = await supabase.from('fee_plans').select('*').eq('school_id', user.school_id);
-        if (fallbackPlans.data && fallbackPlans.data.length > 0) {
-          plans = fallbackPlans.data;
-        }
-      }
+      const plans = plansRes.data || [];
       const enrollments = enrollmentsRes.data || [];
       const classesData = classesRes.data || [];
       const rateData = rateRes.data || [];
-      const allYears = activeYearRes.data || [];
-      const activeYear = activeAcademicYear || 
-                         allYears.find((y: any) => y.id === activeAcademicYear?.id) || 
-                         allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') || 
-                         allYears[0];
         
       let allRecentTx: any[] = [];
       let breakdown = { academique: 0, inscription: 0, fournitures: 0, autres: 0 };
@@ -383,11 +407,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         
       if (payments) {
         const validPayments = payments.filter(p => 
-          !p.payment_method?.includes('EN ATTENTE') && 
-          !p.payment_method?.includes('REJETÉ') &&
-          p.status !== 'ANNULE' &&
-          p.status !== 'EN_ATTENTE' &&
-          p.moncash_status !== 'PENDING'
+          isPaymentCompleted(p) &&
+          !isWalletDeposit(p)
         );
         
         const todayValidPayments = validPayments.filter(p => {
@@ -526,24 +547,21 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       setTotalCollectedHTG(tuitionTotalHTG + suppliesTotalHTG);
       setTotalCollectedUSD(tuitionTotalUSD + suppliesTotalUSD);
       setPaymentMethodBreakdown(methodBreakdown);
-      // Calcul du Bilan Net (Uniquement ce qui est réellement encaissé)
+      // Calcul du Bilan Net (Uniquement ce qui est réellement encaissé hors recharges portefeuille)
       const tuitionIncome = payments?.filter(p => 
-        p.status !== 'ANNULE' && 
-        !p.payment_method?.includes('EN ATTENTE') && 
-        p.moncash_status !== 'PENDING'
+        isPaymentCompleted(p) &&
+        !isWalletDeposit(p)
       ).reduce((acc, p) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0) || 0;
       
       const tuitionIncomeHTG = payments?.filter(p => 
-        p.status !== 'ANNULE' && 
-        !p.payment_method?.includes('EN ATTENTE') && 
-        p.moncash_status !== 'PENDING' &&
+        isPaymentCompleted(p) &&
+        !isWalletDeposit(p) &&
         (!p.currency || p.currency === 'HTG')
       ).reduce((acc, p) => acc + Number(p.amount || 0), 0) || 0;
 
       const tuitionIncomeUSD = payments?.filter(p => 
-        p.status !== 'ANNULE' && 
-        !p.payment_method?.includes('EN ATTENTE') && 
-        p.moncash_status !== 'PENDING' &&
+        isPaymentCompleted(p) &&
+        !isWalletDeposit(p) &&
         p.currency === 'USD'
       ).reduce((acc, p) => acc + Number(p.amount || 0), 0) || 0;
       
@@ -623,9 +641,10 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       if (students && plans) {
         const plansMap = new Map();
-        // Filter plans for the active year specifically to avoid using old fee structures
-        const activePlans = plans.filter((p: any) => !p.academic_year_id || p.academic_year_id === activeYear?.id);
-        const finalPlans = activePlans.length > 0 ? activePlans : plans;
+        // Filter plans strictly for the target year to avoid reusing old year fee structures
+        const finalPlans = plans.filter((p: any) =>
+          p.academic_year_id === activeYear?.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
+        );
         finalPlans.forEach((p: any) => plansMap.set(p.class_id, p));
 
         // Group enrollments by student to identify returning students and active class
@@ -653,9 +672,11 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         let criticalCount = 0;
         let reevaluatedList: any[] = [];
         
-        // Filter students to only those registered for the current active year
+        // Filter students strictly to target academic year (no cross-year fallback when school has multiple years or enrollments)
+        const hasAnyEnrollments = (enrollments?.length || 0) > 0;
+        const useStrictEnrollments = !yearScope.isInitialOrSoleYear || hasAnyEnrollments;
         const activeStudentIds = new Set(enrollments?.filter(e => e.academic_year_id === activeYear?.id).map(e => e.student_id));
-        const activeStudents = activeStudentIds.size > 0 
+        const activeStudents = useStrictEnrollments
           ? students.filter(s => activeStudentIds.has(s.id))
           : students.filter(s => s.status === 'Actif' || s.status === 'ACTIVE' || !s.status);
 
@@ -833,10 +854,9 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           }
         });
         
-        // Taux de pénétration de l'économat (calculé directement sur les fournitures déjà chargées)
+        // Taux de pénétration de l'économat (calculé directement sur les fournitures de l'année ciblée)
         const validSupplies = supplies.filter(s => 
           s.status !== 'ANNULE' && 
-          (!activeYear?.id || s.academic_year_id === activeYear.id) &&
           !s.payment_method?.includes('EN ATTENTE') && 
           !s.payment_method?.includes('REJETÉ')
         );
@@ -921,13 +941,20 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [user?.school_id, currentCampusId, financeCacheKey]);
+  }, [user?.school_id, currentCampusId, financeCacheKey, targetContextYear?.id]);
 
   useEffect(() => {
     fetchFinanceData();
     fetchGatewayStatus();
 
     if (!user?.school_id) return;
+
+    const handleYearUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && detail.schoolId !== user.school_id) return;
+      fetchFinanceData(true);
+    };
+    window.addEventListener('edunova_academic_year_updated', handleYearUpdated);
 
     const paymentsSub = supabase.channel('financehub_payments')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `school_id=eq.${user.school_id}` }, () => {
@@ -951,6 +978,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       .subscribe();
 
     return () => {
+      window.removeEventListener('edunova_academic_year_updated', handleYearUpdated);
       supabase.removeChannel(paymentsSub);
       supabase.removeChannel(suppliesSub);
       supabase.removeChannel(expensesSub);

@@ -28,15 +28,18 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
-  Check
+  Check,
+  RefreshCcw
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '../supabase';
 import { UserProfile, SchoolType } from '../types';
 import { toast } from 'sonner';
 import { useSchool } from '../contexts/SchoolContext';
+import { invalidateSchoolAcademicCaches, markAcademicYearActivated } from '../utils/academicYearScope';
 import Modal from './Modal';
 import { DatePickerPill } from './DatePickerPill';
+import { StaffReconductionModal } from './StaffReconductionModal';
 
 interface SessionManagerProps {
   user: UserProfile;
@@ -46,7 +49,7 @@ interface SessionManagerProps {
 }
 
 export default function SessionManager({ user, schoolData, years, onRefresh }: SessionManagerProps) {
-  const { terminology } = useSchool();
+  const { terminology, refreshActiveYear, setSelectedAcademicYearId } = useSchool();
   const isHigherEd = schoolData?.school_type === 'UNIVERSITY' || schoolData?.school_type === 'PROFESSIONAL';
 
   const [newYearData, setNewYearData] = useState({
@@ -57,6 +60,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
   });
 
   const [showCreateForm, setShowCreateForm] = useState(true);
+  const [reconductionTargetYearId, setReconductionTargetYearId] = useState<string | null>(null);
 
   const applyTemplate = (months: number, labelPrefix: string, type: 'REGULAR' | 'INTENSIVE' | 'SPECIAL') => {
     const start = new Date();
@@ -288,7 +292,11 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
         sessionType: 'REGULAR'
       });
       
-      await onRefresh();
+      invalidateSchoolAcademicCaches(user.school_id);
+      await Promise.all([onRefresh(), refreshActiveYear()]);
+      window.dispatchEvent(new CustomEvent('edunova_academic_year_updated', {
+        detail: { schoolId: user.school_id }
+      }));
       toast.success("Nouvelle session académique ajoutée avec succès");
     } catch (err: any) {
       console.error("Error adding year:", err);
@@ -322,7 +330,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
             .from('academic_years')
             .update({ status: 'PAST', is_active: false })
             .eq('school_id', user.school_id)
-            .eq('status', 'ACTIVE');
+            .or('status.eq.ACTIVE,is_active.eq.true');
 
           const { error: activateError } = await supabase
             .from('academic_years')
@@ -347,8 +355,19 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
           .eq('school_id', user.school_id);
         if (error) throw error;
       }
-      
-      await onRefresh();
+
+      invalidateSchoolAcademicCaches(user.school_id);
+      if (status === 'ACTIVE') {
+        markAcademicYearActivated(user.school_id, yearId);
+        setSelectedAcademicYearId(yearId);
+      }
+      await Promise.all([onRefresh(), refreshActiveYear()]);
+      window.dispatchEvent(new CustomEvent('edunova_academic_year_updated', {
+        detail: {
+          schoolId: user.school_id,
+          activeYearId: status === 'ACTIVE' ? yearId : undefined
+        }
+      }));
       toast.success("Statut de la session mis à jour avec succès");
       setConfirmState(null);
     } catch (err: any) {
@@ -382,7 +401,11 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
       if (error) throw error;
       
       setSessionToDelete(null);
-      await onRefresh();
+      invalidateSchoolAcademicCaches(user.school_id);
+      await Promise.all([onRefresh(), refreshActiveYear()]);
+      window.dispatchEvent(new CustomEvent('edunova_academic_year_updated', {
+        detail: { schoolId: user.school_id }
+      }));
       toast.success("La session et toutes ses données associées ont été supprimées");
     } catch (err: any) {
       console.error("Error deleting year:", err);
@@ -892,21 +915,34 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
 
                   {/* Actions Footer Bar */}
                   {isActive ? (
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                       <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                         <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
                         <span className="truncate">Session active en production</span>
                       </div>
-                      <button 
-                        type="button"
-                        onClick={() => setConfirmState({ year, status: 'PAST' })} 
-                        disabled={actionLoading?.startsWith('status_')} 
-                        className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer shadow-2xs shrink-0"
-                        title="Clôturer et archiver l'année"
-                      >
-                        {actionLoading === 'status_' + year.id ? <Loader2 size={11} className="animate-spin text-slate-700" /> : <Bookmark size={11} />}
-                        <span>{isHigherEd ? 'Archiver' : 'Clôturer'}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {years.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setReconductionTargetYearId(year.id)}
+                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-lg text-xs font-bold transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
+                            title="Reconduire les enseignants, cours et contrats non-permanents vers cette année"
+                          >
+                            <RefreshCcw size={11} />
+                            <span>Reconduire Personnel</span>
+                          </button>
+                        )}
+                        <button 
+                          type="button"
+                          onClick={() => setConfirmState({ year, status: 'PAST' })} 
+                          disabled={actionLoading?.startsWith('status_')} 
+                          className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer shadow-2xs shrink-0"
+                          title="Clôturer et archiver l'année"
+                        >
+                          {actionLoading === 'status_' + year.id ? <Loader2 size={11} className="animate-spin text-slate-700" /> : <Bookmark size={11} />}
+                          <span>{isHigherEd ? 'Archiver' : 'Clôturer'}</span>
+                        </button>
+                      </div>
                     </div>
                   ) : year.status === 'PAST' ? (
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
@@ -959,6 +995,17 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                         >
                           {actionLoading === 'status_' + year.id && <Loader2 size={11} className="animate-spin" />}
                           <span>En préparation</span>
+                        </button>
+                      )}
+
+                      {year.status === 'FUTURE' && years.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setReconductionTargetYearId(year.id)}
+                          className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-lg text-xs font-bold transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCcw size={11} />
+                          <span>Pré-reconduire Personnel</span>
                         </button>
                       )}
 
@@ -1473,6 +1520,15 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
         )}
       </Modal>
 
+      {reconductionTargetYearId && (
+        <StaffReconductionModal
+          isOpen={!!reconductionTargetYearId}
+          onClose={() => setReconductionTargetYearId(null)}
+          user={user}
+          initialTargetYearId={reconductionTargetYearId}
+          onSuccess={() => onRefresh()}
+        />
+      )}
     </div>
   );
 }

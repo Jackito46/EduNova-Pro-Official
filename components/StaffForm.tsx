@@ -938,27 +938,29 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                   </div>
 
                   {/* Type de Contrat (Pillule Visual Selector) */}
-                  <div className="space-y-1">
+                  <div className="space-y-1 md:col-span-2">
                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1">
                       Type de Contrat & Engagement <span className="text-rose-500">*</span>
                     </label>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div 
                         onClick={() => {
                           setFormData(prev => ({ ...prev, contractType: 'Permanent', payType: 'Fixe' }));
                         }}
                         className={`p-2.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
                           formData.contractType === 'Permanent' 
-                            ? 'bg-blue-50/80 border-blue-500 ring-2 ring-blue-100 shadow-2xs' 
+                            ? 'bg-emerald-50/80 border-emerald-500 ring-2 ring-emerald-100 shadow-2xs' 
                             : 'bg-slate-50/70 border-slate-200/90 hover:bg-slate-100/70'
                         }`}
                       >
                         <div>
-                          <p className="text-xs font-bold text-slate-900">Permanent</p>
-                          <p className="text-[10px] text-slate-400">Salaire fixe mensuel</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-bold text-slate-900">Permanent (CDI)</p>
+                          </div>
+                          <p className="text-[10px] text-slate-500">Titulaire • Reconduit auto.</p>
                         </div>
                         <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                          formData.contractType === 'Permanent' ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300'
+                          formData.contractType === 'Permanent' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300'
                         }`}>
                           {formData.contractType === 'Permanent' && <Check size={9} className="stroke-[3]" />}
                         </span>
@@ -969,19 +971,46 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                           setFormData(prev => ({ ...prev, contractType: 'Vacationnaire', payType: 'Horaire' }));
                         }}
                         className={`p-2.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
-                          formData.contractType === 'Vacationnaire' 
+                          formData.contractType === 'Vacationnaire' && formData.payType === 'Horaire'
                             ? 'bg-amber-50/80 border-amber-500 ring-2 ring-amber-100 shadow-2xs' 
                             : 'bg-slate-50/70 border-slate-200/90 hover:bg-slate-100/70'
                         }`}
                       >
                         <div>
-                          <p className="text-xs font-bold text-slate-900">Vacationnaire</p>
-                          <p className="text-[10px] text-slate-400">Taux par heure prestée</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-bold text-slate-900">Vacationnaire</p>
+                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">Non-Perm.</span>
+                          </div>
+                          <p className="text-[10px] text-slate-500">Payé à l'heure prestée</p>
                         </div>
                         <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                          formData.contractType === 'Vacationnaire' ? 'border-amber-600 bg-amber-600 text-white' : 'border-slate-300'
+                          formData.contractType === 'Vacationnaire' && formData.payType === 'Horaire' ? 'border-amber-600 bg-amber-600 text-white' : 'border-slate-300'
                         }`}>
-                          {formData.contractType === 'Vacationnaire' && <Check size={9} className="stroke-[3]" />}
+                          {formData.contractType === 'Vacationnaire' && formData.payType === 'Horaire' && <Check size={9} className="stroke-[3]" />}
+                        </span>
+                      </div>
+
+                      <div 
+                        onClick={() => {
+                          setFormData(prev => ({ ...prev, contractType: 'Vacationnaire', payType: 'Fixe' }));
+                        }}
+                        className={`p-2.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                          formData.contractType === 'Vacationnaire' && formData.payType === 'Fixe'
+                            ? 'bg-violet-50/80 border-violet-500 ring-2 ring-violet-100 shadow-2xs' 
+                            : 'bg-slate-50/70 border-slate-200/90 hover:bg-slate-100/70'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-bold text-slate-900">Contractuel / CDD</p>
+                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-violet-100 text-violet-800">Non-Perm.</span>
+                          </div>
+                          <p className="text-[10px] text-slate-500">Fixe mensuel • Renouvelable</p>
+                        </div>
+                        <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          formData.contractType === 'Vacationnaire' && formData.payType === 'Fixe' ? 'border-violet-600 bg-violet-600 text-white' : 'border-slate-300'
+                        }`}>
+                          {formData.contractType === 'Vacationnaire' && formData.payType === 'Fixe' && <Check size={9} className="stroke-[3]" />}
                         </span>
                       </div>
                     </div>
@@ -1006,7 +1035,7 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                   {/* Montant (Amount) */}
                   <div className="space-y-1">
                     <label htmlFor="amount" className="text-[11px] font-bold uppercase tracking-wider text-blue-700 flex items-center gap-1">
-                      <DollarSign size={12} /> {formData.contractType === 'Permanent' ? 'Salaire Mensuel Fixe (HTG)' : 'Taux Horaire de Base (HTG)'} <span className="text-rose-500">*</span>
+                      <DollarSign size={12} /> {formData.payType === 'Fixe' ? 'Salaire Mensuel Fixe (HTG)' : 'Taux Horaire de Base (HTG)'} <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
                       <input 
@@ -1088,7 +1117,10 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                     <div className="md:col-span-2 p-2.5 bg-amber-50/70 border border-amber-200/80 rounded-xl text-[11px] text-amber-900 flex items-start gap-2">
                       <Sparkles className="text-amber-600 shrink-0 mt-0.5" size={14} />
                       <p>
-                        <strong>Note Pédagogique :</strong> Le taux horaire de base défini servira de référence. L'assignation des cours et signatures d'heures pourra être affinée depuis le registre pédagogique.
+                        <strong>Engagement Non-Permanent :</strong>{' '}
+                        {formData.payType === 'Horaire'
+                          ? 'Le taux horaire de base servira de référence pour ses cours. Ses créneaux pourront être reconduits ou ajustés lors de chaque rentrée académique.'
+                          : 'Contrat à durée déterminée (salaire mensuel fixe) soumis à confirmation lors du passage à une nouvelle année académique.'}
                       </p>
                     </div>
                   )}
@@ -1211,7 +1243,11 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                       </div>
 
                       <p className="text-sm sm:text-base font-black text-white">
-                        Contrat {formData.contractType}
+                        {formData.contractType === 'Permanent'
+                          ? 'Contrat Permanent'
+                          : formData.payType === 'Fixe'
+                          ? 'Non-Permanent • Contractuel (CDD)'
+                          : 'Non-Permanent • Vacationnaire'}
                       </p>
                       <p className="text-[11px] text-blue-200 font-medium">
                         Régime : {formData.payType === 'Fixe' ? 'Salaire Fixe Mensuel' : 'Taux Horaire Prestation'}
@@ -1223,7 +1259,7 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                           {parseFloat(formData.amount || '0').toLocaleString()} <span className="text-xs text-slate-300 font-sans font-normal">HTG</span>
                         </p>
                         <p className="text-[10px] text-slate-400 mt-0.5">
-                          {formData.contractType === 'Permanent' ? 'Salaire mensuel net' : 'Montant par heure prestée'}
+                          {formData.payType === 'Fixe' ? 'Salaire mensuel de référence' : 'Montant par heure prestée'}
                         </p>
                       </div>
                     </div>

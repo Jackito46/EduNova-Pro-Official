@@ -24,6 +24,7 @@ import Modal from './Modal';
 import { ClassSelectorPill, ClassSelectorItem } from './ClassSelectorPill';
 import { SubjectSelectorPill, SubjectSelectorItem } from './SubjectSelectorPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
+import { invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
 
 export interface AssignmentConflict {
   type: 'teacher' | 'class' | 'time_order' | 'duration' | 'validation';
@@ -1459,6 +1460,14 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
 
       setSaveStatus('success');
       setHasUnsavedChanges(false);
+      invalidateSchoolAcademicCaches(user.school_id);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('edunova_academic_year_updated', {
+            detail: { schoolId: user.school_id, activeYearId: targetYearId },
+          })
+        );
+      }
       
       // Feedback et redirection
       setTimeout(() => {

@@ -39,6 +39,7 @@ import { AcademicSessionPill } from './AcademicSessionPill';
 import { SelectPill, SelectOption } from './SelectPill';
 import { DatePickerPill } from './DatePickerPill';
 import { TablePagination } from './TablePagination';
+import { getAcademicYearScope } from '../utils/academicYearScope';
 
 interface CatalogItem {
   id: string;
@@ -86,7 +87,7 @@ const CATEGORIES = [
 ];
 
 const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { school, terminology, currentCampusId, campuses } = useSchool();
+  const { school, terminology, currentCampusId, campuses, activeAcademicYear, selectedAcademicYear } = useSchool();
   const siegeCampus = campuses?.find(
     (c) =>
       c.name.toLowerCase().includes("siège") ||
@@ -257,14 +258,19 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (ayError) console.error("Erreur chargement années académiques:", ayError);
 
       let currentYearId = selectedYearId;
+      let finalYears: any[] = [];
       if (ayData && ayData.length > 0) {
         const filtered = ayData.filter(y => y.status && y.status !== 'FUTURE' && y.status !== 'VIERGE' && y.label && y.label.trim() !== '');
-        const finalYears = filtered;
+        finalYears = filtered;
         setAcademicYears(finalYears);
         
         const yearExists = finalYears.some(y => y.id === currentYearId);
         if (!currentYearId || !yearExists) {
-          const active = finalYears.find(y => y.is_active || y.status === 'ACTIVE') || finalYears[0];
+          const contextPreferredId = selectedAcademicYear?.id || activeAcademicYear?.id;
+          const active =
+            (contextPreferredId ? finalYears.find(y => y.id === contextPreferredId) : null) ||
+            finalYears.find(y => y.is_active || y.status === 'ACTIVE') ||
+            finalYears[0];
           currentYearId = active?.id || '';
           setSelectedYearId(currentYearId);
         }
@@ -348,7 +354,11 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
       const { data: clsData } = await clsQuery.order('name');
       if (clsData) setClasses(clsData);
 
-      if (selectedYearId) {
+      const effectiveYearId = currentYearId || selectedYearId;
+      const targetYearObj = finalYears.find((y: any) => y.id === effectiveYearId) || academicYears.find((y: any) => y.id === effectiveYearId);
+      const suppliesScope = getAcademicYearScope(finalYears.length > 0 ? finalYears : academicYears, targetYearObj);
+
+      if (effectiveYearId) {
         let supData;
         try {
           let query = supabase.from('school_supplies')
@@ -365,8 +375,10 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
           
           query = query.order('created_at', { ascending: false });
           
-          if (selectedYearId) {
-            query = query.or(`academic_year_id.eq.${selectedYearId},academic_year_id.is.null`);
+          if (suppliesScope.allowUntaggedLegacy) {
+            query = query.or(`academic_year_id.eq.${effectiveYearId},academic_year_id.is.null`);
+          } else {
+            query = query.eq('academic_year_id', effectiveYearId);
           }
           const { data, error } = await query;
           
@@ -382,7 +394,9 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
             fallback = fallback.order('created_at', { ascending: false });
             
             const fRes = await fallback;
-            supData = fRes.data;
+            supData = (fRes.data || []).filter((s: any) =>
+              s.academic_year_id === effectiveYearId || (suppliesScope.allowUntaggedLegacy && !s.academic_year_id)
+            );
           } else {
             supData = data;
           }
@@ -398,7 +412,9 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
           fallback = fallback.order('created_at', { ascending: false });
           
           const fRes = await fallback;
-          supData = fRes.data;
+          supData = (fRes.data || []).filter((s: any) =>
+            s.academic_year_id === effectiveYearId || (suppliesScope.allowUntaggedLegacy && !s.academic_year_id)
+          );
         }
         
         let currentYearTotal = 0;
@@ -440,6 +456,20 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
   }, [user.school_id, selectedYearId, currentCampusId]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  useEffect(() => {
+    const handleYearUpdate = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user?.school_id && detail.schoolId !== user.school_id) return;
+      if (detail?.activeYearId) {
+        setSelectedYearId(detail.activeYearId);
+      } else {
+        fetchData();
+      }
+    };
+    window.addEventListener('edunova_academic_year_updated', handleYearUpdate);
+    return () => window.removeEventListener('edunova_academic_year_updated', handleYearUpdate);
+  }, [user?.school_id, fetchData]);
 
   useEffect(() => {
     const loadStudents = async () => {

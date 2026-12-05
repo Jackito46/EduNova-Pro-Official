@@ -16,6 +16,7 @@ import { SelectPill } from './SelectPill';
 import { StaffSelectorPill } from './StaffSelectorPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { SubjectSelectorPill } from './SubjectSelectorPill';
+import { getAcademicYearScope, getAcademicYearActivatedAt, invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
 
 interface StaffAttendanceViewProps {
   user: UserProfile;
@@ -28,7 +29,7 @@ const MONTH_NAMES_FR = [
 ];
 
 const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
-  const { currentCampusId, campuses, setCurrentCampusId, school } = useSchool();
+  const { currentCampusId, campuses, setCurrentCampusId, school, activeAcademicYear, selectedAcademicYear, academicYears: contextAcademicYears } = useSchool();
   const [loading, setLoading] = useState(true);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [assignments, setAssignments] = useState<StaffAssignment[]>([]);
@@ -100,14 +101,27 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
   // Fetch data for the selected day
   useEffect(() => {
     fetchData();
-  }, [user?.school_id, selectedDate, currentCampusId]);
+  }, [user?.school_id, selectedDate, currentCampusId, selectedAcademicYear?.id, activeAcademicYear?.id]);
 
   // Fetch monthly attendances & all assignments for calendar/weekly views
   const fetchMonthlyData = useCallback(async () => {
     if (!user?.school_id) return;
     setLoadingMonthly(true);
     try {
-      // 1. Fetch all assignments for school to build calendar & weekly mappings
+      const targetYearObj = selectedAcademicYear || activeAcademicYear;
+      let allYears = contextAcademicYears || [];
+      if (allYears.length === 0) {
+        const { data: ayData } = await supabase
+          .from('academic_years')
+          .select('*')
+          .eq('school_id', user.school_id);
+        allYears = ayData || [];
+      }
+      const activeYear = targetYearObj || allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') || allYears[0] || null;
+      const activeYearId = activeYear?.id || null;
+      const yearScope = getAcademicYearScope(allYears, activeYear);
+
+      // 1. Fetch all assignments for school to build calendar & weekly mappings + year isolation
       let assignmentsQuery = supabase
         .from('staff_assignments')
         .select('*, staff(*)')
@@ -117,8 +131,21 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
         assignmentsQuery = assignmentsQuery.eq('staff.campus_id', currentCampusId);
       }
 
-      const { data: assignmentsData } = await assignmentsQuery;
-      setAllSchoolAssignments(assignmentsData || []);
+      const { data: allAssignData } = await assignmentsQuery;
+      const allAssignRows = allAssignData || [];
+      const activeAssignRows = activeYearId
+        ? allAssignRows.filter((a: any) => a.academic_year_id === activeYearId || (yearScope.allowUntaggedLegacy && !a.academic_year_id))
+        : allAssignRows;
+      setAllSchoolAssignments(activeAssignRows);
+
+      const activeAssignIds = new Set(activeAssignRows.map((a: any) => a.id).filter(Boolean));
+      const activeStaffIds = new Set(activeAssignRows.map((a: any) => a.staff_id).filter(Boolean));
+      const otherYearAssignIds = new Set(
+        allAssignRows
+          .filter((a: any) => activeYearId && a.academic_year_id && a.academic_year_id !== activeYearId)
+          .map((a: any) => a.id)
+          .filter(Boolean)
+      );
 
       // 2. Fetch monthly attendances
       const [yearStr, monthStr] = calendarMonth.split('-');
@@ -136,7 +163,31 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
         .lte('date', endDate);
 
       const { data: attData } = await attQuery;
-      setMonthlyAttendances(attData || []);
+      const yearActivatedAtMs = activeYearId ? getAcademicYearActivatedAt(user.school_id, activeYearId) : null;
+      const minGeneralCreatedAtMs = Math.max(
+        yearScope.targetCreatedAtMs ? (yearScope.targetCreatedAtMs - 5000) : 0,
+        yearActivatedAtMs ? (yearActivatedAtMs - 5000) : 0
+      );
+
+      const filteredMonthlyAtt = (attData || []).filter((att: any) => {
+        if (yearScope.attendanceStartDate && att.date < yearScope.attendanceStartDate) return false;
+        if (yearScope.attendanceEndDate && att.date > yearScope.attendanceEndDate) return false;
+        if (att.assignment_id) {
+          if (otherYearAssignIds.has(att.assignment_id)) return false;
+          if (activeYearId && !yearScope.allowUntaggedLegacy && !activeAssignIds.has(att.assignment_id)) return false;
+          return true;
+        }
+        if (!yearScope.isInitialOrSoleYear) {
+          if (activeAssignRows.length === 0) return false;
+          if (!activeStaffIds.has(att.staff_id)) return false;
+          if (minGeneralCreatedAtMs > 0 && att.created_at) {
+            const ms = new Date(att.created_at).getTime();
+            if (!isNaN(ms) && ms < minGeneralCreatedAtMs) return false;
+          }
+        }
+        return true;
+      });
+      setMonthlyAttendances(filteredMonthlyAtt);
 
       // 3. Fetch classes and subjects for dropdown selectors
       try {
@@ -169,7 +220,7 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
     } finally {
       setLoadingMonthly(false);
     }
-  }, [user?.school_id, currentCampusId, calendarMonth]);
+  }, [user?.school_id, currentCampusId, calendarMonth, selectedAcademicYear, activeAcademicYear, contextAcademicYears]);
 
   useEffect(() => {
     if (activeTab === 'calendar' || activeTab === 'weekly') {
@@ -177,20 +228,41 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
     }
   }, [activeTab, calendarMonth, fetchMonthlyData]);
 
+  useEffect(() => {
+    const handleYearUpdate = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user?.school_id && detail.schoolId !== user.school_id) return;
+      fetchData();
+      if (activeTab === 'calendar' || activeTab === 'weekly') {
+        fetchMonthlyData();
+      }
+    };
+    window.addEventListener('edunova_academic_year_updated', handleYearUpdate);
+    return () => window.removeEventListener('edunova_academic_year_updated', handleYearUpdate);
+  }, [user?.school_id, activeTab, fetchMonthlyData]);
+
   const fetchData = async () => {
     if (!user?.school_id) return;
     setLoading(true);
     
     try {
-      // 0. Fetch active academic year
-      const { data: years } = await supabase
-        .from('academic_years')
-        .select('id')
-        .eq('school_id', user.school_id)
-        .eq('is_active', true)
-        .limit(1);
-      
-      const activeYearId = years && years.length > 0 ? years[0].id : null;
+      // 0. Resolve active/selected academic year & isolation scope
+      let allYears = contextAcademicYears || [];
+      if (allYears.length === 0) {
+        const { data: years } = await supabase
+          .from('academic_years')
+          .select('*')
+          .eq('school_id', user.school_id);
+        allYears = years || [];
+      }
+      const targetYearObj =
+        selectedAcademicYear ||
+        activeAcademicYear ||
+        allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') ||
+        allYears[0] ||
+        null;
+      const activeYearId = targetYearObj?.id || null;
+      const yearScope = getAcademicYearScope(allYears, targetYearObj);
       setAcademicYearId(activeYearId);
 
       // 1. Fetch staff - ONLY those with assignments or active
@@ -303,9 +375,23 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
       }
         
       if (assignmentsRes.error) throw assignmentsRes.error;
-      setAssignments(assignmentsRes.data || []);
+      const activeDayAssignments = assignmentsRes.data || [];
+      setAssignments(activeDayAssignments);
 
-      // 4. Fetch existing attendances for this date
+      const activeDayAssignmentIds = new Set(activeDayAssignments.map((a: any) => a.id).filter(Boolean));
+      const activeYearStaffIds = new Set((uniqueStaff || []).map((s: any) => s.id).filter(Boolean));
+
+      let otherYearAssignIds = new Set<string>();
+      if (activeYearId) {
+        const { data: otherAssigns } = await supabase
+          .from('staff_assignments')
+          .select('id, academic_year_id')
+          .eq('school_id', user.school_id)
+          .neq('academic_year_id', activeYearId);
+        otherYearAssignIds = new Set((otherAssigns || []).map((a: any) => a.id).filter(Boolean));
+      }
+
+      // 4. Fetch existing attendances for this date (isolated to target academic year)
       const { data: attendancesData, error: attendancesError } = await supabase
         .from('staff_attendances')
         .select('*')
@@ -315,7 +401,33 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
       if (attendancesError && attendancesError.code !== '42P01') {
         throw attendancesError;
       }
-      setAttendances(attendancesData || []);
+
+      const yearActivatedAtMs = activeYearId ? getAcademicYearActivatedAt(user.school_id, activeYearId) : null;
+      const minGeneralCreatedAtMs = Math.max(
+        yearScope.targetCreatedAtMs ? (yearScope.targetCreatedAtMs - 5000) : 0,
+        yearActivatedAtMs ? (yearActivatedAtMs - 5000) : 0
+      );
+
+      const scopedAttendances = (attendancesData || []).filter((att: any) => {
+        if (yearScope.attendanceStartDate && att.date < yearScope.attendanceStartDate) return false;
+        if (yearScope.attendanceEndDate && att.date > yearScope.attendanceEndDate) return false;
+        if (att.assignment_id) {
+          if (otherYearAssignIds.has(att.assignment_id)) return false;
+          if (activeYearId && !yearScope.allowUntaggedLegacy && !activeDayAssignmentIds.has(att.assignment_id)) {
+            return false;
+          }
+          return true;
+        }
+        if (!yearScope.isInitialOrSoleYear) {
+          if (activeYearStaffIds.size === 0 || !activeYearStaffIds.has(att.staff_id)) return false;
+          if (minGeneralCreatedAtMs > 0 && att.created_at) {
+            const ms = new Date(att.created_at).getTime();
+            if (!isNaN(ms) && ms < minGeneralCreatedAtMs) return false;
+          }
+        }
+        return true;
+      });
+      setAttendances(scopedAttendances);
       
     } catch (error: any) {
       console.error('Error fetching data:', error);
@@ -386,6 +498,7 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
         const filtered = prev.filter(a => assignment ? a.assignment_id !== assignment.id : !(a.staff_id === staffId && !a.assignment_id));
         return [...filtered, { ...payload, id: existingRecord?.id || `temp-${Date.now()}` }];
       });
+      invalidateSchoolAcademicCaches(user.school_id);
 
       showToast(`Pointage enregistré : ${status}`);
     } catch (error: any) {
@@ -616,6 +729,7 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
       });
 
       // Optimistic local state refresh
+      invalidateSchoolAcademicCaches(user.school_id);
       showToast(`${successCount} cours marqué(s) "${status}" avec succès !`);
       setSelectedAssignmentIds([]);
       await fetchData();
@@ -743,6 +857,7 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
         details: { type: 'bulk_general_attendance', count: successCount, status, date: selectedDate }
       });
 
+      invalidateSchoolAcademicCaches(user.school_id);
       showToast(`${successCount} membre(s) du personnel marqué(s) "${status}" avec succès !`);
       setSelectedStaffIds([]);
       await fetchData();

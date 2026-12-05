@@ -142,6 +142,25 @@ function getSupabaseClient(req?: express.Request) {
   return supabase;
 }
 
+async function resolveActiveAcademicYearId(schoolId?: string | null): Promise<string | null> {
+  if (!supabase || !schoolId) return null;
+  try {
+    const { data: years } = await supabase
+      .from('academic_years')
+      .select('id, status, is_active, created_at, start_date')
+      .eq('school_id', schoolId)
+      .order('created_at', { ascending: false });
+    if (!Array.isArray(years) || years.length === 0) return null;
+    const active =
+      years.find((y: any) => y.status === 'ACTIVE' || y.is_active === true) ||
+      years.find((y: any) => y.status !== 'CLOSED' && y.status !== 'FUTURE');
+    return active?.id || null;
+  } catch (err) {
+    console.warn('[resolveActiveAcademicYearId] Erreur lookup:', err);
+    return null;
+  }
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -1373,9 +1392,11 @@ async function startServer() {
       const redirectUrl = `${moncashBaseUrl}/Moncash-middleware/Payment/Redirect?token=${encodeURIComponent(String(paymentToken))}`;
 
       try {
+        const activeAcademicYearId = await resolveActiveAcademicYearId(schoolId);
         await supabase.from('payments').insert([{
           school_id: schoolId,
           student_id: studentId || null,
+          ...(activeAcademicYearId ? { academic_year_id: activeAcademicYearId } : {}),
           amount: numericAmount,
           amount_htg_equivalent: numericAmount,
           currency: 'HTG',
@@ -3538,9 +3559,11 @@ async function startServer() {
 
       // Enregistrement préventif en attente dans la table payments uniquement si une vraie session de guichet existe
       try {
+        const activeAcademicYearId = await resolveActiveAcademicYearId(schoolId);
         await supabase.from('payments').insert([{
           school_id: schoolId,
           student_id: studentId || null,
+          ...(activeAcademicYearId ? { academic_year_id: activeAcademicYearId } : {}),
           amount: finalAmountHTG,
           amount_htg_equivalent: finalAmountHTG,
           currency: 'HTG',
@@ -4193,9 +4216,11 @@ async function startServer() {
           const operatorLabel = operator === 'natcash' ? 'NatCash' : 'MonCash';
           const isWalletFee = feeType === 'CREDIT_PORTEFEUILLE' || feeType === 'RECHARGE_PORTEFEUILLE';
           const dbFeeType = (feeType === 'INSCRIPTION' || feeType === 'SCOLARITE') ? feeType : 'DIVERS';
+          const activeAcademicYearId = await resolveActiveAcademicYearId(schoolId);
           await supabase.from('payments').insert([{
             school_id: schoolId,
             student_id: studentId,
+            ...(activeAcademicYearId ? { academic_year_id: activeAcademicYearId } : {}),
             amount: amount,
             amount_htg_equivalent: amount,
             currency: currency,
@@ -5383,10 +5408,12 @@ async function startServer() {
         try {
           const feeType = paymentData?.metadata?.fee_type || 'SCOLARITE';
           const methodLabel = operator === 'natcash' ? 'Natcash (Passerelle Kobara)' : 'MonCash (Passerelle Kobara)';
+          const activeAcademicYearId = await resolveActiveAcademicYearId(schoolId);
           
           await supabase.from('payments').insert([{
             school_id: schoolId,
             student_id: studentId || null,
+            ...(activeAcademicYearId ? { academic_year_id: activeAcademicYearId } : {}),
             amount: amount,
             amount_htg_equivalent: amount,
             currency: currency,
@@ -5559,9 +5586,11 @@ async function startServer() {
       if (persist && !dry_run && event_type === 'payment.succeeded' && effectiveAmount > 0) {
         try {
           const methodLabel = effectiveOperator === 'natcash' ? 'Natcash (Passerelle Kobara)' : 'MonCash (Passerelle Kobara)';
+          const activeAcademicYearId = await resolveActiveAcademicYearId(school_id);
           const insertData = {
             school_id,
             student_id: student_id || null,
+            ...(activeAcademicYearId ? { academic_year_id: activeAcademicYearId } : {}),
             amount: effectiveAmount,
             amount_htg_equivalent: effectiveAmount,
             currency: currency,

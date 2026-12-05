@@ -16,11 +16,19 @@ import SettlementSlip from './SettlementSlip';
 import SalaryUpdateModal from './SalaryUpdateModal';
 import SalaryHistoryModal from './SalaryHistoryModal';
 import StaffDetailModal from './StaffDetailModal';
+import { StaffReconductionModal } from './StaffReconductionModal';
 import { useSchool } from '../contexts/SchoolContext';
+import { getAcademicYearScope, invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
+import {
+  fetchStaffYearRenewalState,
+  evaluateStaffForAcademicYear,
+  getContractDisplayInfo,
+  isContractPermanent,
+} from '../utils/staffReconduction';
 import { ModernRegistrySkeleton, SkeletonCard, SkeletonTable, FluidLoadingState } from './SkeletonLoader';
 
 const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { currentCampusId, campuses } = useSchool();
+  const { currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear } = useSchool();
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [showInactive, setShowInactive] = useState(false);
@@ -44,7 +52,10 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const [isRehiring, setIsRehiring] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('table');
-  const [contractFilter, setContractFilter] = useState<'all' | 'Permanent' | 'Vacationnaire'>('all');
+  const [contractFilter, setContractFilter] = useState<'all' | 'Permanent' | 'NonPermanent' | 'AwaitingReconduction'>('all');
+  const [isReconductionModalOpen, setIsReconductionModalOpen] = useState(false);
+  const [targetYearLabel, setTargetYearLabel] = useState<string>('');
+  const [academicYearsCount, setAcademicYearsCount] = useState<number>(0);
 
   const fetchStaff = useCallback(async () => {
     if (!user?.school_id) return;
@@ -60,55 +71,105 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
         staffQuery = staffQuery.eq('campus_id', currentCampusId);
       }
 
-      const [staffRes, schoolRes] = await Promise.all([
+      const [staffRes, schoolRes, yearsRes, assignRes] = await Promise.all([
         staffQuery,
         supabase
           .from('schools')
-          .select('name')
+          .select('name, global_settings')
           .eq('id', user.school_id)
-          .single()
+          .single(),
+        supabase
+          .from('academic_years')
+          .select('*')
+          .eq('school_id', user.school_id),
+        supabase
+          .from('staff_assignments')
+          .select('id, staff_id, duration_hours, hourly_rate, academic_year_id')
+          .eq('school_id', user.school_id),
       ]);
 
       if (staffRes.error) throw staffRes.error;
       if (schoolRes.data) setSchoolName(schoolRes.data.name);
 
+      const allYears = yearsRes.data || [];
+      setAcademicYearsCount(allYears.length);
+
+      const targetYear =
+        (selectedAcademicYear && allYears.find((y: any) => y.id === selectedAcademicYear.id)) ||
+        (activeAcademicYear && allYears.find((y: any) => y.id === activeAcademicYear.id)) ||
+        allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') ||
+        allYears[0] ||
+        null;
+
+      setTargetYearLabel(targetYear?.label || '');
+
       if (staffRes.data) {
-        // Fetch active year to filter assignments correctly
-        const { data: years } = await supabase
-          .from('academic_years')
-          .select('id')
-          .eq('school_id', user.school_id)
-          .or('status.eq.ACTIVE,is_active.eq.true')
-          .limit(1);
-        
-        const activeYearId = years && years.length > 0 ? years[0].id : null;
+        const yearScope = targetYear ? getAcademicYearScope(allYears, targetYear) : null;
+        const [renewalState, slipsRes] = targetYear
+          ? await Promise.all([
+              fetchStaffYearRenewalState(
+                user.school_id,
+                targetYear.id,
+                schoolRes.data?.global_settings || (school as any)?.global_settings
+              ),
+              supabase
+                .from('payroll_slips')
+                .select('staff_id')
+                .eq('school_id', user.school_id)
+                .eq('academic_year_id', targetYear.id),
+            ])
+          : [{ renewedStaffIds: new Set<string>(), nonRenewedStaffIds: new Set<string>() }, { data: [] }];
 
-        let query = supabase
-          .from('staff_assignments')
-          .select('staff_id, duration_hours, hourly_rate, staff!inner(school_id)')
-          .eq('school_id', user.school_id);
-        
-        if (activeYearId) {
-          query = query.or(`academic_year_id.eq.${activeYearId},academic_year_id.is.null`);
-        }
+        const allAssignments = assignRes.data || [];
+        const targetAssignments = targetYear && yearScope
+          ? allAssignments.filter(
+              (a: any) => a.academic_year_id === targetYear.id || (yearScope.allowUntaggedLegacy && !a.academic_year_id)
+            )
+          : allAssignments;
 
-        const { data: hoursData } = await query;
-        
+        const otherYearAssignedStaffIds = new Set<string>(
+          targetYear
+            ? allAssignments
+                .filter((a: any) => a.academic_year_id && a.academic_year_id !== targetYear.id)
+                .map((a: any) => a.staff_id)
+                .filter(Boolean)
+            : []
+        );
+
+        const staffIdsWithTargetSlips = new Set<string>(
+          (slipsRes?.data || []).map((sl: any) => sl.staff_id).filter(Boolean)
+        );
+
         const staffWithHours = staffRes.data.map(s => {
-          const memberAssignments = hoursData?.filter(h => h.staff_id === s.id) || [];
-          const hours = memberAssignments.reduce((acc, curr) => acc + (curr.duration_hours || 0), 0);
-          
-          const fixedSalary = s.pay_type === 'Fixe' ? (s.amount || 0) : 0;
-          const teachingSalary = memberAssignments.reduce((acc, curr) => {
-            const rate = curr.hourly_rate || (s.pay_type === 'Horaire' ? (s.amount || 0) : 0);
-            return acc + ((curr.duration_hours || 0) * rate * 4);
+          const memberTargetAssignments = targetAssignments.filter((h: any) => h.staff_id === s.id);
+          if (targetYear && yearScope) {
+            const evaluated = evaluateStaffForAcademicYear({
+              member: s,
+              memberTargetAssignments,
+              hadOtherYearCourses: otherYearAssignedStaffIds.has(s.id),
+              targetYear,
+              yearScope,
+              renewalState,
+              staffIdsWithTargetSlips,
+              schoolId: user.school_id,
+            });
+            return {
+              ...s,
+              weekly_hours: evaluated.weeklyHours,
+              calculated_base_salary: evaluated.totalSalary,
+              _awaitingReconduction: evaluated.awaitingReconduction,
+              _reconductionReason: evaluated.reason,
+              _eligibleForPayroll: evaluated.eligibleForPayroll,
+            };
+          }
+
+          const hours = memberTargetAssignments.reduce((acc: number, curr: any) => acc + Number(curr.duration_hours || 0), 0);
+          const fixedSalary = s.pay_type === 'Fixe' ? Number(s.amount || 0) : 0;
+          const teachingSalary = memberTargetAssignments.reduce((acc: number, curr: any) => {
+            const rate = Number(curr.hourly_rate) || (s.pay_type === 'Horaire' ? Number(s.amount || 0) : 0);
+            return acc + (Number(curr.duration_hours || 0) * rate * 4);
           }, 0);
-
-          const calculated_base_salary = s.pay_type === 'Horaire' && memberAssignments.length === 0 && hours > 0
-            ? (hours * (s.amount || 0) * 4)
-            : (fixedSalary + teachingSalary);
-
-          return { ...s, weekly_hours: hours, calculated_base_salary };
+          return { ...s, weekly_hours: hours, calculated_base_salary: fixedSalary + teachingSalary };
         });
 
         setStaff(staffWithHours);
@@ -123,11 +184,21 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [user.school_id, currentCampusId]);
+  }, [user.school_id, currentCampusId, selectedAcademicYear?.id, activeAcademicYear?.id]);
 
   useEffect(() => {
     fetchStaff();
   }, [fetchStaff]);
+
+  useEffect(() => {
+    const handleYearUpdate = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user.school_id && detail.schoolId !== user.school_id) return;
+      fetchStaff();
+    };
+    window.addEventListener('edunova_academic_year_updated', handleYearUpdate);
+    return () => window.removeEventListener('edunova_academic_year_updated', handleYearUpdate);
+  }, [fetchStaff, user.school_id]);
 
   const confirmDelete = async () => {
     if (!deleteCandidate) return;
@@ -238,6 +309,8 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
       });
 
       setStaff(prev => prev.map(s => s.id === fireCandidate.id ? { ...s, status: 'Licencié', termination_details: termDetails } : s));
+      invalidateSchoolAcademicCaches(user.school_id);
+      window.dispatchEvent(new CustomEvent('edunova_academic_year_updated', { detail: { schoolId: user.school_id } }));
       setFireCandidate(null);
       setFireReason('');
       setNoticeAmount('');
@@ -296,10 +369,12 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
       });
 
       setStaff(prev => prev.map(s => s.id === staffMember.id ? { ...s, status: 'Actif', termination_details: undefined } : s));
-      toast.success("Collaborateur ré-embauché avec succès.");
+      invalidateSchoolAcademicCaches(user.school_id);
+      window.dispatchEvent(new CustomEvent('edunova_academic_year_updated', { detail: { schoolId: user.school_id } }));
+      toast.success(staffMember.status === 'Inactif' ? "Collaborateur réactivé avec succès." : "Collaborateur ré-embauché avec succès.");
     } catch (err: any) {
       console.error(err);
-      toast.error(err.message || "Erreur lors de la ré-embauche.");
+      toast.error(err.message || "Erreur lors de la réactivation.");
     } finally {
       setIsRehiring(false);
     }
@@ -309,9 +384,10 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
     const activeStaff = staff.filter(s => s.status === 'Actif' || s.status === 'Congé');
     const males = activeStaff.filter(s => s.gender === 'M').length;
     const females = activeStaff.filter(s => s.gender === 'F').length;
-    const permanentCount = activeStaff.filter(s => s.contract_type === 'Permanent').length;
-    const vacationnaireCount = activeStaff.filter(s => s.contract_type === 'Vacationnaire').length;
-    
+    const permanentCount = activeStaff.filter(s => isContractPermanent(s)).length;
+    const nonPermanentCount = activeStaff.filter(s => !isContractPermanent(s)).length;
+    const awaitingReconductionCount = activeStaff.filter(s => (s as any)._awaitingReconduction).length;
+
     const totalPayroll = activeStaff.reduce((acc, s) => {
       const salary = s.calculated_base_salary ?? (
         s.pay_type === 'Horaire'
@@ -321,7 +397,7 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
       return acc + salary;
     }, 0);
 
-    return { total: activeStaff.length, males, females, permanentCount, vacationnaireCount, totalPayroll };
+    return { total: activeStaff.length, males, females, permanentCount, nonPermanentCount, awaitingReconductionCount, totalPayroll };
   }, [staff]);
 
   const filteredStaff = useMemo(() => {
@@ -332,7 +408,14 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
       
       const isActive = s.status === 'Actif' || s.status === 'Congé';
       const matchesActive = showInactive ? true : isActive;
-      const matchesContract = contractFilter === 'all' ? true : s.contract_type === contractFilter;
+      const matchesContract =
+        contractFilter === 'all'
+          ? true
+          : contractFilter === 'Permanent'
+          ? isContractPermanent(s)
+          : contractFilter === 'NonPermanent'
+          ? !isContractPermanent(s)
+          : Boolean((s as any)._awaitingReconduction);
 
       return matchesSearch && matchesActive && matchesContract;
     });
@@ -352,7 +435,7 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
             Registre des Collaborateurs
           </h2>
           <p className="text-xs text-slate-300 font-medium mt-1">
-            {schoolName} • {statsKPI.total} Membres Actifs au Registre
+            {schoolName} • {statsKPI.total} Membres Actifs{targetYearLabel ? ` • Session ${targetYearLabel}` : ''}
           </p>
         </div>
 
@@ -367,6 +450,20 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
           
           {(user.role === UserRole.SUPER_ADMIN || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR) && (
             <>
+              {academicYearsCount > 1 && (
+                <button
+                  onClick={() => setIsReconductionModalOpen(true)}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-black py-3 px-4 rounded-2xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2 text-xs active:scale-95"
+                >
+                  <RefreshCcw size={15} />
+                  <span>Reconduire Personnel & Cours</span>
+                  {statsKPI.awaitingReconductionCount > 0 && (
+                    <span className="px-1.5 py-0.5 bg-white/20 text-white rounded-full text-[10px] font-black">
+                      {statsKPI.awaitingReconductionCount}
+                    </span>
+                  )}
+                </button>
+              )}
               <button 
                 onClick={() => setIsRolesManagerOpen(true)}
                 className="bg-slate-800/90 text-indigo-300 font-bold py-3 px-4 rounded-2xl border border-indigo-500/30 hover:bg-indigo-950 transition-all flex items-center gap-2 text-xs"
@@ -410,7 +507,7 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
           <div>
             <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Permanents</p>
             <p className="text-xl font-black text-slate-900 mt-0.5">{statsKPI.permanentCount}</p>
-            <p className="text-[10px] text-emerald-600 font-bold">Contrats Fixes</p>
+            <p className="text-[10px] text-emerald-600 font-bold">Titulaires / CDI</p>
           </div>
         </div>
 
@@ -419,9 +516,9 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
             <Clock size={22} />
           </div>
           <div>
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Vacationnaires</p>
-            <p className="text-xl font-black text-slate-900 mt-0.5">{statsKPI.vacationnaireCount}</p>
-            <p className="text-[10px] text-amber-600 font-bold">Paye à l'heure</p>
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Non-Permanents</p>
+            <p className="text-xl font-black text-slate-900 mt-0.5">{statsKPI.nonPermanentCount}</p>
+            <p className="text-[10px] text-amber-600 font-bold">Vacataires & CDD</p>
           </div>
         </div>
 
@@ -434,7 +531,11 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
             <p className="text-base font-mono font-black text-slate-900 mt-0.5">
               {statsKPI.totalPayroll.toLocaleString()} <span className="text-[10px] text-slate-400 font-sans">HTG</span>
             </p>
-            <p className="text-[10px] text-blue-600 font-bold">Estimation Brute</p>
+            <p className={`text-[10px] font-bold ${statsKPI.awaitingReconductionCount > 0 ? 'text-amber-600' : 'text-blue-600'}`}>
+              {statsKPI.awaitingReconductionCount > 0
+                ? `${statsKPI.awaitingReconductionCount} en attente de reconduction`
+                : `Session ${targetYearLabel || 'active'}`}
+            </p>
           </div>
         </div>
       </div>
@@ -461,7 +562,7 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
         {/* Filters and View Switcher */}
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-between md:justify-end">
           {/* Contract Filter Pills */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200 text-xs">
+          <div className="flex flex-wrap items-center bg-slate-100 p-1 rounded-2xl border border-slate-200 text-xs">
             <button
               onClick={() => setContractFilter('all')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'all' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
@@ -475,11 +576,19 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
               Permanents
             </button>
             <button
-              onClick={() => setContractFilter('Vacationnaire')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'Vacationnaire' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              onClick={() => setContractFilter('NonPermanent')}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'NonPermanent' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
             >
-              Vacationnaires
+              Non-Permanents
             </button>
+            {statsKPI.awaitingReconductionCount > 0 && (
+              <button
+                onClick={() => setContractFilter('AwaitingReconduction')}
+                className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'AwaitingReconduction' ? 'bg-white text-amber-800 shadow-sm' : 'text-amber-700 hover:text-amber-900'}`}
+              >
+                À reconduire ({statsKPI.awaitingReconductionCount})
+              </button>
+            )}
           </div>
 
           <label className="flex items-center gap-2 cursor-pointer bg-slate-50 px-3.5 py-2 rounded-2xl border border-slate-200 hover:bg-slate-100 transition-colors">
@@ -597,12 +706,23 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                       {/* Contract & Pay */}
                       <div className="flex items-center justify-between text-slate-600">
                         <span className="text-slate-400 font-medium">Contrat :</span>
-                        <span className={`font-bold px-2 py-0.5 rounded-lg text-[11px] ${
-                          s.contract_type === 'Permanent' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                        }`}>
-                          {s.contract_type} ({s.pay_type})
-                        </span>
+                        {(() => {
+                          const cInfo = getContractDisplayInfo(s);
+                          return (
+                            <span className={`font-bold px-2 py-0.5 rounded-lg text-[11px] ${cInfo.badgeClass}`}>
+                              {cInfo.shortLabel}
+                            </span>
+                          );
+                        })()}
                       </div>
+                      {(s as any)._awaitingReconduction && (
+                        <div className="flex items-center justify-between text-amber-700">
+                          <span className="text-slate-400 font-medium">Session {targetYearLabel} :</span>
+                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-50 border border-amber-200 text-amber-800">
+                            {(s as any)._reconductionReason === 'awaiting_courses' ? 'Cours à reconduire' : 'À reconduire'}
+                          </span>
+                        </div>
+                      )}
 
                       {/* Salary Amount */}
                       <div className="flex items-center justify-between text-slate-600">
@@ -687,12 +807,13 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
 
                     {(user.role === UserRole.SUPER_ADMIN || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR) && (
                       <div className="flex items-center gap-1">
-                        {s.status === 'Licencié' ? (
+                        {s.status === 'Licencié' || s.status === 'Inactif' ? (
                           <button 
                             onClick={() => confirmRehire(s)}
+                            disabled={isRehiring}
                             className="px-3 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-xl transition-all"
                           >
-                            Ré-embaucher
+                            {s.status === 'Inactif' ? 'Réactiver' : 'Ré-embaucher'}
                           </button>
                         ) : (
                           <button 
@@ -753,11 +874,19 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                     </td>
                     <td className="px-4 py-3.5">
                       <div className="flex flex-col gap-1 items-start">
-                        <span className={`px-2.5 py-0.5 rounded-md text-xs font-semibold ${
-                          s.contract_type === 'Permanent' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' : 'bg-amber-50 text-amber-700 border border-amber-200/60'
-                        }`}>
-                          {s.contract_type} ({s.pay_type})
-                        </span>
+                        {(() => {
+                          const cInfo = getContractDisplayInfo(s);
+                          return (
+                            <span className={`px-2.5 py-0.5 rounded-md text-xs font-semibold ${cInfo.badgeClass}`}>
+                              {cInfo.shortLabel}
+                            </span>
+                          );
+                        })()}
+                        {(s as any)._awaitingReconduction && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
+                            {(s as any)._reconductionReason === 'awaiting_courses' ? 'Cours à reconduire' : 'À reconduire'}
+                          </span>
+                        )}
                         {s.status !== 'Actif' && (
                           <span className={`text-xs font-bold ${
                             s.status === 'Congé' ? 'text-amber-600' : 'text-rose-600'
@@ -796,6 +925,15 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                             <button onClick={() => setSalaryUpdateTarget(s)} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-xl transition-colors" title="Ajuster Salaire">
                               <TrendingUp size={17} />
                             </button>
+                            {(s.status === 'Inactif' || s.status === 'Licencié') && (
+                              <button
+                                onClick={() => confirmRehire(s)}
+                                disabled={isRehiring}
+                                className="px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
+                              >
+                                {s.status === 'Inactif' ? 'Réactiver' : 'Ré-embaucher'}
+                              </button>
+                            )}
                           </>
                         )}
                         <button onClick={() => setSalaryHistoryTarget(s)} className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl transition-colors" title="Historique">
@@ -909,6 +1047,16 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
           onAssign={(id) => navigate(`/personnel/affectation/${id}`)}
           onUpdateSalary={(st) => setSalaryUpdateTarget(st)}
           onViewSalaryHistory={(st) => setSalaryHistoryTarget(st)}
+        />
+      )}
+
+      {isReconductionModalOpen && (
+        <StaffReconductionModal
+          isOpen={isReconductionModalOpen}
+          onClose={() => setIsReconductionModalOpen(false)}
+          user={user}
+          initialTargetYearId={selectedAcademicYear?.id || activeAcademicYear?.id}
+          onSuccess={fetchStaff}
         />
       )}
     </div>

@@ -48,6 +48,7 @@ import { DatePickerPill } from './DatePickerPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { ThermalReceiptModal, ThermalReceiptData } from './ThermalReceiptModal';
+import { getAcademicYearScope } from '../utils/academicYearScope';
 import { 
   canUserApproveCancellation, 
   parseCancellationInfo, 
@@ -71,6 +72,25 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [selectedYear, setSelectedYear] = useState<string>(activeAcademicYear?.id || 'all');
   const [classes, setClasses] = useState<any[]>([]);
   const [academicYears, setAcademicYears] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (activeAcademicYear?.id && selectedYear === 'all') {
+      setSelectedYear(activeAcademicYear.id);
+    }
+  }, [activeAcademicYear?.id]);
+
+  useEffect(() => {
+    const handleYearUpdate = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user?.school_id && detail.schoolId !== user.school_id) return;
+      if (detail?.activeYearId) {
+        setSelectedYear(detail.activeYearId);
+      }
+      fetchPayments();
+    };
+    window.addEventListener('edunova_academic_year_updated', handleYearUpdate);
+    return () => window.removeEventListener('edunova_academic_year_updated', handleYearUpdate);
+  }, [user?.school_id]);
 
   const todayStr = useMemo(() => {
     const d = new Date();
@@ -720,6 +740,9 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
   };
 
   const filteredPayments = useMemo(() => {
+    const selectedYearObj = selectedYear !== 'all' ? academicYears.find(y => y.id === selectedYear) : null;
+    const yearScope = selectedYear !== 'all' ? getAcademicYearScope(academicYears, selectedYearObj) : null;
+
     return payments.filter(p => {
       const s = searchTerm.toLowerCase().trim();
       const cleanCode = s.replace(/^(rcp|rec|fou)[\s-_]*/i, '').trim().toLowerCase();
@@ -743,7 +766,10 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
       const matchesStatus = statusFilter === 'Tous' || p.status === statusFilter;
       
       const matchesClass = selectedClass === 'all' || p.classId === selectedClass;
-      const matchesYear = selectedYear === 'all' || !p.academic_year_id || p.academic_year_id === selectedYear;
+      const matchesYear =
+        selectedYear === 'all' ||
+        p.academic_year_id === selectedYear ||
+        (Boolean(yearScope?.allowUntaggedLegacy) && !p.academic_year_id);
 
       let matchesDate = true;
       const pDate = p.dateObj ? new Date(p.dateObj) : null;
@@ -781,7 +807,7 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       return matchesSearch && matchesMethod && matchesStatus && matchesClass && matchesYear && matchesDate;
     });
-  }, [payments, searchTerm, methodFilter, statusFilter, selectedClass, selectedYear, dateFilter, customDate, startDate, endDate, todayStr]);
+  }, [payments, academicYears, searchTerm, methodFilter, statusFilter, selectedClass, selectedYear, dateFilter, customDate, startDate, endDate, todayStr]);
 
   const totalCollected = filteredPayments
     .filter(p => p.status === 'Validé')

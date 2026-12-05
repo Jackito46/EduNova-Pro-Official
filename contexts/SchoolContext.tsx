@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { School, SchoolType, SchoolCampus, UserProfile, AcademicYear, UserRole } from '../types';
 import { supabase, isBrowserStrictlyOffline } from '../supabase';
 import { getTerminology, Terminology } from '../lib/terminology';
+import { invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
 
 interface SchoolContextType {
   school: School | null;
@@ -319,6 +320,16 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     if (!schoolId) return;
     const activeCacheKey = `edunova_cached_active_year_${schoolId}`;
     const yearsCacheKey = `edunova_cached_years_${schoolId}`;
+    const selectedSessionKey = `edunova_selected_year_${schoolId}_${user?.id || 'user'}`;
+
+    let previousCachedActiveId: string | null = null;
+    try {
+      const cached = localStorage.getItem(activeCacheKey);
+      if (cached) {
+        const parsedActive = JSON.parse(cached);
+        previousCachedActiveId = parsedActive?.id || null;
+      }
+    } catch {}
 
     // Instant hydration from cache
     try {
@@ -371,15 +382,34 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
         dbActive = yearsData.find(y => y.status !== 'CLOTUREE' && y.status !== 'ARCHIVED') || yearsData[0];
       }
       
+      const didRollover = Boolean(
+        dbActive?.id &&
+        previousCachedActiveId &&
+        dbActive.id !== previousCachedActiveId
+      );
+
       setActiveAcademicYear(dbActive || null);
       if (dbActive) {
+        if (didRollover) {
+          invalidateSchoolAcademicCaches(schoolId);
+        }
         try {
+          localStorage.setItem(yearsCacheKey, JSON.stringify(yearsData));
           localStorage.setItem(activeCacheKey, JSON.stringify(dbActive));
+          if (didRollover) {
+            sessionStorage.setItem(selectedSessionKey, dbActive.id);
+          }
         } catch {}
         setSelectedAcademicYearIdState(prev => {
+          if (didRollover) return dbActive!.id;
           if (prev && yearsData.some((y: any) => y.id === prev)) return prev;
           return dbActive!.id;
         });
+        if (didRollover) {
+          window.dispatchEvent(new CustomEvent('edunova_academic_year_updated', {
+            detail: { schoolId, activeYearId: dbActive.id }
+          }));
+        }
       }
 
     } catch (e) {

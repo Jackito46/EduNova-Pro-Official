@@ -38,6 +38,7 @@ export type AuditAction =
   | 'PAYROLL_DELETE'
   | 'PAYROLL_PAYMENT'
   | 'PAYROLL_SENSITIVE_UPDATE'
+  | 'STAFF_YEAR_RECONDUCTION'
   | 'OFFLINE_RECEIPT_SYNCED';
 
 export type EntityType = 
@@ -45,6 +46,7 @@ export type EntityType =
   | 'student' 
   | 'class' 
   | 'staff' 
+  | 'staff_reconduction'
   | 'payment' 
   | 'expense' 
   | 'supply' 

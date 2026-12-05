@@ -73,6 +73,13 @@ import { AddressBarInstallHint } from './AddressBarInstallHint';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
 import { computeFeeCategoryBalance } from '../utils/financeCalculations';
 import { computeCertifiedStudentArrears } from '../utils/studentDebtAudit';
+import { getAcademicYearScope, getAcademicYearActivatedAt } from '../utils/academicYearScope';
+import {
+  fetchStaffYearRenewalState,
+  evaluateStaffForAcademicYear,
+  getContractDisplayInfo,
+} from '../utils/staffReconduction';
+import { StaffReconductionModal } from './StaffReconductionModal';
 import { SecretaryDashboardView } from './SecretaryDashboardView';
 import { ParentDashboardView } from './ParentDashboardView';
 import { StudentDashboardGrid } from './StudentDashboardGrid';
@@ -103,12 +110,25 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const autoResolvedYearIdRef = useRef<string | null>(null);
   const canOpenOfflineVault = canCurrentUserAccessOfflineVault(user);
 
+  const prevActiveAcademicYearIdRef = useRef<string | null>(activeAcademicYear?.id || null);
+
   useEffect(() => {
     if (contextAcademicYears && contextAcademicYears.length > 0) {
       academicYearsRef.current = contextAcademicYears;
-      setAcademicYears(prev => (prev.length === 0 ? contextAcademicYears : prev));
+      setAcademicYears(contextAcademicYears);
     }
   }, [contextAcademicYears]);
+
+  useEffect(() => {
+    if (activeAcademicYear?.id && prevActiveAcademicYearIdRef.current && prevActiveAcademicYearIdRef.current !== activeAcademicYear.id) {
+      prevActiveAcademicYearIdRef.current = activeAcademicYear.id;
+      academicYearsRef.current = [];
+      autoResolvedYearIdRef.current = null;
+      setSelectedYearId(activeAcademicYear.id);
+    } else if (activeAcademicYear?.id && !prevActiveAcademicYearIdRef.current) {
+      prevActiveAcademicYearIdRef.current = activeAcademicYear.id;
+    }
+  }, [activeAcademicYear?.id]);
 
   useEffect(() => {
     if (selectedAcademicYearId && selectedAcademicYearId !== selectedYearId) {
@@ -181,7 +201,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   });
 
   const [payrollBreakdown, setPayrollBreakdown] = useState<any[]>([]);
+  const [pendingReconductionList, setPendingReconductionList] = useState<any[]>([]);
   const [isPayrollModalOpen, setIsPayrollModalOpen] = useState(false);
+  const [isReconductionModalOpen, setIsReconductionModalOpen] = useState(false);
 
   const [teacherStats, setTeacherStats] = useState({
     classesCount: 0,
@@ -449,13 +471,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     fetchInFlightRef.current = true;
 
     const isPersonalPortal = user.role === UserRole.STUDENT || user.role === UserRole.PARENT;
-    const cachePrefix = isPersonalPortal ? 'edunova_dash_cache_v3' : 'edunova_dash_cache_v2';
+    const cachePrefix = 'edunova_dash_cache_v5';
     const cacheUserSuffix = isPersonalPortal ? `_${user.id || user.email || 'user'}` : '';
     const cacheKey = `${cachePrefix}_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`;
     const defaultCacheKey = `${cachePrefix}_${user.school_id}_default_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`;
-    const legacyCacheKey = isPersonalPortal
-      ? `${cachePrefix}_session_${user.school_id}_${selectedYearId || 'default'}_${user.role}${cacheUserSuffix}`
-      : `edunova_dash_cache_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}`;
+    const legacyCacheKey = `${cachePrefix}_session_${user.school_id}_${selectedYearId || 'default'}_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`;
 
     let hasLoadedFromCache = false;
     let cachedTimestamp: number | null = null;
@@ -472,6 +492,12 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (parsed.stats) {
         setStats(parsed.stats);
         applied = true;
+      }
+      if (Array.isArray(parsed.payrollBreakdown)) {
+        setPayrollBreakdown(parsed.payrollBreakdown);
+      }
+      if (Array.isArray(parsed.pendingReconductionList)) {
+        setPendingReconductionList(parsed.pendingReconductionList);
       }
       if (parsed.directorStats) {
         setDirectorStats(parsed.directorStats);
@@ -551,6 +577,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     }
 
     if (!hasLoadedFromCache) {
+      setDirectorStats({
+        presentStaff: 0,
+        absentStaff: 0,
+        lateStaff: 0,
+        attendanceDate: null,
+        recentPayments: []
+      });
       if (user.role === UserRole.STUDENT && currentStudent) {
         setIsSwitchingSession(true);
       } else {
@@ -604,6 +637,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       setSchoolInfo(prev => ({ ...prev, activeYearName: activeYear.label }));
+      const isTargetActiveSession = Boolean(activeYear.is_active || activeYear.status === 'ACTIVE');
+      const yearScope = getAcademicYearScope(allYears || [], activeYear);
 
       // Fast-path dédié à l'Espace Élève : évite les 11 requêtes globales établissement (vitesse < 1s)
       if (user.role === UserRole.STUDENT) {
@@ -621,7 +656,6 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         if (studentData) {
           setCurrentStudent(studentData);
-          const isTargetActiveSession = Boolean(activeYear.is_active || activeYear.status === 'ACTIVE');
           const isTargetFutureSession = activeYear.status === 'FUTURE';
           const enrolledInTarget = studentData.isEnrolledInTargetYear !== false;
           setIsEnrolledInSelectedSession(enrolledInTarget);
@@ -647,14 +681,20 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     .eq('class_id', studentData.class_id)
                 : Promise.resolve({ data: [], error: null } as any),
               enrolledInTarget && studentData.class_id
-                ? supabase
-                    .from('staff_assignments')
-                    .select('id, subject_id, subject_name, day_of_week, start_time, end_time, staff:staff(first_name, last_name), subject:subjects(id, name, description, category)')
-                    .eq('class_id', studentData.class_id)
-                    .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+                ? (yearScope.allowUntaggedLegacy
+                    ? supabase
+                        .from('staff_assignments')
+                        .select('id, subject_id, subject_name, day_of_week, start_time, end_time, staff:staff(first_name, last_name), subject:subjects(id, name, description, category)')
+                        .eq('class_id', studentData.class_id)
+                        .or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+                    : supabase
+                        .from('staff_assignments')
+                        .select('id, subject_id, subject_name, day_of_week, start_time, end_time, staff:staff(first_name, last_name), subject:subjects(id, name, description, category)')
+                        .eq('class_id', studentData.class_id)
+                        .eq('academic_year_id', activeYear.id))
                 : Promise.resolve({ data: [], error: null } as any),
               enrolledInTarget
-                ? (isTargetActiveSession
+                ? (yearScope.allowUntaggedLegacy
                     ? supabase
                         .from('grades')
                         .select('*, subject:subjects(id, name)')
@@ -762,7 +802,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               .select('*, subject:subjects(id, name)')
               .eq('student_id', studentData.id)
               .order('created_at', { ascending: false });
-            rawGrades = fallbackGrades || [];
+            rawGrades = (fallbackGrades || []).filter((g: any) =>
+              g.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !g.academic_year_id)
+            );
           }
 
           const evalsMap: Record<string, any> = {};
@@ -883,9 +925,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             !isWalletDeposit(p)
           );
           const activePayments = validStudentPayments.filter((p: any) =>
-            isTargetActiveSession
-              ? (!p.academic_year_id || p.academic_year_id === activeYear.id)
-              : p.academic_year_id === activeYear.id
+            p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
           );
 
           const isAdmissionPayment = (p: any) => {
@@ -1080,16 +1120,35 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         return;
       }
 
-      // Étape 2 : Lancement PARALLÈLE des requêtes de données massives (colonnes ciblées pour vitesse maximale)
+      // Étape 2 : Lancement PARALLÈLE des requêtes de données massives (strictement isolées par année académique)
       let studentsQuery = supabase.from('students').select('id, reference_number, first_name, last_name, gender, status, class_id, campus_id, discount_amount, discount_label, created_at').eq('school_id', user.school_id);
-      let paymentsQuery = supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, fee_type, nature, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id).or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
-      let staffQuery = supabase.from('staff').select('id, first_name, last_name, status, role, campus_id, amount, pay_type, contract_type, weekly_hours').eq('school_id', user.school_id);
-      let expensesQuery = supabase.from('expenses').select('id, amount, amount_htg_equivalent, currency, academic_year_id, campus_id').eq('school_id', user.school_id).or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
-      let classesQuery = supabase.from('classes').select('id', { count: 'exact', head: true }).eq('school_id', user.school_id);
-      let assignmentsQuery = supabase.from('staff_assignments').select('staff_id, duration_hours, hourly_rate').eq('school_id', user.school_id).or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
+      let paymentsQuery = supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, method, status, moncash_status, fee_type, nature, description, notes, payment_type, type, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id);
+      paymentsQuery = yearScope.allowUntaggedLegacy
+        ? paymentsQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+        : paymentsQuery.eq('academic_year_id', activeYear.id);
 
-      let suppliesQuery = supabase.from('school_supplies').select('id, transaction_id, student_id, total_amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, academic_year_id, campus_id, created_at, payments:supply_payments(amount, amount_htg_equivalent, currency, payment_date)').eq('school_id', user.school_id).or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`);
-      let enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id').eq('school_id', user.school_id);
+      let staffQuery = supabase.from('staff').select('id, first_name, last_name, status, role, campus_id, amount, pay_type, contract_type, weekly_hours, created_at').eq('school_id', user.school_id);
+
+      let expensesQuery = supabase.from('expenses').select('id, amount, amount_htg_equivalent, currency, academic_year_id, campus_id').eq('school_id', user.school_id);
+      expensesQuery = yearScope.allowUntaggedLegacy
+        ? expensesQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+        : expensesQuery.eq('academic_year_id', activeYear.id);
+
+      let classesQuery = supabase.from('classes').select('id', { count: 'exact', head: true }).eq('school_id', user.school_id);
+
+      let assignmentsQuery = supabase.from('staff_assignments').select('id, staff_id, duration_hours, hourly_rate, academic_year_id').eq('school_id', user.school_id);
+
+      let suppliesQuery = supabase.from('school_supplies').select('id, transaction_id, student_id, total_amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, academic_year_id, campus_id, created_at, payments:supply_payments(amount, amount_htg_equivalent, currency, payment_date)').eq('school_id', user.school_id);
+      suppliesQuery = yearScope.allowUntaggedLegacy
+        ? suppliesQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+        : suppliesQuery.eq('academic_year_id', activeYear.id);
+
+      let plansQuery = supabase.from('fee_plans').select('*').eq('school_id', user.school_id);
+      plansQuery = yearScope.allowUntaggedLegacy
+        ? plansQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+        : plansQuery.eq('academic_year_id', activeYear.id);
+
+      let enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id, status, created_at').eq('school_id', user.school_id);
       let catalogQuery = supabase.from('supply_catalog').select('id, name, stock_quantity, low_stock_threshold, sell_price, cost_price').eq('school_id', user.school_id);
       
       const isMultiCampus = Boolean(campuses && campuses.length > 1);
@@ -1103,10 +1162,17 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         suppliesQuery = suppliesQuery.eq('campus_id', activeCampusId);
       }
 
-      let [studentsRes, plansRes, paymentsRes, suppliesRes, staffRes, expensesRes, classesRes, enrollmentsRes, rateRes, assignmentsRes, catalogRes] = await withTimeout(
+      const canCheckPayrollMeta = [
+        UserRole.SUPER_ADMIN,
+        UserRole.SCHOOL_ADMIN,
+        UserRole.DIRECTOR,
+        UserRole.ACCOUNTANT,
+      ].includes(user.role) || Boolean(user.is_super_admin);
+
+      let [studentsRes, plansRes, paymentsRes, suppliesRes, staffRes, expensesRes, classesRes, enrollmentsRes, rateRes, assignmentsRes, catalogRes, renewalState, targetSlipsRes] = await withTimeout(
         Promise.all([
           studentsQuery,
-          supabase.from('fee_plans').select('*').eq('school_id', user.school_id).eq('academic_year_id', activeYear.id),
+          plansQuery,
           paymentsQuery,
           suppliesQuery,
           staffQuery,
@@ -1115,7 +1181,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           enrollmentsQuery,
           supabase.from('exchange_rates').select('*').eq('school_id', user.school_id).order('effective_date', { ascending: false }).limit(1),
           assignmentsQuery,
-          catalogQuery
+          catalogQuery,
+          canCheckPayrollMeta
+            ? fetchStaffYearRenewalState(user.school_id, activeYear.id, (school as any)?.global_settings)
+            : Promise.resolve({ renewedStaffIds: new Set<string>(), nonRenewedStaffIds: new Set<string>() }),
+          canCheckPayrollMeta
+            ? supabase.from('payroll_slips').select('staff_id').eq('school_id', user.school_id).eq('academic_year_id', activeYear.id)
+            : Promise.resolve({ data: [], error: null } as any)
         ]),
         12000,
         'Délai dépassé lors de la synchronisation des indicateurs du tableau de bord.'
@@ -1135,18 +1207,20 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         console.warn("Moteur de secours pour les paiements du tableau de bord:", paymentsRes.error);
         try {
           const fallbackPayments = await withTimeout(
-            supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, fee_type, nature, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id),
+            supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, method, status, moncash_status, fee_type, nature, description, notes, payment_type, type, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id),
             8000,
             'Fallback paiements'
           );
           if (fallbackPayments.data) {
-            fetchedPayments = fallbackPayments.data.filter(p => !p.academic_year_id || p.academic_year_id === activeYear.id);
+            fetchedPayments = fallbackPayments.data.filter(p =>
+              p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
+            );
           }
         } catch {}
       }
 
       let fetchedPlans = plansRes.data || [];
-      if (plansRes.error || fetchedPlans.length === 0) {
+      if (plansRes.error) {
         console.warn("Moteur de secours pour les plans de frais du tableau de bord:", plansRes.error);
         try {
           const fallbackPlans = await withTimeout(
@@ -1155,8 +1229,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             'Fallback plans de frais'
           );
           if (fallbackPlans.data && fallbackPlans.data.length > 0) {
-            const activePlans = fallbackPlans.data.filter(p => !p.academic_year_id || p.academic_year_id === activeYear.id);
-            fetchedPlans = activePlans.length > 0 ? activePlans : fallbackPlans.data;
+            fetchedPlans = fallbackPlans.data.filter(p =>
+              p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
+            );
           }
         } catch {}
       }
@@ -1172,31 +1247,38 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       });
 
       let preInscriptionsCount = 0;
-      const futureYear = allYears?.find(y => y.status === 'FUTURE');
+      const futureYear = allYears?.find(y => y.status === 'FUTURE' && y.id !== activeYear.id);
       if (futureYear && enrollmentsRes.data && studentsRes.data) {
         const campusStudentIds = new Set(studentsRes.data.map(s => s.id));
         const futureEnrollments = enrollmentsRes.data.filter(e => e.academic_year_id === futureYear.id && campusStudentIds.has(e.student_id));
         preInscriptionsCount = futureEnrollments.length;
       }
 
-      // Count students awaiting admission validation
-      const pendingValidationCount = (studentsRes.data || []).filter((s: any) => 
-        ['PENDING_VALIDATION', 'En attente', 'EN_ATTENTE', 'PENDING', 'En Attente', 'En attente validation'].includes(s.status)
-      ).length;
-
       // Étape 3 : Calculs optimisés (Utilisation de Map pour O(1) lookup)
       const plansMap = new Map();
       fetchedPlans.forEach(p => plansMap.set(p.class_id, p));
 
-      // ONLY include students who have an enrollment for the active year
+      // Filter enrollments strictly for target year; only fall back to raw students table in legacy single-year schools with zero enrollments
       const activeYearEnrollments = enrollmentsRes.data?.filter(e => e.academic_year_id === activeYear.id) || [];
+      const hasAnyEnrollmentsInSchool = (enrollmentsRes.data?.length || 0) > 0;
+      const useStrictEnrollments = !yearScope.isInitialOrSoleYear || hasAnyEnrollmentsInSchool;
+
       const studentActiveClassMap = new Map();
-      activeYearEnrollments.forEach(e => studentActiveClassMap.set(e.student_id, e.class_id));
+      activeYearEnrollments.forEach(e => {
+        if (e.class_id) studentActiveClassMap.set(e.student_id, e.class_id);
+      });
       
       const activeStudentIds = new Set(activeYearEnrollments.map(e => e.student_id));
-      const activeStudents = (activeStudentIds.size > 0 
+      const activeStudents = (useStrictEnrollments
         ? studentsRes.data?.filter(s => activeStudentIds.has(s.id))
         : studentsRes.data?.filter(s => s.status === 'Actif' || s.status === 'ACTIVE' || !s.status)) || [];
+
+      // Count students awaiting admission validation (scoped to active year enrollments or new unscoped candidates)
+      const pendingStatuses = new Set(['PENDING_VALIDATION', 'En attente', 'EN_ATTENTE', 'PENDING', 'En Attente', 'En attente validation']);
+      const pendingValidationCount = useStrictEnrollments
+        ? activeStudents.filter((s: any) => pendingStatuses.has(s.status)).length +
+          activeYearEnrollments.filter((e: any) => pendingStatuses.has(e.status) && !activeStudents.some(s => s.id === e.student_id)).length
+        : (studentsRes.data || []).filter((s: any) => pendingStatuses.has(s.status)).length;
 
       let totalExpected = 0;
       let totalExpectedHTG = 0;
@@ -1313,11 +1395,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       });
 
       const validPayments = fetchedPayments.filter(p => 
-        !p.payment_method?.includes('EN ATTENTE') && 
-        !p.payment_method?.includes('REJETÉ') &&
-        p.status !== 'ANNULE' &&
-        p.status !== 'EN_ATTENTE' &&
-        p.moncash_status !== 'PENDING'
+        isPaymentCompleted(p) &&
+        !isWalletDeposit(p)
       );
 
       const validSupplies = suppliesRes.data?.filter(s => 
@@ -1424,48 +1503,101 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       const collectedUSD = collectedTuitionUSD + collectedSuppliesUSD;
       const totalExpenses = expensesRes.data?.reduce((acc, e) => acc + Number(e.amount_htg_equivalent || e.amount || 0), 0) || 0;
       
-      const breakdownDetails: any[] = [];
-      const totalPayroll = staffRes.data?.reduce((acc, s) => {
-        // Enforce status checking - only active staff members
-        if (s.status && s.status !== 'Actif') return acc;
+      const allSchoolAssignments = assignmentsRes.data || [];
+      const activeAssignments = allSchoolAssignments.filter((a: any) =>
+        a.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !a.academic_year_id)
+      );
+      const activeAssignmentIds = new Set(activeAssignments.map((a: any) => a.id).filter(Boolean));
+      const activeAssignedStaffIds = new Set(activeAssignments.map((a: any) => a.staff_id).filter(Boolean));
+      const otherYearAssignmentIds = new Set(
+        allSchoolAssignments
+          .filter((a: any) => a.academic_year_id && a.academic_year_id !== activeYear.id)
+          .map((a: any) => a.id)
+          .filter(Boolean)
+      );
+      const otherYearAssignedStaffIds = new Set(
+        allSchoolAssignments
+          .filter((a: any) => a.academic_year_id && a.academic_year_id !== activeYear.id)
+          .map((a: any) => a.staff_id)
+          .filter(Boolean)
+      );
+      const staffIdsWithTargetSlips = new Set<string>(
+        (targetSlipsRes?.data || []).map((sl: any) => sl.staff_id).filter(Boolean)
+      );
 
-        const isTeacher = s.role?.toLowerCase().includes('prof') || s.role?.toLowerCase().includes('enseignant') || s.role?.toLowerCase().includes('teacher');
-        const memberAssignments = assignmentsRes.data?.filter((a: any) => a.staff_id === s.id) || [];
-        
-        // Dynamic reintegration check: if a teacher has no assignments for this year, they are excluded from the projection
-        if (isTeacher && memberAssignments.length === 0) {
+      const breakdownDetails: any[] = [];
+      const pendingReconduction: any[] = [];
+      const totalPayroll = staffRes.data?.reduce((acc, s) => {
+        const memberAssignments = activeAssignments.filter((a: any) => a.staff_id === s.id);
+        const evaluated = evaluateStaffForAcademicYear({
+          member: s,
+          memberTargetAssignments: memberAssignments,
+          hadOtherYearCourses: otherYearAssignedStaffIds.has(s.id),
+          targetYear: activeYear,
+          yearScope,
+          renewalState,
+          staffIdsWithTargetSlips,
+          schoolId: user.school_id,
+        });
+
+        if (!evaluated.eligibleForPayroll) {
+          if (evaluated.awaitingReconduction) {
+            const prevAssignments = allSchoolAssignments.filter(
+              (a: any) => a.staff_id === s.id && a.academic_year_id && a.academic_year_id !== activeYear.id
+            );
+            const val = Number(s.amount) || 0;
+            const prevFixed = s.pay_type === 'Fixe' ? val : 0;
+            const prevTeaching = prevAssignments.reduce((sum: number, a: any) => {
+              const rate = Number(a.hourly_rate) || (s.pay_type === 'Horaire' ? val : 0);
+              return sum + Number(a.duration_hours || 0) * rate * 4;
+            }, 0);
+            pendingReconduction.push({
+              id: s.id,
+              name: `${s.first_name || ''} ${s.last_name || ''}`.trim(),
+              role: s.role || 'Personnel',
+              contract_type: s.contract_type,
+              pay_type: s.pay_type,
+              isPermanent: evaluated.isPermanent,
+              reason: evaluated.reason,
+              sourceAssignmentsCount: prevAssignments.length,
+              previousEstimatedSalary: prevFixed + prevTeaching,
+            });
+          }
           return acc;
         }
 
-        const val = Number(s.amount) || 0;
-        const fixedSalary = s.pay_type === 'Fixe' ? val : 0; // Seuls les 'Fixe' ont un salaire de base mensuel
-        
-        const teachingSalary = memberAssignments.reduce((sum: number, a: any) => {
-          const rate = Number(a.hourly_rate) || (s.pay_type === 'Horaire' ? (Number(s.amount) || 0) : 0);
-          return sum + (Number(a.duration_hours || 0) * rate * 4);
-        }, 0);
-        
-        const total = fixedSalary + teachingSalary;
-        if (total > 0) {
+        if (evaluated.totalSalary > 0) {
           breakdownDetails.push({
             id: s.id,
             name: `${s.first_name || ''} ${s.last_name || ''}`.trim(),
             role: s.role || 'Personnel',
+            contract_type: s.contract_type,
             pay_type: s.pay_type,
-            baseSalary: fixedSalary,
-            teachingSalary: teachingSalary,
-            assignmentsCount: memberAssignments.length,
-            total: total
+            isPermanent: evaluated.isPermanent,
+            baseSalary: evaluated.baseSalary,
+            teachingSalary: evaluated.teachingSalary,
+            assignmentsCount: evaluated.assignmentsCount,
+            weeklyHours: evaluated.weeklyHours,
+            total: evaluated.totalSalary,
           });
         }
-        
-        return acc + fixedSalary + teachingSalary;
+
+        return acc + evaluated.totalSalary;
       }, 0) || 0;
 
       setPayrollBreakdown(breakdownDetails);
+      setPendingReconductionList(pendingReconduction);
 
       const todayStr = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD in local time
-      const todayEnrollments = studentsRes.data?.filter(s => s.created_at?.startsWith(todayStr) || new Date(s.created_at).toLocaleDateString('en-CA') === todayStr).length || 0;
+      const todayEnrollments = useStrictEnrollments
+        ? activeYearEnrollments.filter((e: any) => {
+            if (!activeStudentIds.has(e.student_id)) return false;
+            const studentObj = studentsRes.data?.find(s => s.id === e.student_id);
+            const dateStr = e.created_at || (yearScope.isInitialOrSoleYear ? studentObj?.created_at : null);
+            if (!dateStr) return false;
+            return dateStr.startsWith(todayStr) || new Date(dateStr).toLocaleDateString('en-CA') === todayStr;
+          }).length
+        : (studentsRes.data?.filter(s => s.created_at?.startsWith(todayStr) || new Date(s.created_at).toLocaleDateString('en-CA') === todayStr).length || 0);
       
       const todayPayments = validPayments.filter(p => p.created_at?.startsWith(todayStr) || new Date(p.created_at).toLocaleDateString('en-CA') === todayStr);
       const todaySupplies = validSupplies.filter(s => s.created_at?.startsWith(todayStr) || new Date(s.created_at).toLocaleDateString('en-CA') === todayStr);
@@ -1523,7 +1655,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         expenses: totalExpenses,
         preInscriptions: preInscriptionsCount,
         pendingValidation: pendingValidationCount,
-        totalStudents: studentsRes.data?.length || 0,
+        totalStudents: useStrictEnrollments ? activeStudents.length : (studentsRes.data?.length || 0),
         totalClasses: classesRes.count || 0,
         totalStaff: staffRes.data?.length || 0,
         todayEnrollments,
@@ -1554,15 +1686,20 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           .maybeSingle();
 
         if (staffData) {
-          const { data: assignments } = await supabase
+          let teacherAssignQuery = supabase
             .from('staff_assignments')
             .select('*')
             .eq('staff_id', staffData.id)
             .eq('school_id', user.school_id);
+          teacherAssignQuery = yearScope.allowUntaggedLegacy
+            ? teacherAssignQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
+            : teacherAssignQuery.eq('academic_year_id', activeYear.id);
+
+          const { data: assignments } = await teacherAssignQuery;
 
           const uniqueClasses = Array.from(new Set(assignments?.map(a => a.class_name) || []));
           
-          // Fetch student count for these classes
+          // Fetch student count for these classes scoped to the target academic year
           let totalStudentsForTeacher = 0;
           if (uniqueClasses.length > 0) {
             const { data: classData } = await supabase
@@ -1572,11 +1709,18 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               .eq('school_id', user.school_id);
             
             if (classData && classData.length > 0) {
-              const { count } = await supabase
-                .from('students')
-                .select('*', { count: 'exact', head: true })
-                .in('class_id', classData.map(c => c.id));
-              totalStudentsForTeacher = count || 0;
+              const targetClassIdSet = new Set(classData.map(c => c.id));
+              if (useStrictEnrollments) {
+                totalStudentsForTeacher = activeYearEnrollments.filter(e =>
+                  activeStudentIds.has(e.student_id) && targetClassIdSet.has(e.class_id)
+                ).length;
+              } else {
+                const { count } = await supabase
+                  .from('students')
+                  .select('*', { count: 'exact', head: true })
+                  .in('class_id', classData.map(c => c.id));
+                totalStudentsForTeacher = count || 0;
+              }
             }
           }
 
@@ -1758,18 +1902,20 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
           const enrichedChildren = children.map(child => {
             const formatted = formatStudentName(child.last_name, child.first_name);
-            const childPayments = validPayments.filter(p => p.student_id === child.id);
+            const childPayments = validPayments.filter(p => p.student_id === child.id && !isWalletDeposit(p));
             const activeYearPayments = activeYear?.id 
-              ? childPayments.filter(p => !p.academic_year_id || p.academic_year_id === activeYear.id)
+              ? childPayments.filter(p => p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id))
               : childPayments;
 
             const childPaid = activeYearPayments.reduce((acc, p) => 
               acc + Number(p.amount_htg_equivalent || p.amount || 0), 0
             );
 
-            const plan = plansMap.get(child.class_id);
+            const isChildEnrolledInYear = !useStrictEnrollments || activeStudentIds.has(child.id);
+            const childClassId = studentActiveClassMap.get(child.id) || (yearScope.isInitialOrSoleYear ? child.class_id : null);
+            const plan = isChildEnrolledInYear && childClassId ? plansMap.get(childClassId) : null;
             let expected = 0;
-            if (plan) {
+            if (plan && isChildEnrolledInYear) {
               const enrollments = studentEnrollments.get(child.id) || [];
               const isReturning = enrollments.some(yearId => yearId !== activeYear?.id);
               const applicableFee = isReturning ? Number(plan.reenrollment_fee || 0) : Number(plan.inscription_fee || 0);
@@ -1777,7 +1923,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               const miscFee = plan.is_misc_mandatory ? (Number(plan.misc_fee_htg || 0) + (Number(plan.misc_fee_usd || 0) * currentExchangeRate)) : 0;
               const campaignsFee = campaignsExpectedByStudent[child.id] || 0;
 
-              expected = (applicableFee + tuitionFee + miscFee + campaignsFee) - Number(child.discount_amount || 0);
+              expected = Math.max(0, (applicableFee + tuitionFee + miscFee + campaignsFee) - Number(child.discount_amount || 0));
             }
 
             const due = Math.max(0, expected - childPaid);
@@ -1816,33 +1962,92 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
       }
 
-      // Director/Accountant/Secretary specific data
+      // Director/Accountant/Secretary specific data (strictly scoped to selected academic year window)
       if (user.role === UserRole.DIRECTOR || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.SUPER_ADMIN || user.is_super_admin || user.role === UserRole.ACCOUNTANT || user.role === UserRole.SECRETARY) {
         const today = new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
-        let effectiveDate = today;
-        let { data: attendance } = await supabase
+        let effectiveDate: string | null = null;
+        let attendance: any[] = [];
+
+        const isTodayWithinYearScope =
+          Boolean(isTargetActiveSession) &&
+          (!yearScope.attendanceStartDate || today >= yearScope.attendanceStartDate) &&
+          (!yearScope.attendanceEndDate || today <= yearScope.attendanceEndDate);
+
+        let attFetchQuery = supabase
           .from('staff_attendances')
-          .select('status, staff_id, date')
-          .eq('date', today)
+          .select('status, staff_id, date, assignment_id, created_at')
           .eq('school_id', user.school_id);
 
-        if (!attendance || attendance.length === 0) {
-          const { data: latestRecord } = await supabase
-            .from('staff_attendances')
-            .select('date')
-            .eq('school_id', user.school_id)
-            .order('date', { ascending: false })
-            .limit(1);
-          if (latestRecord && latestRecord.length > 0 && latestRecord[0]?.date) {
-            effectiveDate = latestRecord[0].date;
-            const { data: latestAttendance } = await supabase
-              .from('staff_attendances')
-              .select('status, staff_id, date')
-              .eq('date', effectiveDate)
-              .eq('school_id', user.school_id);
-            if (latestAttendance && latestAttendance.length > 0) {
-              attendance = latestAttendance;
+        if (yearScope.attendanceStartDate) {
+          attFetchQuery = attFetchQuery.gte('date', yearScope.attendanceStartDate);
+        }
+        if (yearScope.attendanceEndDate) {
+          attFetchQuery = attFetchQuery.lte('date', yearScope.attendanceEndDate);
+        }
+
+        const { data: rawAttRows } = await attFetchQuery
+          .order('date', { ascending: false })
+          .limit(300);
+
+        const activeCampusStaffIds = currentCampusId && staffRes.data
+          ? new Set(staffRes.data.map((s: any) => s.id))
+          : null;
+
+        const yearActivatedAtMs = getAcademicYearActivatedAt(user.school_id, activeYear.id);
+        const minGeneralCreatedAtMs = Math.max(
+          yearScope.targetCreatedAtMs ? (yearScope.targetCreatedAtMs - 5000) : 0,
+          yearActivatedAtMs ? (yearActivatedAtMs - 5000) : 0
+        );
+
+        const datesWithOtherYearCourseAtt = new Set<string>();
+        const datesWithActiveYearCourseAtt = new Set<string>();
+        (rawAttRows || []).forEach((att: any) => {
+          if (!att?.date || !att?.assignment_id) return;
+          if (otherYearAssignmentIds.has(att.assignment_id)) {
+            datesWithOtherYearCourseAtt.add(att.date);
+          } else if (activeAssignmentIds.has(att.assignment_id)) {
+            datesWithActiveYearCourseAtt.add(att.date);
+          }
+        });
+
+        const scopedAttRows = (rawAttRows || []).filter((att: any) => {
+          if (!att?.date) return false;
+          if (yearScope.attendanceStartDate && att.date < yearScope.attendanceStartDate) return false;
+          if (yearScope.attendanceEndDate && att.date > yearScope.attendanceEndDate) return false;
+          if (activeCampusStaffIds && !activeCampusStaffIds.has(att.staff_id)) return false;
+
+          if (att.assignment_id) {
+            if (otherYearAssignmentIds.has(att.assignment_id)) return false;
+            if (!yearScope.allowUntaggedLegacy && !activeAssignmentIds.has(att.assignment_id)) return false;
+            return true;
+          }
+
+          // General attendance (assignment_id is null)
+          if (!yearScope.isInitialOrSoleYear) {
+            // StaffAttendanceView only enables check-ins for staff with assignments in the active year
+            if (activeAssignments.length === 0) return false;
+            if (!activeAssignedStaffIds.has(att.staff_id)) return false;
+            if (minGeneralCreatedAtMs > 0 && att.created_at) {
+              const attCreatedMs = new Date(att.created_at).getTime();
+              if (!isNaN(attCreatedMs) && attCreatedMs < minGeneralCreatedAtMs) return false;
             }
+            if (datesWithOtherYearCourseAtt.has(att.date) && !datesWithActiveYearCourseAtt.has(att.date)) {
+              return false;
+            }
+          }
+          return true;
+        });
+
+        if (scopedAttRows.length > 0) {
+          const todayScoped = isTodayWithinYearScope
+            ? scopedAttRows.filter((a: any) => a.date === today)
+            : [];
+          if (todayScoped.length > 0) {
+            effectiveDate = today;
+            attendance = todayScoped;
+          } else {
+            effectiveDate = scopedAttRows[0].date;
+            attendance = scopedAttRows.filter((a: any) => a.date === effectiveDate);
           }
         }
 
@@ -1873,16 +2078,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             };
           });
 
-        let campusAttendance = attendance || [];
-        if (currentCampusId && staffRes.data) {
-          const activeStaffIds = new Set(staffRes.data.map(s => s.id));
-          campusAttendance = campusAttendance.filter(a => activeStaffIds.has(a.staff_id));
-        }
-
         computedDirectorStats = {
-          presentStaff: campusAttendance?.filter(a => a.status === 'Présent').length || 0,
-          absentStaff: campusAttendance?.filter(a => a.status === 'Absent').length || 0,
-          lateStaff: campusAttendance?.filter(a => a.status === 'Retard').length || 0,
+          presentStaff: attendance.filter(a => a.status === 'Présent').length || 0,
+          absentStaff: attendance.filter(a => a.status === 'Absent').length || 0,
+          lateStaff: attendance.filter(a => a.status === 'Retard').length || 0,
           attendanceDate: effectiveDate,
           recentPayments: recentPayments
         };
@@ -1915,15 +2114,16 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         fullClassesData?.forEach(c => classesMapNames.set(c.id, c.name));
 
         const studentClassMap = new Map();
-        // Priority to active enrollment class
+        // Priority to active enrollment class; only fall back to student.class_id in legacy single-year schools
         enrollmentsRes.data?.filter(e => e.academic_year_id === activeYear.id).forEach(e => studentClassMap.set(e.student_id, e.class_id));
-        // Fallback to student record class
-        studentsRes.data?.forEach(s => {
-          if (!studentClassMap.has(s.id)) studentClassMap.set(s.id, s.class_id);
-        });
+        if (!useStrictEnrollments) {
+          studentsRes.data?.forEach(s => {
+            if (!studentClassMap.has(s.id)) studentClassMap.set(s.id, s.class_id);
+          });
+        }
 
         validPayments.forEach(p => {
-          const classId = studentClassMap.get(p.student_id);
+          const classId = studentClassMap.get(p.student_id) || (yearScope.isInitialOrSoleYear ? studentsRes.data?.find(s => s.id === p.student_id)?.class_id : null);
           if (classId) {
             const className = classesMapNames.get(classId) || 'Inconnu';
             byClass[className] = (byClass[className] || 0) + Number(p.amount_htg_equivalent || p.amount || 0);
@@ -1946,6 +2146,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         academicYears: allYears || undefined,
         activeYearLabel: activeYear.label,
         stats: computedStats,
+        payrollBreakdown: breakdownDetails,
+        pendingReconductionList: pendingReconduction,
         directorStats: computedDirectorStats,
         teacherStats: computedTeacherStats,
         studentStats: computedStudentStats,
@@ -1962,7 +2164,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       try {
         const serialized = JSON.stringify(persistentPayload);
         localStorage.setItem(cacheKey, serialized);
-        localStorage.setItem(defaultCacheKey, serialized);
+        if (isTargetActiveSession) {
+          localStorage.setItem(defaultCacheKey, serialized);
+        }
         localStorage.setItem(`${cachePrefix}_${user.school_id}_${activeYear.id}_${currentCampusId || 'all'}_${user.role}${cacheUserSuffix}`, serialized);
         sessionStorage.setItem(legacyCacheKey, serialized);
       } catch (e) {}
@@ -2016,17 +2220,30 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     fetchDashboardStats();
   }, [fetchDashboardStats]);
 
-  // Listen to explicit retry triggers (from skeletons) and automatic online recovery
+  // Listen to explicit retry triggers (from skeletons), academic year rollovers, and automatic online recovery
   useEffect(() => {
     const handleRetryView = () => fetchDashboardStats(true);
     const handleOnlineRecover = () => fetchDashboardStats(true);
+    const handleAcademicYearUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user.school_id && detail.schoolId !== user.school_id) return;
+      academicYearsRef.current = [];
+      autoResolvedYearIdRef.current = null;
+      if (detail?.activeYearId && detail.activeYearId !== selectedYearId) {
+        setSelectedYearId(detail.activeYearId);
+      } else {
+        fetchDashboardStats(true);
+      }
+    };
     window.addEventListener('edunova_retry_active_view', handleRetryView);
     window.addEventListener('online', handleOnlineRecover);
+    window.addEventListener('edunova_academic_year_updated', handleAcademicYearUpdated);
     return () => {
       window.removeEventListener('edunova_retry_active_view', handleRetryView);
       window.removeEventListener('online', handleOnlineRecover);
+      window.removeEventListener('edunova_academic_year_updated', handleAcademicYearUpdated);
     };
-  }, [fetchDashboardStats]);
+  }, [fetchDashboardStats, user.school_id]);
 
   // Real-time synchronization for dashboard statistics
   useEffect(() => {
@@ -2836,88 +3053,195 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <span className="text-[10px] sm:text-[11px] min-[1920px]:text-xs font-bold text-rose-600 bg-rose-50 px-2 sm:px-2.5 min-[1920px]:px-3 py-0.5 sm:py-1 rounded-xl border border-rose-100/60 group-hover:bg-rose-100 transition-colors flex items-center gap-1 shrink-0 whitespace-nowrap">
                   Voir détails <ChevronRight size={11} className="group-hover:translate-x-0.5 transition-transform shrink-0 min-[1920px]:w-3.5 min-[1920px]:h-3.5" />
                 </span>
-                <span className="text-[8.5px] sm:text-[9.5px] min-[1920px]:text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0 whitespace-nowrap">Payroll actif</span>
+                {pendingReconductionList.length > 0 ? (
+                  <span className="text-[8.5px] sm:text-[9.5px] min-[1920px]:text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/70 shrink-0 whitespace-nowrap">
+                    {pendingReconductionList.length} à reconduire
+                  </span>
+                ) : (
+                  <span className="text-[8.5px] sm:text-[9.5px] min-[1920px]:text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0 whitespace-nowrap">Payroll actif</span>
+                )}
               </div>
             </div>
           </div>
 
           {/* Payroll Breakdown Modal */}
-          {isPayrollModalOpen && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4" onClick={() => setIsPayrollModalOpen(false)}>
-              <motion.div 
-                initial={{ opacity: 0, scale: 0.95, y: 15 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-100"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="p-4 sm:p-6 border-b border-slate-100 flex items-start sm:items-center justify-between bg-gradient-to-r from-rose-500/5 to-rose-600/0 gap-4 shrink-0">
-                  <div className="flex items-center gap-2.5 sm:gap-3">
-                    <div className="p-2 sm:p-2.5 bg-rose-50 text-rose-600 rounded-lg sm:rounded-xl shrink-0">
-                      <TrendingDown className="w-4 h-4 sm:w-5 sm:h-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm sm:text-base font-black text-slate-800 uppercase tracking-wide leading-tight mb-0.5">Masse Salariale</h3>
-                      <p className="text-[10px] sm:text-xs text-slate-500 font-medium leading-snug">Détail des charges pour l'annexe sélectionnée</p>
-                    </div>
-                  </div>
-                  <button 
-                    onClick={() => setIsPayrollModalOpen(false)}
-                    className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 transition-colors shrink-0 -mt-1 sm:mt-0"
-                  >
-                    <X className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </button>
-                </div>
-                
-                <div className="p-4 sm:p-6 flex-1 overflow-y-auto space-y-3 sm:space-y-4">
-                  {payrollBreakdown.length > 0 ? (
-                    <div className="space-y-3">
-                      {payrollBreakdown.map((member, idx) => (
-                        <div key={idx} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl flex flex-col gap-2.5">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <p className="text-sm font-bold text-slate-800">{member.name}</p>
-                              <p className="text-[11px] text-slate-400 font-bold uppercase tracking-wider">{member.role}</p>
-                            </div>
-                            <span className="text-sm font-black text-slate-900 whitespace-nowrap">{member.total.toLocaleString()} HTG</span>
-                          </div>
-                          
-                          <div className="border-t border-slate-200/60 pt-2 flex flex-col gap-1 text-[11px] text-slate-500 font-medium">
-                            {member.baseSalary > 0 && (
-                              <div className="flex justify-between">
-                                <span>Salaire de base ({member.pay_type}) :</span>
-                                <span className="font-semibold text-slate-700">{member.baseSalary.toLocaleString()} HTG</span>
-                              </div>
-                            )}
-                            {member.teachingSalary > 0 && (
-                              <div className="flex justify-between">
-                                <span>Cours / Enseignement ({member.assignmentsCount} classe{member.assignmentsCount > 1 ? 's' : ''}) :</span>
-                                <span className="font-semibold text-slate-700">{member.teachingSalary.toLocaleString()} HTG</span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-center py-8 sm:py-12 space-y-3">
-                      <div className="w-10 h-10 sm:w-12 sm:h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto text-slate-400">
-                        <Users className="w-5 h-5 sm:w-6 sm:h-6" />
+          {isPayrollModalOpen && (() => {
+            const permanentMembers = payrollBreakdown.filter((m) => m.isPermanent);
+            const nonPermanentMembers = payrollBreakdown.filter((m) => !m.isPermanent);
+            const permanentTotal = permanentMembers.reduce((sum, m) => sum + Number(m.total || 0), 0);
+            const nonPermanentTotal = nonPermanentMembers.reduce((sum, m) => sum + Number(m.total || 0), 0);
+
+            return (
+              <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4" onClick={() => setIsPayrollModalOpen(false)}>
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95, y: 15 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-100"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="p-4 sm:p-6 border-b border-slate-100 flex items-start sm:items-center justify-between bg-gradient-to-r from-rose-500/5 to-rose-600/0 gap-4 shrink-0">
+                    <div className="flex items-center gap-2.5 sm:gap-3">
+                      <div className="p-2 sm:p-2.5 bg-rose-50 text-rose-600 rounded-lg sm:rounded-xl shrink-0">
+                        <TrendingDown className="w-4 h-4 sm:w-5 sm:h-5" />
                       </div>
                       <div>
-                        <p className="text-sm font-bold text-slate-700">Aucun personnel rémunéré</p>
-                        <p className="text-[10px] sm:text-xs text-slate-400 mt-1 px-4">Il n'y a pas d'employés actifs avec un salaire fixe ou des heures de cours assignées pour cette annexe.</p>
+                        <h3 className="text-sm sm:text-base font-black text-slate-800 uppercase tracking-wide leading-tight mb-0.5">Masse Salariale</h3>
+                        <p className="text-[10px] sm:text-xs text-slate-500 font-medium leading-snug">
+                          Projection mensuelle • Année {schoolInfo.activeYearName || activeAcademicYear?.label || 'en cours'}
+                        </p>
                       </div>
                     </div>
-                  )}
-                </div>
-                
-                <div className="p-4 sm:p-6 border-t border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
-                  <span className="text-[10px] sm:text-xs font-black text-slate-400 uppercase tracking-wider">Total estimé</span>
-                  <span className="text-base sm:text-lg font-black text-rose-600">{stats.payroll.toLocaleString()} HTG</span>
-                </div>
-              </motion.div>
-            </div>
-          )}
+                    <button
+                      onClick={() => setIsPayrollModalOpen(false)}
+                      className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 transition-colors shrink-0 -mt-1 sm:mt-0"
+                    >
+                      <X className="w-4 h-4 sm:w-5 sm:h-5" />
+                    </button>
+                  </div>
+
+                  {/* Permanent vs Non-Permanent Summary */}
+                  <div className="px-4 sm:px-6 pt-4 pb-2 grid grid-cols-2 gap-2.5 shrink-0">
+                    <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Permanents</span>
+                        <span className="text-[10px] font-black text-emerald-800 bg-white px-2 py-0.5 rounded-full border border-emerald-200">
+                          {permanentMembers.length}
+                        </span>
+                      </div>
+                      <p className="text-sm font-black text-slate-900 tabular-nums">{permanentTotal.toLocaleString()} HTG</p>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200/70">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-800">Non-Permanents</span>
+                        <span className="text-[10px] font-black text-amber-800 bg-white px-2 py-0.5 rounded-full border border-amber-200">
+                          {nonPermanentMembers.length}
+                        </span>
+                      </div>
+                      <p className="text-sm font-black text-slate-900 tabular-nums">{nonPermanentTotal.toLocaleString()} HTG</p>
+                    </div>
+                  </div>
+
+                  <div className="p-4 sm:p-6 pt-2 flex-1 overflow-y-auto space-y-3 sm:space-y-4">
+                    {payrollBreakdown.length > 0 ? (
+                      <div className="space-y-3">
+                        {payrollBreakdown.map((member, idx) => {
+                          const cInfo = getContractDisplayInfo(member);
+                          return (
+                            <div key={member.id || idx} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl flex flex-col gap-2.5">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <p className="text-sm font-bold text-slate-800">{member.name}</p>
+                                    <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold ${cInfo.badgeClass}`}>
+                                      {cInfo.shortLabel}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">{member.role}</p>
+                                </div>
+                                <span className="text-sm font-black text-slate-900 whitespace-nowrap tabular-nums">{member.total.toLocaleString()} HTG</span>
+                              </div>
+
+                              <div className="border-t border-slate-200/60 pt-2 flex flex-col gap-1 text-[11px] text-slate-500 font-medium">
+                                {member.baseSalary > 0 && (
+                                  <div className="flex justify-between">
+                                    <span>Salaire de base ({member.pay_type}) :</span>
+                                    <span className="font-semibold text-slate-700">{member.baseSalary.toLocaleString()} HTG</span>
+                                  </div>
+                                )}
+                                {member.teachingSalary > 0 && (
+                                  <div className="flex justify-between">
+                                    <span>Cours / Enseignement ({member.assignmentsCount} créneau{member.assignmentsCount > 1 ? 'x' : ''}) :</span>
+                                    <span className="font-semibold text-slate-700">{member.teachingSalary.toLocaleString()} HTG</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-center py-6 sm:py-8 space-y-2.5">
+                        <div className="w-10 h-10 sm:w-12 sm:h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto text-slate-400">
+                          <Users className="w-5 h-5 sm:w-6 sm:h-6" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-slate-700">Aucune charge salariale engagée pour cette session</p>
+                          <p className="text-[11px] sm:text-xs text-slate-400 mt-1 px-4">
+                            {pendingReconductionList.length > 0
+                              ? 'Les enseignants et contractuels de l’année précédente sont en attente de reconduction.'
+                              : 'Aucun employé actif avec salaire fixe engagé ou cours assignés pour cette année académique.'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pending Reconduction Section */}
+                    {pendingReconductionList.length > 0 && (
+                      <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-black text-amber-900 uppercase tracking-wide flex items-center gap-1.5">
+                              <AlertTriangle size={14} className="text-amber-600 shrink-0" />
+                              En attente de reconduction ({pendingReconductionList.length})
+                            </p>
+                            <p className="text-[11px] text-amber-800/90 mt-0.5">
+                              Exclus du budget mensuel tant que leurs cours ou contrats annuels ne sont pas reconduits.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                          {pendingReconductionList.slice(0, 8).map((p) => {
+                            const cInfo = getContractDisplayInfo(p);
+                            return (
+                              <div key={p.id} className="flex items-center justify-between gap-2 text-xs bg-white/80 px-2.5 py-1.5 rounded-xl border border-amber-200/60">
+                                <div className="min-w-0 flex items-center gap-2">
+                                  <span className="font-bold text-slate-800 truncate">{p.name}</span>
+                                  <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${cInfo.badgeClass}`}>
+                                    {p.isPermanent ? 'Permanent' : 'Non-Permanent'}
+                                  </span>
+                                </div>
+                                <span className="text-[10px] font-semibold text-amber-800 shrink-0">
+                                  {p.sourceAssignmentsCount > 0
+                                    ? `${p.sourceAssignmentsCount} cours à reconduire`
+                                    : 'Contrat à renouveler'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                          {pendingReconductionList.length > 8 && (
+                            <p className="text-[11px] font-bold text-amber-800 text-center pt-1">
+                              + {pendingReconductionList.length - 8} autre(s) membre(s)
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 sm:p-5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                    <div>
+                      <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Total estimé ({schoolInfo.activeYearName || 'Session'})</span>
+                      <span className="text-base sm:text-lg font-black text-rose-600 tabular-nums">{stats.payroll.toLocaleString()} HTG</span>
+                    </div>
+                    {canAccessShortcuts && academicYears.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPayrollModalOpen(false);
+                          setIsReconductionModalOpen(true);
+                        }}
+                        className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-md shadow-indigo-500/20 transition-all"
+                      >
+                        <RefreshCcw size={14} />
+                        Reconduire Personnel & Cours
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              </div>
+            );
+          })()}
 
           {/* Card 4: Paiements & Activité du Jour */}
           <div className="bg-white rounded-3xl p-4 sm:p-4.5 xl:p-4 2xl:p-5 min-[1920px]:p-6 shadow-sm border border-slate-100 hover:border-slate-200/80 hover:shadow-md transition-all duration-300 flex flex-col justify-between min-w-0">
@@ -2978,7 +3302,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </div>
                     </div>
                     <span className="text-[9px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200/60 px-2 py-0.5 rounded-full shrink-0">
-                      {directorStats.attendanceDate === new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0] ? "Aujourd'hui" : `Pointage (${directorStats.attendanceDate ? new Date(directorStats.attendanceDate + 'T00:00:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) : 'Récent'})`}
+                      {directorStats.attendanceDate === new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0]
+                        ? "Aujourd'hui"
+                        : directorStats.attendanceDate
+                          ? `Pointage (${new Date(directorStats.attendanceDate + 'T00:00:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })})`
+                          : "Aucun pointage"}
                     </span>
                   </div>
 
@@ -4294,6 +4622,16 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               }));
             }
           }}
+        />
+      )}
+      {/* Modal de reconduction annuelle du personnel et des cours */}
+      {isReconductionModalOpen && (
+        <StaffReconductionModal
+          isOpen={isReconductionModalOpen}
+          onClose={() => setIsReconductionModalOpen(false)}
+          user={user}
+          initialTargetYearId={selectedYearId || activeAcademicYear?.id}
+          onSuccess={() => fetchDashboardStats(true)}
         />
       )}
       </div>
