@@ -254,16 +254,26 @@ export async function computeCertifiedStudentArrears({
 
     const excludedYearObj = excludeYearId ? yearsMap.get(excludeYearId) : null;
     const excludedStartYear = parseAcademicYearStart(excludedYearObj?.label);
+    const parseStartTs = (yr?: any) => {
+      if (!yr?.start_date) return 0;
+      const t = new Date(yr.start_date).getTime();
+      return Number.isFinite(t) ? t : 0;
+    };
+    const excludedStartTs = parseStartTs(excludedYearObj);
 
-    // Filtrer les inscriptions éligibles aux arriérés (PAST ou ACTIVE, jamais FUTURE, jamais excludeYearId)
+    // Filtrer les inscriptions éligibles aux arriérés (PAST ou ACTIVE, jamais FUTURE, jamais excludeYearId ni ultérieure)
     const auditableEnrollments = sortedEnrollments.filter((enr) => {
       if (excludeYearId && enr.academic_year_id === excludeYearId) return false;
       if (isFutureOrPrepYear(enr.academic_year)) return false;
 
-      // Si une année cible future est exclue (ex: 2026-2027), aucune session ultérieure ne peut être un arriéré
-      const enrStart = parseAcademicYearStart(enr.academic_year?.label);
-      if (excludeYearId && excludedStartYear > 0 && enrStart >= excludedStartYear) {
-        return false;
+      if (excludeYearId) {
+        const enrStart = parseAcademicYearStart(enr.academic_year?.label);
+        if (excludedStartYear > 0 && enrStart > 0) {
+          if (enrStart >= excludedStartYear) return false;
+        } else if (excludedStartTs > 0) {
+          const enrTs = parseStartTs(enr.academic_year);
+          if (enrTs >= excludedStartTs) return false;
+        }
       }
       return true;
     });

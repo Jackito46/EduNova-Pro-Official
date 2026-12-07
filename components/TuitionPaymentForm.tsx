@@ -44,7 +44,12 @@ import {
   QrCode
 } from 'lucide-react';
 import { StudentDossierAuditModal, SessionAuditDetail } from './StudentDossierAuditModal';
-import { SolvencyMemoBanner, computeSolvencyMemoVisibility } from './SolvencyMemoBanner';
+import {
+  SolvencyMemoBanner,
+  computeSolvencyMemoVisibility,
+  withFrenchDefiniteArticle,
+  withFrenchDemonstrative,
+} from './SolvencyMemoBanner';
 import { toast } from 'sonner';
 import { formatStudentName } from '../utils/formatters';
 import { supabase, clearNetworkFailureWindow, isEffectivelyOffline, isBrowserStrictlyOffline, isLocalDeploymentMode } from '../supabase';
@@ -948,12 +953,21 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         const m = String(lbl || '').match(/(\d{4})/);
         return m ? parseInt(m[1], 10) : 0;
       };
+      const parseStartTs = (yr?: any) => {
+        if (!yr?.start_date) return 0;
+        const t = new Date(yr.start_date).getTime();
+        return Number.isFinite(t) ? t : 0;
+      };
       const targetStartYr = parseStartYr(targetYearObjForPrior?.label);
+      const targetStartTs = parseStartTs(targetYearObjForPrior);
       const strictlyPriorEnrollments = (priorEnrollments || []).filter((e: any) => {
         if (e.academic_year?.status === 'FUTURE') return false;
+        if (e.academic_year_id === targetYearId) return false;
         const enrStart = parseStartYr(e.academic_year?.label);
         if (targetStartYr > 0 && enrStart > 0) return enrStart < targetStartYr;
-        return e.academic_year_id !== targetYearId;
+        const enrTs = parseStartTs(e.academic_year);
+        if (targetStartTs > 0 && enrTs > 0) return enrTs < targetStartTs;
+        return true;
       });
       const currentYearLabel = targetYearObjForPrior?.label || 'Session Active';
       const currentClassName = currentEnrollment?.class?.name || studentData.class?.name || (isEnrolledCurrent ? 'Classe assignée' : 'Non assignée (Régularisation)');
@@ -1082,7 +1096,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       // 2. Audit rigoureux et exhaustif de chaque session antérieure ou future
       const sessionAudits: SessionAuditDetail[] = [];
       let cumulativePastDebt = 0;
-      const targetYearObj = academicYears.find(y => y.id === targetYearId) || activeYear;
+      const targetYearObj = targetYearObjForPrior;
 
       // Préchargement groupé (Batch) pour éliminer le goulot d'étranglement des requêtes en boucle
       const priorClassIds = priorEnrollments.map((e: any) => e.class_id).filter(Boolean);
@@ -1113,19 +1127,23 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         const lvl = enr.class?.level || 'N/A';
         const enrYearStatus = enr.academic_year?.status;
 
-        // Détection formelle d'une session FUTURE (en préparation) vs session PASSÉE (archive)
+        // Détection formelle d'une session FUTURE (en préparation) ou ultérieure à la session ciblée vs session PASSÉE (archive)
         let isFutureSession = false;
         if (enrYearStatus === 'FUTURE') {
           isFutureSession = true;
-        } else if (targetYearObj?.label && enr.academic_year?.label) {
-          const parseStartYear = (lbl: string) => {
-            const m = String(lbl).match(/(\d{4})/);
-            return m ? parseInt(m[1], 10) : 0;
-          };
-          const targetStart = parseStartYear(targetYearObj.label);
-          const enrStart = parseStartYear(enr.academic_year.label);
-          if (targetStart > 0 && enrStart > targetStart) {
-            isFutureSession = true;
+        } else {
+          const targetStart = parseStartYr(targetYearObj?.label);
+          const enrStart = parseStartYr(enr.academic_year?.label);
+          if (targetStart > 0 && enrStart > 0) {
+            if (enrStart > targetStart) {
+              isFutureSession = true;
+            }
+          } else {
+            const targetTs = parseStartTs(targetYearObj);
+            const enrTs = parseStartTs(enr.academic_year);
+            if (targetTs > 0 && enrTs > targetTs) {
+              isFutureSession = true;
+            }
           }
         }
 
@@ -1236,7 +1254,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           totalDue: Math.round(sessionTotalDue),
           totalPaid: Math.round(sessionTotalPaid),
           remainingDebt: trueRemaining,
-          isSolvent: isFutureSession ? true : isSolvent
+          isSolvent: enrYearStatus === 'FUTURE' ? true : isSolvent
         });
       }
 
@@ -1308,7 +1326,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             .single(),
           supabase
             .from('enrollments')
-            .select('class_id, academic_year_id, tuition_discount, tuition_addition, class:classes(id, name, level, campus_id), academic_year:academic_years(id, label, status)')
+            .select('class_id, academic_year_id, tuition_discount, tuition_addition, class:classes(id, name, level, campus_id), academic_year:academic_years(id, label, status, start_date)')
             .eq('school_id', user.school_id)
             .eq('student_id', studentId),
           supabase
@@ -1670,16 +1688,25 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           const m = String(lbl || '').match(/(\d{4})/);
           return m ? parseInt(m[1], 10) : 0;
         };
+        const parseStartTs = (yr?: any) => {
+          if (!yr?.start_date) return 0;
+          const t = new Date(yr.start_date).getTime();
+          return Number.isFinite(t) ? t : 0;
+        };
         const targetYearObjForReturning =
           academicYears.find(y => y.id === yearId) ||
           allEnrollments.find((e: any) => e.academic_year_id === yearId)?.academic_year ||
           activeYear;
         const targetStartYr = parseStartYr(targetYearObjForReturning?.label);
+        const targetStartTs = parseStartTs(targetYearObjForReturning);
         const strictlyPriorEnrollments = (otherEnrollments || []).filter((e: any) => {
           if (e.academic_year?.status === 'FUTURE') return false;
+          if (e.academic_year_id === yearId) return false;
           const enrStart = parseStartYr(e.academic_year?.label);
           if (targetStartYr > 0 && enrStart > 0) return enrStart < targetStartYr;
-          return e.academic_year_id !== yearId;
+          const enrTs = parseStartTs(e.academic_year);
+          if (targetStartTs > 0 && enrTs > 0) return enrTs < targetStartTs;
+          return true;
         });
 
         // Filtrer les paiements pour cette session académique sans fuite inter-sessions :
@@ -3628,7 +3655,9 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                 Caisse & Perception
               </span>
             </div>
-            <p className="text-slate-500 text-[11px] mt-0.5">Encaissement des droits scolaires, régularisation tarifaire et audit de scolarité</p>
+            <p className="text-slate-500 text-[11px] mt-0.5">
+              Encaissement ({terminology.tuition}), régularisation tarifaire et audit financier
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2 w-full md:w-auto justify-end">
@@ -3661,48 +3690,60 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       )}
 
       {globalDebt > 0 && (
-        <div className="bg-gradient-to-r from-rose-50 via-white to-rose-50/50 border border-rose-200/90 p-3 sm:p-4 rounded-xl flex flex-col md:flex-row items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-2.5">
-             <div className="p-2 bg-rose-100 text-rose-600 rounded-lg border border-rose-200"><ShieldAlert size={18} /></div>
-             <div>
-               <div className="flex items-center gap-2">
-                 <h3 className="text-xs sm:text-sm font-black text-rose-950">Dette Globale Détectée</h3>
-                 <span className="px-1.5 py-0.2 bg-rose-200 text-rose-800 text-[9px] font-black uppercase tracking-wider rounded">Audit Antérieur</span>
-               </div>
-               <p className="text-xs text-rose-700 mt-0.5">L'{terminology.student.toLowerCase()} présente un reliquat total non apuré sur son historique académique.</p>
-             </div>
+        <div className="bg-rose-50/85 border border-rose-200/90 px-3.5 py-3 sm:px-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+            <div className="p-2 bg-white text-rose-600 rounded-xl border border-rose-200 shrink-0">
+              <ShieldAlert size={18} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-xs sm:text-sm font-black text-rose-950 leading-snug">
+                  Arriérés antérieurs détectés
+                </h3>
+                <span className="font-mono tabular-nums font-black text-xs sm:text-sm text-rose-700 shrink-0">
+                  · {globalDebt.toLocaleString()} HTG
+                </span>
+              </div>
+              <p className="text-xs text-rose-800/90 mt-0.5 leading-relaxed break-words">
+                {withFrenchDefiniteArticle(terminology.student, true)} conserve un reliquat non apuré sur{' '}
+                {(() => {
+                  const debtSessions = dossierAuditSessions.filter(s => !s.isCurrentSession && !s.isFutureSession && s.remainingDebt > 0);
+                  if (debtSessions.length > 0) {
+                    return debtSessions.map(s => `${s.academicYearLabel} (${s.remainingDebt.toLocaleString()} HTG)`).join(' · ');
+                  }
+                  return `son historique (${terminology.academicYears.toLowerCase()} antérieures)`;
+                })()}.
+              </p>
+            </div>
           </div>
-          <div className="bg-white px-4 py-2 rounded-xl border border-rose-200 text-center md:text-right shadow-2xs flex flex-col items-center md:items-end gap-1">
-             <p className="text-[9px] font-black text-rose-500 uppercase tracking-widest">Arriéré Total Cumulé</p>
-             <p className="text-lg sm:text-xl font-black text-rose-700 font-mono tracking-tight">{globalDebt.toLocaleString()} HTG</p>
-             <div className="flex items-center gap-2.5 flex-wrap justify-center md:justify-end mt-0.5">
-               {(() => {
-                 const firstDebtSession = dossierAuditSessions.find(s => !s.isCurrentSession && !s.isFutureSession && s.remainingDebt > 0);
-                 if (!firstDebtSession?.academicYearId) return null;
-                 return (
-                   <button
-                     type="button"
-                     onClick={() => handleSelectTargetYear(firstDebtSession.academicYearId)}
-                     className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                   >
-                     Régler {firstDebtSession.academicYearLabel}
-                   </button>
-                 );
-               })()}
-               <button
-                 type="button"
-                 onClick={() => setIsDossierModalOpen(true)}
-                 className="text-xs font-bold text-rose-600 hover:text-rose-800 flex items-center gap-1 cursor-pointer hover:underline"
-               >
-                 <FileText size={12} /> Réviser le dossier
-               </button>
-             </div>
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full md:w-auto justify-end shrink-0">
+            {(() => {
+              const firstDebtSession = dossierAuditSessions.find(s => !s.isCurrentSession && !s.isFutureSession && s.remainingDebt > 0);
+              if (!firstDebtSession?.academicYearId) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => handleSelectTargetYear(firstDebtSession.academicYearId)}
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer text-center leading-tight shadow-2xs"
+                >
+                  Régler {firstDebtSession.academicYearLabel}
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              onClick={() => setIsDossierModalOpen(true)}
+              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 bg-white hover:bg-rose-100/70 text-rose-800 border border-rose-300 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer text-center leading-tight transition-colors"
+            >
+              <FileText size={13} className="shrink-0" />
+              <span>Réviser le dossier</span>
+            </button>
           </div>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4">
-        <div className="lg:col-span-7 space-y-3 sm:space-y-3.5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start">
+        <div className="lg:col-span-7 min-w-0 space-y-3 sm:space-y-3.5">
           <div className="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-3.5 sm:p-4.5 space-y-3 sm:space-y-3.5">
             {loading ? (
               <div className="py-8">
@@ -3780,8 +3821,8 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-base sm:text-lg font-black text-slate-900 truncate">{selectedStudent.fullName || ''}</h4>
-                        <span className="px-1.5 py-0.2 bg-emerald-100/80 text-emerald-800 text-[9.5px] font-black rounded uppercase tracking-wider flex items-center gap-1 border border-emerald-200">
+                        <h4 className="text-base sm:text-lg font-black text-slate-900 leading-snug break-words">{selectedStudent.fullName || ''}</h4>
+                        <span className="px-1.5 py-0.2 bg-emerald-100/80 text-emerald-800 text-[9.5px] font-black rounded uppercase tracking-wider flex items-center gap-1 border border-emerald-200 shrink-0">
                           <CheckCircle2 size={10} /> Identifié
                         </span>
                       </div>
@@ -3801,7 +3842,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                       {selectedStudent.allEnrollments && selectedStudent.allEnrollments.length > 1 && (
                         <div className="mt-2.5 bg-white/90 border border-slate-200/90 rounded-xl px-2.5 py-2 flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 mr-1">
-                            Sessions inscrites :
+                            {terminology.academicYears} :
                           </span>
                           {selectedStudent.allEnrollments.map((enr: any) => {
                             const yrId = enr.academic_year_id;
@@ -3816,7 +3857,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                                 key={yrId}
                                 type="button"
                                 onClick={() => handleSelectTargetYear(yrId)}
-                                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                className={`max-w-full px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold border transition-all cursor-pointer flex flex-wrap items-center gap-1.5 text-left leading-tight ${
                                   isSelected
                                     ? 'bg-blue-600 text-white border-blue-700 shadow-2xs'
                                     : debtAmt > 0
@@ -3827,7 +3868,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                               >
                                 <span>{enr.academic_year?.label || 'Session'}</span>
                                 {enr.class?.name && (
-                                  <span className={`text-[9.5px] font-semibold ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                                  <span className={`text-[9.5px] font-semibold break-words ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
                                     • {enr.class.name}
                                   </span>
                                 )}
@@ -3842,7 +3883,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                                   </span>
                                 )}
                                 {debtAmt > 0 && (
-                                  <span className={`px-1.5 py-0.2 rounded font-mono text-[9px] font-black ${isSelected ? 'bg-rose-500 text-white' : 'bg-rose-600 text-white'}`}>
+                                  <span className={`px-1.5 py-0.2 rounded font-mono tabular-nums text-[9px] font-black ${isSelected ? 'bg-rose-500 text-white' : 'bg-rose-600 text-white'}`}>
                                     {debtAmt.toLocaleString()} G dû
                                   </span>
                                 )}
@@ -3858,18 +3899,18 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                           selectedStudent.otherEnrollments?.[0];
 
                         return (
-                          <div className="mt-2.5 bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-2xs">
-                            <div className="flex items-start gap-2">
+                          <div className="mt-2.5 bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2.5 rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shadow-2xs">
+                            <div className="flex items-start gap-2 min-w-0">
                               <AlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-600" />
-                              <div className="flex flex-col">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
-                                  {preferredOther ? 'Inscription Détectée dans une Autre Session' : "Régularisation d'Inscription"}
+                              <div className="flex flex-col min-w-0">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900 leading-snug">
+                                  {preferredOther ? `${terminology.enrollment} détectée dans une autre période` : `Régularisation · ${terminology.enrollment}`}
                                 </span>
-                                <span className="text-[11px] text-amber-800 mt-0.5">
+                                <span className="text-[11px] text-amber-800 mt-0.5 leading-snug break-words">
                                   {preferredOther ? (
-                                    <>Cet(te) {terminology.student.toLowerCase()} est formellement inscrit(e) pour la session <strong className="text-amber-950 font-bold">{preferredOther.academic_year?.label || 'Autre Session'}</strong>.</>
+                                    <>{withFrenchDemonstrative(terminology.student, true)} est formellement inscrit(e) pour <strong className="text-amber-950 font-bold">{preferredOther.academic_year?.label || terminology.academicYear}</strong>.</>
                                   ) : (
-                                    <>Ce(tte) {terminology.student.toLowerCase()} n'a pas d'inscription formelle pour cette session. L'encaissement est débloqué pour régulariser ses frais d'inscription.</>
+                                    <>{withFrenchDemonstrative(terminology.student, true)} n'a pas encore d'{terminology.enrollment.toLowerCase()} validée pour cette période. L'encaissement reste ouvert pour régulariser ses frais.</>
                                   )}
                                 </span>
                               </div>
@@ -3878,32 +3919,37 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                               <button
                                 type="button"
                                 onClick={() => handleSelectTargetYear(preferredOther.academic_year_id)}
-                                className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-all shadow-2xs shrink-0 self-end sm:self-center cursor-pointer flex items-center gap-1.5"
+                                className="w-full sm:w-auto px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-all shadow-2xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5 text-center leading-tight"
                               >
-                                <Sparkles size={12} />
-                                Basculer sur {preferredOther.academic_year?.label}
+                                <Sparkles size={12} className="shrink-0" />
+                                <span className="break-words">Basculer sur {preferredOther.academic_year?.label}</span>
                               </button>
                             )}
                           </div>
                         );
                       })()}
-                      <div className="mt-2.5 pt-2 border-t border-slate-200/60 flex items-center justify-between flex-wrap gap-2">
+                      <div className="mt-2.5 pt-2.5 border-t border-slate-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <SolvencyMemoBanner
                           visible={solvencyMemoVisibility.showCompactMemo}
                           variant="compact"
                           globalDebt={globalDebt}
                           currentSessionDebt={currentSessionNonFutureDebt}
-                          sessionLabel={currentSessionAudit?.academicYearLabel || targetAcademicYearObj?.label || 'Session'}
+                          sessionLabel={currentSessionAudit?.academicYearLabel || targetAcademicYearObj?.label || terminology.academicYear}
                           studentTerm={terminology.student}
+                          academicYearTerm={terminology.academicYear}
+                          enrollmentTerm={terminology.enrollment}
+                          pastArrearsSessionLabels={dossierAuditSessions
+                            .filter(s => !s.isCurrentSession && !s.isFutureSession && s.remainingDebt > 0)
+                            .map(s => s.academicYearLabel)}
                           onOpenDossierAudit={() => setIsDossierModalOpen(true)}
                         />
                         <button
                           type="button"
                           onClick={() => setIsDossierModalOpen(true)}
-                          className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer border border-blue-200 ml-auto"
+                          className="w-full sm:w-auto px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer border border-blue-200 sm:ml-auto text-center leading-tight"
                         >
-                          <FileText size={12} />
-                          Réviser tout son dossier en profondeur
+                          <FileText size={12} className="shrink-0" />
+                          <span>Réviser tout son dossier en profondeur</span>
                         </button>
                       </div>
                     </div>
@@ -3919,7 +3965,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
               <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={18} />
               <div>
                 <p className="text-amber-900 text-xs font-bold uppercase tracking-wider">Plan tarifaire introuvable</p>
-                <p className="text-amber-800 text-xs mt-1">Aucun plan tarifaire n'a été configuré pour l'option de ce(tte) {terminology.student.toLowerCase()} ({selectedStudent.classe}) pour la session sélectionnée. Veuillez configurer les tarifs dans l'administration.</p>
+                <p className="text-amber-800 text-xs mt-1">Aucun plan tarifaire n'a été configuré pour la {terminology.class.toLowerCase()} de {withFrenchDemonstrative(terminology.student)} ({selectedStudent.classe}) sur la période sélectionnée. Veuillez configurer les tarifs dans l'administration.</p>
               </div>
             </div>
           )}
@@ -4013,33 +4059,33 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                  </div>
                  
                  {feeType === 'SCOLARITE' && selectedStudent && (
-                   <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
-                     <span className="text-[10px] font-bold text-blue-500 uppercase tracking-wider">
-                       Bilan Session :
+                   <div className="mt-3 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                     <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider leading-snug break-words">
+                       Bilan {terminology.academicYear} :
                      </span>
-                     <span className={`text-xs font-black font-mono ${selectedStudent.totalRemaining > 0 ? 'text-blue-700' : 'text-emerald-600'}`}>
+                     <span className={`text-xs font-black font-mono tabular-nums shrink-0 ${selectedStudent.totalRemaining > 0 ? 'text-blue-700' : 'text-emerald-600'}`}>
                        {selectedStudent.totalRemaining.toLocaleString()} HTG
                      </span>
                    </div>
                  )}
 
                  {globalDebt > 0 && selectedStudent && feeType !== 'CREDIT_PORTEFEUILLE' && (
-                   <div className="mt-3 pt-1.5 border-t border-slate-100 flex items-center justify-between bg-rose-50/50 -mx-4 sm:-mx-5 px-4 sm:px-5 py-1">
-                     <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider">
+                   <div className="mt-2 pt-1.5 border-t border-rose-100 flex flex-wrap items-center justify-between gap-2 bg-rose-50/60 -mx-4 sm:-mx-5 px-4 sm:px-5 py-1.5">
+                     <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider leading-snug break-words">
                        Total + Arriérés :
                      </span>
-                     <span className="text-xs font-black font-mono text-rose-700">
+                     <span className="text-xs font-black font-mono tabular-nums text-rose-700 shrink-0">
                        {(selectedStudent.totalRemaining + globalDebt).toLocaleString()} HTG
                      </span>
                    </div>
                  )}
 
                  {selectedStudent && isWalletPaymentActive(schoolDetails || school) && (
-                   <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
-                     <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                   <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs gap-2">
+                     <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1 shrink-0">
                        <Wallet size={12} className="text-emerald-600" /> Portefeuille :
                      </span>
-                     <div className="flex items-center gap-2 font-mono font-bold text-[11px] text-slate-700">
+                     <div className="flex items-center gap-2 font-mono tabular-nums font-bold text-[11px] text-slate-700">
                        <span className="bg-slate-100 px-1.5 py-0.5 rounded">{(selectedStudent.wallet_balance_htg || 0).toLocaleString()} G</span>
                        <span className="bg-slate-100 px-1.5 py-0.5 rounded">{(selectedStudent.wallet_balance_usd || 0).toLocaleString()} $</span>
                      </div>
@@ -4055,15 +4101,24 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <p className="text-[11px] font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
                     Versement Suggéré <Zap size={13} className="text-emerald-600" />
                   </p>
-                  <span className="text-[9px] font-bold text-emerald-700 bg-emerald-200/70 group-hover:bg-emerald-300/80 px-2 py-0.5 rounded-full transition-colors">
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-200/70 group-hover:bg-emerald-300/80 px-2.5 py-0.5 rounded-lg transition-colors whitespace-nowrap">
                     Appliquer
                   </span>
                 </div>
-                <div className="mt-2 sm:mt-auto">
-                  <h5 className="text-2xl sm:text-3xl font-black text-emerald-950 font-mono tracking-tight">
+                <div className="my-auto py-3">
+                  <h5 className="text-2xl sm:text-3xl font-black text-emerald-950 font-mono tabular-nums tracking-tight">
                     {paymentLogic?.suggestion?.toLocaleString(undefined, { maximumFractionDigits: 2 }) ?? '0'} 
                     <span className="text-xs font-bold text-emerald-700 ml-1.5">{currency}</span>
                   </h5>
+                  <p className="text-[11px] font-medium text-emerald-800/80 mt-1">
+                    {paymentLogic?.suggestion > 0
+                      ? `Montant recommandé pour ${targetAcademicYearObj?.label || terminology.academicYear}`
+                      : `Aucun versement requis pour cette sélection`}
+                  </p>
+                </div>
+                <div className="pt-2 border-t border-emerald-200/70 flex items-center justify-between text-[10.5px] font-bold text-emerald-800">
+                  <span>Pré-remplir le montant</span>
+                  <ArrowRight size={13} className="group-hover:translate-x-0.5 transition-transform" />
                 </div>
               </button>
             </div>
@@ -4173,8 +4228,8 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
 
         {/* Volet Latéral Formulaire d'Encaissement */}
-        <div className="lg:col-span-5">
-          <form onSubmit={handleValidation} className="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-3.5 sm:p-4.5 h-full flex flex-col justify-between gap-3 sm:gap-3.5 relative">
+        <div className="lg:col-span-5 min-w-0">
+          <form onSubmit={handleValidation} className="w-full min-w-0 bg-white rounded-2xl shadow-xs border border-slate-200/90 p-3.5 sm:p-4.5 h-full flex flex-col justify-between gap-3 sm:gap-3.5 relative">
             <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 rounded-t-2xl" />
             <div className="space-y-3 sm:space-y-3.5">
               <div className="flex items-center gap-2.5">
@@ -4189,7 +4244,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
               
               <div className="space-y-2.5 sm:space-y-3">
                 <div className="space-y-1 min-w-0 relative z-30">
-                  <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 block">Session académique</label>
+                  <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 block">{terminology.academicYear}</label>
                   <AcademicSessionPill
                     academicYears={academicYears}
                     selectedYearId={targetYearId}
@@ -4219,7 +4274,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 relative z-20">
                   <div className="space-y-1 min-w-0">
-                    <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 h-5 flex items-center truncate" title="Mode de règlement">
+                    <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 leading-tight block" title="Mode de règlement">
                       Mode de règlement
                     </label>
                     <SelectPill
@@ -4236,7 +4291,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </div>
 
                   <div className="space-y-1 min-w-0">
-                    <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 h-5 flex items-center truncate" title="Devise d'encaissement">
+                    <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 leading-tight block" title="Devise d'encaissement">
                       Devise d'encaissement
                     </label>
                     <SelectPill
@@ -4260,9 +4315,9 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                 {isWalletPaymentActive(schoolDetails || school) && (
                 <div className="space-y-1 min-w-0 animate-in fade-in duration-200">
                   <div className="flex items-center justify-between">
-                    <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5" title="Solde actuel du portefeuille élève">
+                    <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5" title={`Solde actuel du portefeuille ${terminology.student.toLowerCase()}`}>
                       <Wallet size={13} className="text-indigo-600" />
-                      <span>Solde actuel du portefeuille élève</span>
+                      <span>Solde actuel du portefeuille {terminology.student.toLowerCase()}</span>
                     </label>
                     {selectedStudent && (paymentMethod !== 'Portefeuille') && ((currency === 'USD' ? selectedStudent.wallet_balance_usd : selectedStudent.wallet_balance_htg) || 0) > 0 && (
                       <button
@@ -4295,10 +4350,10 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                         <Wallet size={16} />
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-tight truncate">
-                          {selectedStudent ? `Avoir disponible • ${selectedStudent.fullName}` : 'Fonds en compte élève'}
+                        <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-tight leading-snug break-words">
+                          {selectedStudent ? `Avoir disponible • ${selectedStudent.fullName}` : `Fonds en compte ${terminology.student.toLowerCase()}`}
                         </span>
-                        <span className="text-xs font-semibold text-slate-700 block truncate">
+                        <span className="text-xs font-semibold text-slate-700 block leading-snug break-words">
                           {selectedStudent 
                             ? ((currency === 'USD' ? (selectedStudent.wallet_balance_usd || 0) : (selectedStudent.wallet_balance_htg || 0)) > 0 
                                 ? (paymentMethod === 'Portefeuille' ? 'Mode Portefeuille sélectionné pour débit' : 'Solde créditeur disponible pour règlement') 
@@ -4678,17 +4733,18 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <button
                       type="button"
                       onClick={() => setMontantReel(paymentLogic.suggestion.toString())}
-                      className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition-all active:scale-95 shrink-0 shadow-xs flex items-center justify-center gap-1 cursor-pointer"
+                      className="w-full sm:w-auto px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition-all active:scale-95 shrink-0 shadow-xs flex items-center justify-center gap-1 cursor-pointer text-center leading-tight"
                     >
-                      <Sparkles size={12} /> Appliquer {paymentLogic.suggestion.toLocaleString()} {currency}
+                      <Sparkles size={12} className="shrink-0" />
+                      <span>Appliquer {paymentLogic.suggestion.toLocaleString()} {currency}</span>
                     </button>
                   )}
                 </div>
               )}
 
-              <div className="space-y-1.5 relative z-10">
-                <div className="flex justify-between items-end gap-2">
-                  <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 truncate">
+              <div className="space-y-1.5 relative z-10 min-w-0">
+                <div className="flex flex-wrap justify-between items-center gap-1.5">
+                  <label className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 leading-tight">
                     Montant à percevoir ({currency})
                   </label>
                   <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -4700,7 +4756,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                           if (bal > 0) setMontantReel(bal.toString());
                         }}
                         className="text-[9.5px] font-bold text-indigo-700 hover:text-indigo-900 transition-colors uppercase tracking-wider bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-md cursor-pointer shrink-0 shadow-2xs active:scale-95"
-                        title="Appliquer le solde du portefeuille élève"
+                        title={`Appliquer le solde du portefeuille ${terminology.student.toLowerCase()}`}
                       >
                         Solde Portefeuille : {(currency === 'USD' ? (selectedStudent.wallet_balance_usd || 0) : (selectedStudent.wallet_balance_htg || 0)).toLocaleString()} {currency}
                       </button>
@@ -4728,11 +4784,6 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                   />
                   {currency === 'USD' ? <DollarSign className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} /> : <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-black text-base">G</div>}
                 </div>
-                {globalDebt > 0 && (
-                  <p className="text-[10px] text-rose-600 font-semibold mt-0.5">
-                    Note : L'{terminology.student.toLowerCase()} a également une dette historique de {globalDebt.toLocaleString()} HTG.
-                  </p>
-                )}
                 {montantReel && getActiveFeeTypeCurrency() === 'USD' && (
                   <div className="flex justify-between items-center text-[11px] font-bold text-slate-500 mt-0.5">
                     <span></span>
@@ -4750,17 +4801,41 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                 variant="detailed"
                 globalDebt={globalDebt}
                 currentSessionDebt={currentSessionNonFutureDebt}
-                sessionLabel={currentSessionAudit?.academicYearLabel || targetAcademicYearObj?.label || (selectedStudent?.isNotEnrolledInTargetYear ? 'Session active' : 'active')}
+                sessionLabel={currentSessionAudit?.academicYearLabel || targetAcademicYearObj?.label || (selectedStudent?.isNotEnrolledInTargetYear ? terminology.academicYear : 'active')}
                 studentTerm={terminology.student}
+                academicYearTerm={terminology.academicYear}
+                enrollmentTerm={terminology.enrollment}
                 isNotEnrolledInTargetYear={Boolean(selectedStudent?.isNotEnrolledInTargetYear)}
                 isReenrollment={Boolean(selectedStudent?.isReenrollment)}
                 inscriptionDue={selectedStudent?.inscriptionDue ?? 0}
                 pastArrearsSessionLabels={dossierAuditSessions
                   .filter(s => !s.isCurrentSession && !s.isFutureSession && s.remainingDebt > 0)
                   .map(s => s.academicYearLabel)}
+                arrearsSessions={dossierAuditSessions
+                  .filter(s => !s.isCurrentSession && !s.isFutureSession && s.remainingDebt > 0)
+                  .map(s => ({
+                    academicYearId: s.academicYearId,
+                    academicYearLabel: s.academicYearLabel,
+                    className: s.className,
+                    remainingDebt: s.remainingDebt
+                  }))}
                 firstArrearsSession={
                   dossierAuditSessions.find(s => !s.isCurrentSession && !s.isFutureSession && s.remainingDebt > 0) || null
                 }
+                subsequentActiveSession={(() => {
+                  const activeYrId = activeYear?.id;
+                  if (!activeYrId || activeYrId === targetYearId) return null;
+                  const s = dossierAuditSessions.find(
+                    (sess) => !sess.isCurrentSession && sess.academicYearId === activeYrId && sess.remainingDebt > 0
+                  );
+                  if (!s) return null;
+                  return {
+                    academicYearId: s.academicYearId,
+                    academicYearLabel: s.academicYearLabel,
+                    className: s.className,
+                    remainingDebt: s.remainingDebt
+                  };
+                })()}
                 futureEnrollmentLabel={
                   selectedStudent?.otherEnrollments?.find((e: any) => e.academic_year?.status === 'FUTURE')?.academic_year?.label || null
                 }

@@ -342,7 +342,7 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
                 <span>•</span>
                 <span className="font-mono text-slate-600">{studentCode}</span>
                 <span>•</span>
-                <span className="text-slate-600">{student.classe || student.class?.name || 'Classe non assignée'}</span>
+                <span className="text-slate-600">{student.classe || student.class?.name || `${terminology?.class || 'Classe'} non assignée`}</span>
                 {institutionName && (
                   <>
                     <span>•</span>
@@ -634,14 +634,16 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
           {activeTab === 'sessions' && (
             <div className="space-y-4">
               
-              {/* SESSION COURANTE */}
+              {/* SESSION COURANTE / CIBLÉE */}
               <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-black text-slate-900 uppercase tracking-tight">
-                      Session Active : {activeYear?.label || 'Session en cours'}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="text-xs font-black text-slate-900 uppercase tracking-tight leading-snug">
+                      {currentSession?.academicYearLabel
+                        ? `${terminology?.academicYear || 'Session'} ciblée : ${currentSession.academicYearLabel}`
+                        : `${terminology?.academicYear || 'Session'} Active : ${activeYear?.label || 'En cours'}`}
                     </span>
-                    <span className={`text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                    <span className={`text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full border shrink-0 ${
                       isNotEnrolledCurrent 
                         ? 'bg-amber-50 text-amber-800 border-amber-200' 
                         : 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -649,7 +651,7 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
                       {isNotEnrolledCurrent ? "À régulariser" : "Inscrit(e)"}
                     </span>
                   </div>
-                  <span className="text-xs font-mono font-black text-slate-900">
+                  <span className="text-xs font-mono font-black text-slate-900 tabular-nums shrink-0">
                     Solde dû : <span className={(student.totalRemaining || 0) > 0 ? 'text-blue-700' : 'text-emerald-600'}>{(student.totalRemaining || 0).toLocaleString()} HTG</span>
                   </span>
                 </div>
@@ -666,7 +668,9 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
                   </div>
 
                   <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200/80">
-                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Scolarité ({terminology.tuition})</span>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                      {terminology?.tuition || 'Scolarité'}
+                    </span>
                     <span className="text-sm font-black font-mono text-slate-900 mt-0.5 block">
                       {(student.scolariteDue || 0).toLocaleString()} HTG
                     </span>
@@ -697,18 +701,22 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
                 </div>
               </div>
 
-              {/* SESSIONS ANTÉRIEURES */}
+              {/* AUTRES SESSIONS DU DOSSIER */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-600">Sessions Antérieures ({pastSessions.length})</span>
-                  <span className={`text-xs font-black font-mono ${isSolventHistory ? 'text-emerald-600' : 'text-rose-600'}`}>
-                    Total arriéré : {globalDebt.toLocaleString()} HTG
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-600">
+                    Autres {terminology?.academicYears?.toLowerCase() || 'sessions'} ({pastSessions.length})
+                  </span>
+                  <span className={`text-xs font-black font-mono tabular-nums ${isSolventHistory ? 'text-emerald-600' : 'text-rose-600'}`}>
+                    Arriérés antérieurs : {globalDebt.toLocaleString()} HTG
                   </span>
                 </div>
 
                 {pastSessions.length === 0 ? (
                   <div className="bg-slate-50 p-4 rounded-xl border border-dashed border-slate-200 text-center">
-                    <p className="text-xs font-bold text-slate-600">Aucune session antérieure enregistrée</p>
+                    <p className="text-xs font-bold text-slate-600">
+                      Aucune autre {(terminology?.academicYear || 'session').toLowerCase()} enregistrée
+                    </p>
                     <p className="text-[11px] text-slate-400 mt-0.5">Dossier nouvellement créé • Arriéré certifié à 0 HTG</p>
                   </div>
                 ) : (
@@ -719,30 +727,40 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
                         className={`p-3 rounded-xl border transition-all ${
                           session.isSolvent 
                             ? 'bg-white border-slate-200 shadow-2xs' 
+                            : session.isFutureSession
+                            ? 'bg-amber-50/40 border-amber-200 shadow-2xs'
                             : 'bg-rose-50/40 border-rose-200 shadow-2xs'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 mb-2">
-                          <div className="flex items-center gap-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2 mb-2">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
                             <span className="text-xs font-black text-slate-900">{session.academicYearLabel}</span>
-                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">{session.className}</span>
+                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded break-words">{session.className}</span>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase ${
-                              session.isSolvent ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tabular-nums ${
+                              session.isSolvent
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : session.isFutureSession
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
                             }`}>
-                              {session.isSolvent ? 'Soldé' : `Dû : ${session.remainingDebt.toLocaleString()} HTG`}
+                              {session.isSolvent ? 'Soldé' : `Solde : ${session.remainingDebt.toLocaleString()} HTG`}
                             </span>
-                            {!session.isSolvent && !session.isFutureSession && onSelectYear && session.academicYearId && (
+                            {!session.isSolvent && onSelectYear && session.academicYearId && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   onSelectYear(session.academicYearId);
                                   onClose();
                                 }}
-                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                                className={`px-2.5 py-1 text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer leading-tight ${
+                                  session.isFutureSession
+                                    ? 'bg-slate-900 hover:bg-slate-800'
+                                    : 'bg-rose-600 hover:bg-rose-700'
+                                }`}
                               >
-                                Régler cette session
+                                {session.isFutureSession ? 'Basculer sur cette période' : 'Régler cette période'}
                               </button>
                             )}
                           </div>
@@ -750,20 +768,24 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
 
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                           <div className="bg-slate-50 p-1.5 rounded">
-                            <span className="text-[8.5px] text-slate-400 font-bold block uppercase">Inscription</span>
-                            <span className="font-mono font-bold text-slate-800 text-[11px]">{session.inscriptionPaid.toLocaleString()} / {session.inscriptionDue.toLocaleString()} G</span>
+                            <span className="text-[8.5px] text-slate-400 font-bold block uppercase">
+                              {terminology?.enrollment || 'Inscription'}
+                            </span>
+                            <span className="font-mono tabular-nums font-bold text-slate-800 text-[11px]">{session.inscriptionPaid.toLocaleString()} / {session.inscriptionDue.toLocaleString()} G</span>
                           </div>
                           <div className="bg-slate-50 p-1.5 rounded">
-                            <span className="text-[8.5px] text-slate-400 font-bold block uppercase">Scolarité</span>
-                            <span className="font-mono font-bold text-slate-800 text-[11px]">{session.tuitionPaid.toLocaleString()} / {session.tuitionDue.toLocaleString()} G</span>
+                            <span className="text-[8.5px] text-slate-400 font-bold block uppercase">
+                              {terminology?.tuition || 'Scolarité'}
+                            </span>
+                            <span className="font-mono tabular-nums font-bold text-slate-800 text-[11px]">{session.tuitionPaid.toLocaleString()} / {session.tuitionDue.toLocaleString()} G</span>
                           </div>
                           <div className="bg-slate-50 p-1.5 rounded">
                             <span className="text-[8.5px] text-slate-400 font-bold block uppercase">Frais Divers</span>
-                            <span className="font-mono font-bold text-slate-800 text-[11px]">{session.miscPaid.toLocaleString()} / {session.miscDue.toLocaleString()} G</span>
+                            <span className="font-mono tabular-nums font-bold text-slate-800 text-[11px]">{session.miscPaid.toLocaleString()} / {session.miscDue.toLocaleString()} G</span>
                           </div>
                           <div className={`p-1.5 rounded ${session.isSolvent ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'}`}>
                             <span className="text-[8.5px] font-bold block uppercase opacity-75">Reliquat</span>
-                            <span className="font-mono font-black text-[11px]">{session.remainingDebt.toLocaleString()} HTG</span>
+                            <span className="font-mono tabular-nums font-black text-[11px]">{session.remainingDebt.toLocaleString()} HTG</span>
                           </div>
                         </div>
                       </div>
@@ -975,20 +997,20 @@ export const StudentDossierAuditModal: React.FC<StudentDossierAuditModalProps> =
                   <tbody className="divide-y divide-slate-100">
                     <tr className="bg-slate-50/50">
                       <td className="px-3 py-2 font-bold text-slate-600 w-1/3">Bénéficiaire</td>
-                      <td className="px-3 py-2 font-bold text-slate-900">{studentName} ({student.classe || 'Classe non assignée'})</td>
+                      <td className="px-3 py-2 font-bold text-slate-900">{studentName} ({student.classe || `${terminology?.class || 'Classe'} non assignée`})</td>
                     </tr>
                     <tr>
-                      <td className="px-3 py-2 font-bold text-slate-600">Arriérés Sessions Antérieures</td>
-                      <td className={`px-3 py-2 font-mono font-black ${isSolventHistory ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      <td className="px-3 py-2 font-bold text-slate-600">Arriérés {terminology?.academicYears || 'Sessions'} Antérieures</td>
+                      <td className={`px-3 py-2 font-mono tabular-nums font-black ${isSolventHistory ? 'text-emerald-700' : 'text-rose-700'}`}>
                         {globalDebt.toLocaleString()} HTG {isSolventHistory ? '(Aucune dette antérieure)' : '(Dette à apurer)'}
                       </td>
                     </tr>
                     <tr className="bg-slate-50/50">
-                      <td className="px-3 py-2 font-bold text-slate-600">Session Active ({activeYear?.label || 'En cours'})</td>
+                      <td className="px-3 py-2 font-bold text-slate-600">{terminology?.academicYear || 'Session'} Active ({activeYear?.label || 'En cours'})</td>
                       <td className="px-3 py-2 font-bold text-slate-900">
-                        {isNotEnrolledCurrent ? 'En cours de régularisation d\'entrée' : 'Inscription formellement validée'}
+                        {isNotEnrolledCurrent ? "En cours de régularisation d'entrée" : `${terminology?.enrollment || 'Inscription'} formellement validée`}
                         {' • '}
-                        <span className="font-mono text-slate-700">Reste session : {(student.totalRemaining || 0).toLocaleString()} HTG</span>
+                        <span className="font-mono tabular-nums text-slate-700">Reste : {(student.totalRemaining || 0).toLocaleString()} HTG</span>
                       </td>
                     </tr>
                     <tr>
