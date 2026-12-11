@@ -7,16 +7,22 @@
 --   1. L'élève est en réinscription (2e+ année) et doit `reenrollment_fee` (souvent 0 HTG) au lieu de `inscription_fee`.
 --   2. Un règlement concerne une campagne ad-hoc (`ad_hoc_campaign_id IS NOT NULL` ou `AD_HOC`) ou une recharge portefeuille.
 --   3. L'inscription ou les frais divers ont été réglés en USD ou avec une tolérance d'arrondi (<= 50 HTG).
+--   4. Compatible avec les schémas ne possédant pas `students.has_previous_enrollment` ou certaines colonnes optionnelles.
 -- ==============================================================================
 
 -- Assouplir la contrainte CHECK de fee_type si présente pour accepter AD_HOC et CREDIT_PORTEFEUILLE
-ALTER TABLE public.payments DROP CONSTRAINT IF EXISTS payments_fee_type_check;
-ALTER TABLE public.payments
-  ADD CONSTRAINT payments_fee_type_check
-  CHECK (
-    fee_type IS NULL OR
-    fee_type IN ('INSCRIPTION', 'DIVERS', 'SCOLARITE', 'FOURNITURE', 'AD_HOC', 'CAMPAGNE', 'CAMPAIGN', 'CREDIT_PORTEFEUILLE')
-  );
+DO $$
+BEGIN
+    ALTER TABLE public.payments DROP CONSTRAINT IF EXISTS payments_fee_type_check;
+    ALTER TABLE public.payments
+      ADD CONSTRAINT payments_fee_type_check
+      CHECK (
+        fee_type IS NULL OR
+        fee_type IN ('INSCRIPTION', 'DIVERS', 'SCOLARITE', 'FOURNITURE', 'AD_HOC', 'CAMPAGNE', 'CAMPAIGN', 'CREDIT_PORTEFEUILLE')
+      );
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
 
 CREATE OR REPLACE FUNCTION public.check_payment_order()
 RETURNS TRIGGER AS $$
@@ -30,16 +36,27 @@ DECLARE
     v_has_prior_enrollment BOOLEAN := false;
     v_has_previous_flag BOOLEAN := false;
     v_target_start_date DATE;
+    v_target_label TEXT;
+    v_target_start_year INTEGER := 0;
+    v_plan_json JSONB;
     v_plan_inscription_htg NUMERIC := 0;
     v_plan_inscription_usd NUMERIC := 0;
     v_plan_reenroll_htg NUMERIC := 0;
     v_plan_reenroll_usd NUMERIC := 0;
     v_plan_misc_htg NUMERIC := 0;
     v_plan_misc_usd NUMERIC := 0;
+    v_new_json JSONB;
     v_is_campaign BOOLEAN := false;
 BEGIN
+    v_new_json := to_jsonb(NEW);
+
     -- Toujours calculer/sceller l'équivalent HTG si nécessaire avant tout retour anticipé
-    v_active_rate := public.get_current_exchange_rate(NEW.school_id);
+    BEGIN
+        v_active_rate := public.get_current_exchange_rate(NEW.school_id);
+    EXCEPTION WHEN OTHERS THEN
+        v_active_rate := 135.0;
+    END;
+
     IF v_active_rate IS NULL OR v_active_rate <= 1 THEN
         v_active_rate := 135.0;
     END IF;
@@ -63,66 +80,83 @@ BEGIN
 
     -- Ignorer la vérification d'ordre pour les campagnes ad-hoc / parascolaires
     v_is_campaign := (
-        NEW.ad_hoc_campaign_id IS NOT NULL
+        NULLIF(v_new_json->>'ad_hoc_campaign_id', '') IS NOT NULL
         OR UPPER(COALESCE(NEW.fee_type, '')) IN ('AD_HOC', 'CAMPAGNE', 'CAMPAIGN')
         OR COALESCE(NEW.nature, '') ILIKE '%campagne%'
         OR COALESCE(NEW.type, '') ILIKE '%campagne%'
+        OR COALESCE(NEW.nature, '') ILIKE '%parascolaire%'
     );
     IF v_is_campaign THEN
         RETURN NEW;
     END IF;
 
-    -- Récupérer les exigences du plan tarifaire (inscription ET réinscription)
-    SELECT
-        COALESCE(fp.inscription_fee, 0),
-        COALESCE(fp.inscription_fee_usd, 0),
-        COALESCE(fp.reenrollment_fee, 0),
-        COALESCE(fp.reenrollment_fee_usd, 0),
-        COALESCE(fp.misc_fee_htg, 0),
-        COALESCE(fp.misc_fee_usd, 0),
-        COALESCE(fp.is_misc_mandatory, false)
-    INTO
-        v_plan_inscription_htg,
-        v_plan_inscription_usd,
-        v_plan_reenroll_htg,
-        v_plan_reenroll_usd,
-        v_plan_misc_htg,
-        v_plan_misc_usd,
-        v_is_misc_mandatory
+    -- Récupérer les exigences du plan tarifaire (inscription ET réinscription) en ignorant les inscriptions annulées
+    SELECT to_jsonb(fp)
+    INTO v_plan_json
     FROM public.enrollments e
-    JOIN public.fee_plans fp ON fp.academic_year_id = e.academic_year_id AND fp.class_id = e.class_id
-    WHERE e.student_id = NEW.student_id AND e.academic_year_id = NEW.academic_year_id
+    JOIN public.fee_plans fp
+      ON fp.class_id = e.class_id
+     AND (fp.academic_year_id = e.academic_year_id OR fp.academic_year_id IS NULL)
+    WHERE e.student_id = NEW.student_id
+      AND e.academic_year_id = NEW.academic_year_id
+      AND COALESCE(UPPER(e.status), '') NOT IN ('ANNULE', 'ANNULÉ', 'CANCELLED')
+    ORDER BY (fp.academic_year_id = e.academic_year_id) DESC
     LIMIT 1;
 
-    -- Si aucun plan trouvé (élève non encore inscrit ou plan sans academic_year_id), ne pas bloquer à tort
-    IF NOT FOUND THEN
+    -- Si aucun plan trouvé (élève non encore inscrit ou sans plan associé), ne pas bloquer à tort
+    IF NOT FOUND OR v_plan_json IS NULL THEN
         RETURN NEW;
     END IF;
 
-    -- Déterminer s'il s'agit d'une réinscription (inscription antérieure à l'année ciblée)
-    SELECT COALESCE(s.has_previous_enrollment, false) INTO v_has_previous_flag
+    v_plan_inscription_htg := COALESCE(NULLIF(v_plan_json->>'inscription_fee', '')::numeric, 0);
+    v_plan_inscription_usd := COALESCE(NULLIF(v_plan_json->>'inscription_fee_usd', '')::numeric, 0);
+    v_plan_reenroll_htg := COALESCE(NULLIF(v_plan_json->>'reenrollment_fee', '')::numeric, 0);
+    v_plan_reenroll_usd := COALESCE(NULLIF(v_plan_json->>'reenrollment_fee_usd', '')::numeric, 0);
+    v_plan_misc_htg := COALESCE(NULLIF(v_plan_json->>'misc_fee_htg', '')::numeric, 0);
+    v_plan_misc_usd := COALESCE(NULLIF(v_plan_json->>'misc_fee_usd', '')::numeric, 0);
+    v_is_misc_mandatory := COALESCE(NULLIF(v_plan_json->>'is_misc_mandatory', '')::boolean, false);
+
+    -- Déterminer s'il s'agit d'une réinscription via JSONB (tolérant même si has_previous_enrollment n'existe pas)
+    SELECT COALESCE(NULLIF(to_jsonb(s)->>'has_previous_enrollment', '')::boolean, false)
+    INTO v_has_previous_flag
     FROM public.students s
     WHERE s.id = NEW.student_id;
 
-    SELECT ay.start_date INTO v_target_start_date
+    SELECT ay.start_date, ay.label
+    INTO v_target_start_date, v_target_label
     FROM public.academic_years ay
     WHERE ay.id = NEW.academic_year_id;
+
+    v_target_start_year := COALESCE(NULLIF(substring(COALESCE(v_target_label, '') from '(\d{4})'), '')::integer, 0);
 
     SELECT EXISTS (
         SELECT 1
         FROM public.enrollments e2
         LEFT JOIN public.academic_years ay2 ON ay2.id = e2.academic_year_id
         WHERE e2.student_id = NEW.student_id
-          AND e2.academic_year_id <> NEW.academic_year_id
-          AND COALESCE(ay2.status, '') <> 'FUTURE'
+          AND e2.academic_year_id IS DISTINCT FROM NEW.academic_year_id
+          AND COALESCE(UPPER(e2.status), '') NOT IN ('ANNULE', 'ANNULÉ', 'CANCELLED')
+          AND COALESCE(UPPER(ay2.status), '') NOT IN ('FUTURE', 'PLANIFIEE', 'PLANIFIÉE', 'PREPARATION', 'PRÉPARATION')
           AND (
-              v_target_start_date IS NULL
-              OR ay2.start_date IS NULL
-              OR ay2.start_date < v_target_start_date
+              (
+                  v_target_start_year > 0
+                  AND COALESCE(NULLIF(substring(COALESCE(ay2.label, '') from '(\d{4})'), '')::integer, 0) > 0
+                  AND substring(COALESCE(ay2.label, '') from '(\d{4})')::integer < v_target_start_year
+              )
+              OR (
+                  (v_target_start_year = 0 OR COALESCE(NULLIF(substring(COALESCE(ay2.label, '') from '(\d{4})'), '')::integer, 0) = 0)
+                  AND v_target_start_date IS NOT NULL
+                  AND ay2.start_date IS NOT NULL
+                  AND ay2.start_date < v_target_start_date
+              )
+              OR (
+                  v_target_start_year = 0
+                  AND v_target_start_date IS NULL
+              )
           )
     ) INTO v_has_prior_enrollment;
 
-    IF v_has_prior_enrollment OR v_has_previous_flag THEN
+    IF COALESCE(v_has_prior_enrollment, false) OR COALESCE(v_has_previous_flag, false) THEN
         v_inscription_required := v_plan_reenroll_htg + (v_plan_reenroll_usd * v_active_rate);
     ELSE
         v_inscription_required := v_plan_inscription_htg + (v_plan_inscription_usd * v_active_rate);
@@ -136,15 +170,16 @@ BEGIN
     WHERE student_id = NEW.student_id
       AND (
           academic_year_id = NEW.academic_year_id
-          OR (academic_year_id IS NULL AND NOT v_has_prior_enrollment)
+          OR (academic_year_id IS NULL AND NOT COALESCE(v_has_prior_enrollment, false))
       )
       AND (
           UPPER(COALESCE(fee_type, '')) = 'INSCRIPTION'
           OR COALESCE(nature, '') ILIKE '%inscri%'
           OR COALESCE(nature, '') ILIKE '%reinscri%'
           OR COALESCE(nature, '') ILIKE '%réinscri%'
+          OR COALESCE(nature, '') ILIKE '%admiss%'
       )
-      AND (status IS NULL OR UPPER(status) NOT IN ('ANNULE', 'ANNULÉ', 'CANCELLED', 'REJETE', 'REJETÉ'));
+      AND (status IS NULL OR UPPER(status) NOT IN ('ANNULE', 'ANNULÉ', 'CANCELLED', 'REJETE', 'REJETÉ', 'ECHEC', 'ÉCHEC', 'FAILED'));
 
     -- Total déjà payé en Frais Divers obligatoires (hors campagnes)
     SELECT COALESCE(SUM(COALESCE(amount_htg_equivalent, amount)), 0) INTO v_misc_paid
@@ -152,9 +187,9 @@ BEGIN
     WHERE student_id = NEW.student_id
       AND academic_year_id = NEW.academic_year_id
       AND UPPER(COALESCE(fee_type, '')) = 'DIVERS'
-      AND ad_hoc_campaign_id IS NULL
-      AND (nature IS NULL OR (nature NOT ILIKE '%campagne%' AND nature NOT ILIKE '%adhoc%'))
-      AND (status IS NULL OR UPPER(status) NOT IN ('ANNULE', 'ANNULÉ', 'CANCELLED', 'REJETE', 'REJETÉ'));
+      AND NULLIF(to_jsonb(payments)->>'ad_hoc_campaign_id', '') IS NULL
+      AND (nature IS NULL OR (nature NOT ILIKE '%campagne%' AND nature NOT ILIKE '%adhoc%' AND nature NOT ILIKE '%parascolaire%'))
+      AND (status IS NULL OR UPPER(status) NOT IN ('ANNULE', 'ANNULÉ', 'CANCELLED', 'REJETE', 'REJETÉ', 'ECHEC', 'ÉCHEC', 'FAILED'));
 
     -- RÈGLE 1 : L'inscription / réinscription (si > 0) doit être réglée avant divers/scolarité/fournitures (tolérance 50 HTG pour arrondis USD)
     IF UPPER(COALESCE(NEW.fee_type, '')) IN ('DIVERS', 'SCOLARITE', 'FOURNITURE') THEN

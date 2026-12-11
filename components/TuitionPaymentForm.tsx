@@ -88,6 +88,11 @@ import {
 } from '../lib/paymentMethods';
 import { computeFeeCategoryBalance } from '../utils/financeCalculations';
 import { isPaymentCompleted, cancelMonCashPayment, isWalletDeposit } from '../src/utils/payment';
+import {
+  PAYMENT_ORDER_REENROLLMENT_TRIGGER_SQL,
+  isStrictInscriptionOrderDbError,
+  tryRepairPaymentOrderTrigger,
+} from '../utils/paymentOrderRepair';
 
 const getReceiptFeeText = (
   feeType: string,
@@ -173,6 +178,8 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [transactionRef, setTransactionRef] = useState('');
   const [sealedReceiptData, setSealedReceiptData] = useState<any | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [showPaymentOrderSqlFix, setShowPaymentOrderSqlFix] = useState(false);
+  const [copiedPaymentOrderSql, setCopiedPaymentOrderSql] = useState(false);
 
   // État de polling et attente de confirmation pour MonCash
   const [showMonCashSummary, setShowMonCashSummary] = useState(false);
@@ -2761,9 +2768,9 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       console.log("Tentative de scellage transaction...", paymentPayload);
-
-      let paymentRecord: any = null;
-      const { data: initialData, error: initialError } = await supabase.from('payments').insert([paymentPayload]).select();
+      setApiError(null);
+      setShowPaymentOrderSqlFix(false);
+      setCopiedPaymentOrderSql(false);
 
       const isSchemaMismatchError = (err: any): boolean => {
         if (!err) return false;
@@ -2777,33 +2784,39 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         );
       };
 
-      if (!initialError && initialData && initialData.length > 0) {
-        paymentRecord = initialData[0];
-      } else if (initialError) {
-        if (isTransientNetworkError(initialError)) {
-          await saveOfflineReceiptFallback();
-          return;
-        }
-        // Les rejets métier Postgres (ex: P0001 check_payment_order) ou contraintes ne sont PAS des désynchronisations de colonnes
-        if (!isSchemaMismatchError(initialError)) {
-          throw initialError;
+      const executePaymentInsertWithFallback = async (): Promise<{ record: any; offlineHandled: boolean }> => {
+        const { data: initialData, error: initialError } = await supabase.from('payments').insert([paymentPayload]).select();
+
+        if (!initialError && initialData && initialData.length > 0) {
+          return { record: initialData[0], offlineHandled: false };
         }
 
-        console.warn("Désynchronisation de schéma détectée sur l'insertion principale. Tentative de fallback...", initialError);
+        if (initialError) {
+          if (isTransientNetworkError(initialError)) {
+            await saveOfflineReceiptFallback();
+            return { record: null, offlineHandled: true };
+          }
+          // Les rejets métier Postgres (ex: P0001 check_payment_order) ou contraintes ne sont PAS des désynchronisations de colonnes
+          if (!isSchemaMismatchError(initialError)) {
+            throw initialError;
+          }
 
-        // Fallback 1: On garde les colonnes usuelles et on supprime les colonnes récentes optionnelles qui peuvent différer
-        const fallback1Payload = { ...paymentPayload };
-        delete fallback1Payload.ad_hoc_campaign_id;
-        delete fallback1Payload.moncash_order_id;
-        delete fallback1Payload.moncash_status;
-        delete fallback1Payload.amount_htg_equivalent;
-        delete fallback1Payload.exchange_rate_applied;
+          console.warn("Désynchronisation de schéma détectée sur l'insertion principale. Tentative de fallback...", initialError);
 
-        const { data: fallback1Data, error: fallback1Error } = await supabase.from('payments').insert([fallback1Payload]).select();
+          // Fallback 1: On garde les colonnes usuelles et on supprime les colonnes récentes optionnelles qui peuvent différer
+          const fallback1Payload = { ...paymentPayload };
+          delete fallback1Payload.ad_hoc_campaign_id;
+          delete fallback1Payload.moncash_order_id;
+          delete fallback1Payload.moncash_status;
+          delete fallback1Payload.amount_htg_equivalent;
+          delete fallback1Payload.exchange_rate_applied;
 
-        if (!fallback1Error && fallback1Data && fallback1Data.length > 0) {
-          paymentRecord = fallback1Data[0];
-        } else {
+          const { data: fallback1Data, error: fallback1Error } = await supabase.from('payments').insert([fallback1Payload]).select();
+
+          if (!fallback1Error && fallback1Data && fallback1Data.length > 0) {
+            return { record: fallback1Data[0], offlineHandled: false };
+          }
+
           if (fallback1Error && !isSchemaMismatchError(fallback1Error)) {
             throw fallback1Error;
           }
@@ -2826,16 +2839,46 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           const { data: minData, error: minError } = await supabase.from('payments').insert([minimalPayload]).select();
 
           if (!minError && minData && minData.length > 0) {
-            paymentRecord = minData[0];
+            return { record: minData[0], offlineHandled: false };
           } else if (minError) {
             console.error("Erreur critique d'insertion paiement:", minError);
             throw minError;
           } else {
             // Génération d'un id de secours si la table refuse la sélection mais a accepté l'insertion
-            paymentRecord = { id: crypto.randomUUID(), ...minimalPayload };
+            return { record: { id: crypto.randomUUID(), ...minimalPayload }, offlineHandled: false };
           }
         }
+
+        return { record: null, offlineHandled: false };
+      };
+
+      let paymentRecord: any = null;
+      let insertResult: { record: any; offlineHandled: boolean };
+
+      try {
+        insertResult = await executePaymentInsertWithFallback();
+      } catch (insertErr: any) {
+        if (
+          isStrictInscriptionOrderDbError(insertErr) &&
+          (selectedStudent?.isReenrollment || selectedStudent?.inscriptionIsPaid)
+        ) {
+          console.warn("Déclencheur SQL check_payment_order obsolète détecté pour élève réinscrit/exonéré — tentative d'auto-réparation...");
+          const repairResult = await tryRepairPaymentOrderTrigger();
+          if (repairResult.repaired) {
+            toast.info('Règle de réinscription synchronisée avec la base de données. Validation du règlement...');
+            insertResult = await executePaymentInsertWithFallback();
+          } else {
+            throw insertErr;
+          }
+        } else {
+          throw insertErr;
+        }
       }
+
+      if (insertResult.offlineHandled) {
+        return;
+      }
+      paymentRecord = insertResult.record;
 
       if (paymentRecord) {
         const data = paymentRecord;
@@ -3016,20 +3059,24 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (err?.code === 'P0001') {
         const msg = String(err.message || '');
         console.warn("Validation métier base de données (P0001):", msg);
-        const isInscriptionTrigger = msg.toLowerCase().includes("frais d'inscription");
+        const isInscriptionTrigger = isStrictInscriptionOrderDbError(err);
         if (isInscriptionTrigger && !selectedStudent?.inscriptionIsPaid) {
+          setShowPaymentOrderSqlFix(false);
           handleFeeTypeChange('INSCRIPTION');
           toast.error(msg);
           setApiError(msg);
         } else if (isInscriptionTrigger && (selectedStudent?.isReenrollment || selectedStudent?.inscriptionIsPaid)) {
-          const hintMsg = `${msg} (Cet élève est en réinscription ou déjà exonéré dans l'application : exécutez la mise à jour SQL fix_check_payment_order_reenrollment.sql dans Supabase pour synchroniser le déclencheur.)`;
+          const hintMsg = `${msg} Cet élève est déjà réinscrit ou exonéré dans l'application : exécutez le script SQL ci-dessous une seule fois dans le SQL Editor de Supabase pour autoriser les versements directs de réinscription.`;
+          setShowPaymentOrderSqlFix(true);
           toast.error(msg);
           setApiError(hintMsg);
         } else {
+          setShowPaymentOrderSqlFix(false);
           toast.error(msg);
           setApiError(msg);
         }
       } else {
+        setShowPaymentOrderSqlFix(false);
         console.error("Critique Scellage:", err);
         setApiError("ÉCHEC DE SCELLAGE : " + (err.message || "Erreur Cloud."));
       }
@@ -3771,10 +3818,40 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       {apiError && (
         <div className="bg-rose-50 border border-rose-200 p-3 sm:p-3.5 rounded-xl flex items-start gap-2.5 animate-in slide-in-from-top-2">
           <ShieldAlert className="text-rose-600 mt-0.5 flex-shrink-0" size={18} />
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <p className="text-rose-800 font-bold text-xs">Erreur de Transaction</p>
-            <p className="text-rose-700 text-xs mt-0.5">{apiError}</p>
-            <button onClick={() => setApiError(null)} className="text-rose-600 text-[10.5px] font-bold tracking-tight mt-1 hover:underline">Ignorer</button>
+            <p className="text-rose-700 text-xs mt-0.5 leading-relaxed">{apiError}</p>
+            <div className="flex flex-wrap items-center gap-3 mt-2">
+              {showPaymentOrderSqlFix && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(PAYMENT_ORDER_REENROLLMENT_TRIGGER_SQL);
+                      setCopiedPaymentOrderSql(true);
+                      toast.success("Script SQL copié ! Collez-le et exécutez-le dans Supabase SQL Editor, puis réessayez l'encaissement.");
+                      setTimeout(() => setCopiedPaymentOrderSql(false), 3000);
+                    } catch {
+                      toast.error("Impossible de copier automatiquement. Utilisez sql/fix_check_payment_order_reenrollment.sql.");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  {copiedPaymentOrderSql ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{copiedPaymentOrderSql ? 'Script SQL copié' : 'Copier le script SQL de correction'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setApiError(null);
+                  setShowPaymentOrderSqlFix(false);
+                }}
+                className="text-rose-600 text-[10.5px] font-bold tracking-tight hover:underline cursor-pointer"
+              >
+                Ignorer
+              </button>
+            </div>
           </div>
         </div>
       )}
