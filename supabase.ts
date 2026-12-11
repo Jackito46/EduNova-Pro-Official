@@ -691,8 +691,7 @@ const safeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
   const method = (init?.method || 'GET').toUpperCase();
   const isIdempotent = method === 'GET' || method === 'HEAD';
   const isHeavyEndpoint = urlStr.includes('/storage/v1/') || urlStr.includes('/functions/v1/') || urlStr.includes('/rpc/');
-  const recentlyUnstable = lastNetworkFailureAt > 0 && (Date.now() - lastNetworkFailureAt) < 15000;
-  const timeoutMs = isHeavyEndpoint ? 18000 : (recentlyUnstable ? 8500 : 12000);
+  const timeoutMs = isHeavyEndpoint ? 18000 : 12000;
   const maxRetries = isIdempotent ? 1 : 0;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {

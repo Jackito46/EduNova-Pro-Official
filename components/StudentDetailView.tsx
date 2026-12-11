@@ -9,7 +9,8 @@ import {
   FileCheck2, Clock, XCircle, Smartphone, Wallet, Eye, EyeOff, KeyRound, Sparkles,
   TrendingUp, Receipt, PlusCircle, Check
 } from 'lucide-react';
-import { supabase, supabaseUrl, supabaseAnonKey, withTimeout } from '../supabase';
+import { supabase, supabaseUrl, supabaseAnonKey, withTimeout, isNetworkOrTimeoutError } from '../supabase';
+import { loadEncryptedRefCache } from '../services/offlineEncryptedStore';
 import { createClient } from '@supabase/supabase-js';
 
 const secondarySupabase = createClient(supabaseUrl, supabaseAnonKey, {
@@ -83,10 +84,24 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
     setLoading(true);
     setError(null);
     try {
-      // Chargement 100% parallèle avec garde-fou anti-blocage réseau
+      // Audit multi-sessions en parallèle non bloquant (ne doit jamais faire expirer l'ouverture de la fiche élève)
+      if (studentId === 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c') {
+        setStudentDebt(0);
+        setArrearsSessions([]);
+      } else {
+        void computeCertifiedStudentArrears({ studentId, schoolId: user.school_id })
+          .then((res) => {
+            setStudentDebt(res?.totalArrears ?? 0);
+            setArrearsSessions(Array.isArray((res as any)?.sessions) ? (res as any).sessions : []);
+          })
+          .catch(() => {
+            // Fallback silencieux si audit lent : l'affichage principal reste intact
+          });
+      }
+
+      // Chargement parallèle du noyau de la fiche élève avec garde-fou anti-blocage réseau
       const [
         studentRes,
-        auditRes,
         { data: enrollData },
         { data: payData, error: payErr },
         { data: supplyData },
@@ -101,9 +116,6 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             .eq('school_id', user.school_id)
             .maybeSingle()
             .then((r) => r, (err) => ({ data: null, error: err })),
-          studentId === 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c'
-            ? Promise.resolve({ totalArrears: 0, sessions: [] as SessionArrearsDetail[] })
-            : computeCertifiedStudentArrears({ studentId, schoolId: user.school_id }).catch(() => ({ totalArrears: 0, sessions: [] as SessionArrearsDetail[] })),
           supabase
             .from('enrollments')
             .select('*, academic_year:academic_years(*), class:classes(*)')
@@ -135,7 +147,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             `)
             .eq('student_id', studentId)
         ]),
-        10000,
+        18000,
         'Connexion lente lors de l’ouverture de la fiche élève.'
       );
 
@@ -180,8 +192,6 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
         throw new Error("Dossier introuvable.");
       }
       setStudent(studentData);
-      setStudentDebt(auditRes?.totalArrears ?? 0);
-      setArrearsSessions(Array.isArray((auditRes as any)?.sessions) ? (auditRes as any).sessions : []);
 
       if (payErr) {
         console.error("Erreur chargement des versements de l'élève:", payErr);
@@ -459,12 +469,34 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
     } catch (err: any) {
-      console.error("Error fetching student details:", err);
-      setError(err.message);
+      if (isNetworkOrTimeoutError(err)) {
+        console.warn("Détails élève : bascule sur le cache local suite à une lenteur réseau.", err?.message || err);
+        try {
+          const [stCache, enrCache, payCache] = await Promise.all([
+            loadEncryptedRefCache<any[]>(`ref_${user.school_id}_students`, user.id, user.school_id),
+            loadEncryptedRefCache<any[]>(`ref_${user.school_id}_enrollments`, user.id, user.school_id),
+            loadEncryptedRefCache<any[]>(`ref_${user.school_id}_student_payments_${studentId}`, user.id, user.school_id)
+          ]);
+          const cachedStudent = (stCache?.data || []).find((s: any) => s.id === studentId);
+          if (cachedStudent) {
+            setStudent(cachedStudent);
+            setEnrollments((enrCache?.data || []).filter((e: any) => e.student_id === studentId));
+            setPayments(payCache?.data || []);
+            toast.info("Réseau lent : dossier affiché depuis le cache local.");
+            return;
+          }
+        } catch {
+          // Ignorer si cache indisponible
+        }
+        setError("Connexion lente : impossible de charger la fiche élève pour le moment. Veuillez réessayer.");
+      } else {
+        console.error("Error fetching student details:", err);
+        setError(err.message || "Erreur lors du chargement du dossier.");
+      }
     } finally {
       setLoading(false);
     }
-  }, [user.school_id]);
+  }, [user.school_id, user.id]);
 
   const fetchNavigationList = useCallback(async () => {
     try {

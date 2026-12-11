@@ -855,29 +855,38 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       setSearchResults(matches);
     };
 
+    const controller = new AbortController();
+    let active = true;
+
     const search = async () => {
       if (studentSearch.length < 2 || !user?.school_id) {
-        setSearchResults([]);
+        if (active) setSearchResults([]);
         return;
       }
-      setIsSearching(true);
+      if (active) setIsSearching(true);
       try {
         if (isBrowserStrictlyOffline()) {
           await searchOfflineStudents();
           return;
         }
 
-        const { data, error } = await supabase.rpc('search_students_accent_insensitive', {
-          p_school_id: user.school_id,
-          p_query: studentSearch,
-          p_limit: 15,
-          p_campus_id: user.campus_id || currentCampusId || null
-        });
+        const { data, error } = await supabase
+          .rpc('search_students_accent_insensitive', {
+            p_school_id: user.school_id,
+            p_query: studentSearch,
+            p_limit: 15,
+            p_campus_id: user.campus_id || currentCampusId || null
+          })
+          .abortSignal(controller.signal);
+
+        if (!active || controller.signal.aborted) return;
 
         if (error) {
-          console.error("Search error:", error);
           if (isTransientNetworkError(error)) {
+            console.warn("Recherche élève : réseau lent, bascule sur le cache local.");
             await searchOfflineStudents();
+          } else {
+            console.error("Search error:", error);
           }
           return;
         }
@@ -916,16 +925,25 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           }];
         }
         
-        setSearchResults(mappedData || []);
-      } catch (err) {
-        console.error("Search exception:", err);
+        if (active) setSearchResults(mappedData || []);
+      } catch (err: any) {
+        if (!active || controller.signal.aborted || err?.name === 'AbortError') return;
+        if (isTransientNetworkError(err)) {
+          console.warn("Recherche élève : délai réseau dépassé, utilisation du cache local.");
+        } else {
+          console.error("Search exception:", err);
+        }
         await searchOfflineStudents();
       } finally {
-        setIsSearching(false);
+        if (active) setIsSearching(false);
       }
     };
     const timer = setTimeout(search, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [studentSearch, user?.school_id, user?.id, currentCampusId]);
 
   // 3. AUDIT APPROFONDI DU DOSSIER FINANCIER DE L'ÉLÈVE
@@ -2490,6 +2508,40 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           return;
         }
         
+        // Validation de priorité réglementaire côté client avant toute soumission DB
+        if (
+          feeType !== 'INSCRIPTION' &&
+          feeType !== 'CREDIT_PORTEFEUILLE' &&
+          !feeType.startsWith('ADHOC_')
+        ) {
+          const insDue = Number(selectedStudent.inscriptionDue || 0);
+          const insPaid = Number(selectedStudent.inscriptionPaid || 0);
+          const insRemUSD = Number(selectedStudent.inscriptionRemainingUSD || 0);
+          if (!selectedStudent.inscriptionIsPaid && (insDue > insPaid + 50 || insRemUSD > 0.5)) {
+            const labelType = selectedStudent.isReenrollment ? 'réinscription' : "inscription";
+            toast.error(`Règle stricte : Les frais d'${labelType} doivent d'abord être soldés avant tout autre paiement.`);
+            handleFeeTypeChange('INSCRIPTION');
+            setShowConfirmationModal(false);
+            setIsSubmitting(false);
+            return;
+          }
+          const miscDueVal = Number(selectedStudent.miscDue || 0);
+          const miscPaidVal = Number(selectedStudent.miscPaid || 0);
+          const miscRemUSD = Number(selectedStudent.miscRemainingUSD || 0);
+          if (
+            (feeType === 'SCOLARITE' || feeType === 'FOURNITURE') &&
+            selectedStudent.plan?.is_misc_mandatory &&
+            !selectedStudent.miscIsPaid &&
+            (miscDueVal > miscPaidVal + 50 || miscRemUSD > 0.5)
+          ) {
+            toast.error("Règle stricte : Les frais divers obligatoires doivent être réglés avant la scolarité.");
+            handleFeeTypeChange('DIVERS');
+            setShowConfirmationModal(false);
+            setIsSubmitting(false);
+            return;
+          }
+        }
+
         // Validation: Ne pas autoriser un paiement supérieur ou égal lorsque la dette restante est déjà nulle
         if (paymentLogic && feeType !== 'CREDIT_PORTEFEUILLE') {
           if (paymentLogic.isFullyPaid || (paymentLogic.resteTotal <= 0 && (!paymentLogic.resteUSD || paymentLogic.resteUSD <= 0))) {
@@ -2713,6 +2765,18 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       let paymentRecord: any = null;
       const { data: initialData, error: initialError } = await supabase.from('payments').insert([paymentPayload]).select();
 
+      const isSchemaMismatchError = (err: any): boolean => {
+        if (!err) return false;
+        const code = String(err.code || '').toUpperCase();
+        const msg = String(err.message || '').toLowerCase();
+        return (
+          code === '42703' ||
+          code === 'PGRST204' ||
+          msg.includes('schema cache') ||
+          (msg.includes('column') && (msg.includes('does not exist') || msg.includes('could not find')))
+        );
+      };
+
       if (!initialError && initialData && initialData.length > 0) {
         paymentRecord = initialData[0];
       } else if (initialError) {
@@ -2720,7 +2784,12 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           await saveOfflineReceiptFallback();
           return;
         }
-        console.warn("Désynchronisation détectée sur l'insertion principale. Tentative de fallback...", initialError);
+        // Les rejets métier Postgres (ex: P0001 check_payment_order) ou contraintes ne sont PAS des désynchronisations de colonnes
+        if (!isSchemaMismatchError(initialError)) {
+          throw initialError;
+        }
+
+        console.warn("Désynchronisation de schéma détectée sur l'insertion principale. Tentative de fallback...", initialError);
 
         // Fallback 1: On garde les colonnes usuelles et on supprime les colonnes récentes optionnelles qui peuvent différer
         const fallback1Payload = { ...paymentPayload };
@@ -2735,6 +2804,9 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (!fallback1Error && fallback1Data && fallback1Data.length > 0) {
           paymentRecord = fallback1Data[0];
         } else {
+          if (fallback1Error && !isSchemaMismatchError(fallback1Error)) {
+            throw fallback1Error;
+          }
           console.warn("Fallback 1 a échoué. Tentative avec payload minimaliste...", fallback1Error);
 
           // Fallback 2: Payload avec typage strict garanti (fee_type, type, nature obligatoires)
@@ -2941,8 +3013,26 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           console.error("Erreur sauvegarde hors-ligne:", offlineErr);
         }
       }
-      console.error("Critique Scellage:", err);
-      setApiError("ÉCHEC DE SCELLAGE : " + (err.message || "Erreur Cloud."));
+      if (err?.code === 'P0001') {
+        const msg = String(err.message || '');
+        console.warn("Validation métier base de données (P0001):", msg);
+        const isInscriptionTrigger = msg.toLowerCase().includes("frais d'inscription");
+        if (isInscriptionTrigger && !selectedStudent?.inscriptionIsPaid) {
+          handleFeeTypeChange('INSCRIPTION');
+          toast.error(msg);
+          setApiError(msg);
+        } else if (isInscriptionTrigger && (selectedStudent?.isReenrollment || selectedStudent?.inscriptionIsPaid)) {
+          const hintMsg = `${msg} (Cet élève est en réinscription ou déjà exonéré dans l'application : exécutez la mise à jour SQL fix_check_payment_order_reenrollment.sql dans Supabase pour synchroniser le déclencheur.)`;
+          toast.error(msg);
+          setApiError(hintMsg);
+        } else {
+          toast.error(msg);
+          setApiError(msg);
+        }
+      } else {
+        console.error("Critique Scellage:", err);
+        setApiError("ÉCHEC DE SCELLAGE : " + (err.message || "Erreur Cloud."));
+      }
     } finally {
       setIsSubmitting(false);
     }
