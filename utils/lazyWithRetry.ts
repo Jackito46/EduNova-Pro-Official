@@ -53,7 +53,7 @@ export const safePreloadModule = (factory: () => Promise<any>): Promise<void> =>
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return Promise.resolve();
   }
-  return importWithRetry(factory)
+  return factory()
     .then(() => undefined)
     .catch((err) => {
       console.warn('Préchargement du module différé:', err?.message || err);

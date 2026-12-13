@@ -7575,10 +7575,11 @@ async function startServer() {
   });
 
   app.get('/sw.js', (req, res) => {
-    let filePath = path.join(process.cwd(), 'dist', 'sw.js');
-    if (!fs.existsSync(filePath)) {
-      filePath = path.join(process.cwd(), 'public', 'sw.js');
-    }
+    const distSwPath = path.join(process.cwd(), 'dist', 'sw.js');
+    const pubSwPath = path.join(process.cwd(), 'public', 'sw.js');
+    const filePath = process.env.NODE_ENV === 'production'
+      ? (fs.existsSync(distSwPath) ? distSwPath : pubSwPath)
+      : (fs.existsSync(pubSwPath) ? pubSwPath : distSwPath);
     if (fs.existsSync(filePath)) {
       res.set('Content-Type', 'application/javascript; charset=utf-8');
       res.set('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');

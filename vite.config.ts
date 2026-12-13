@@ -115,6 +115,9 @@ export default defineConfig(({ mode }) => {
         host: '0.0.0.0',
         hmr: false,
         allowedHosts: true,
+        warmup: {
+          clientFiles: ['./index.tsx', './App.tsx', './components/PublicLandingPage.tsx', './components/Login.tsx'],
+        },
       },
       preview: {
         port: 3000,

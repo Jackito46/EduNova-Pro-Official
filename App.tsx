@@ -13,14 +13,15 @@ import { lazyWithRetry, safePreloadModule } from './utils/lazyWithRetry';
 import { ensureOfflineVaultUnlocked, lockOfflineVault } from './services/offlineEncryptedStore';
 import { initOfflineSyncAutoFlush, prefetchSchoolReferenceCache } from './services/offlineSyncEngine';
 
+import Login from './components/Login';
+
 const loadPublicLandingPage = () => import('./components/PublicLandingPage');
-const loadLogin = () => import('./components/Login');
+const loadLogin = () => Promise.resolve({ default: Login });
 const loadPublicReceiptVerificationView = () =>
   import('./components/PublicReceiptVerificationView').then(m => ({ default: m.PublicReceiptVerificationView }));
 const loadAuthenticatedShell = () => import('./components/AuthenticatedShell');
 
 const PublicLandingPage = lazyWithRetry(loadPublicLandingPage);
-const Login = lazyWithRetry(loadLogin);
 const PublicReceiptVerificationView = lazyWithRetry(loadPublicReceiptVerificationView);
 const AuthenticatedShell = lazyWithRetry(loadAuthenticatedShell);
 
