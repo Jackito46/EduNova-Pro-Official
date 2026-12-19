@@ -48,6 +48,7 @@ import { UserProfile } from '../types';
 import { computeFeeCategoryBalance, getFormattedFeeRowDetails } from '../utils/financeCalculations';
 import { AcademicSessionPill } from './AcademicSessionPill';
 import { isPaymentCompleted } from '../src/utils/payment';
+import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
 import Modal from './Modal';
 import { StudentCurrencyDiagnosticModal } from './StudentCurrencyDiagnosticModal';
 import { 
@@ -537,9 +538,18 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
       });
       
       const tuitionAddition = isEnrolled ? Number(enrollment?.tuition_addition || 0) : 0;
-      const tuitionDiscount = isEnrolled ? Number(enrollment?.tuition_discount || 0) : 0;
-      const studentDiscount = isEnrolled ? Number(student.discount_amount || 0) : 0;
-      const totalDiscount = tuitionDiscount + studentDiscount;
+      const targetYrObj = academicYears.find(y => y.id === targetYear) || enrollment?.academic_year || null;
+      const targetYrScope = getAcademicYearScope(academicYears, targetYrObj);
+      const resolvedTargetDiscount = isEnrolled
+        ? getStudentYearDiscount({
+            student,
+            enrollment,
+            yearScope: targetYrScope,
+            targetYearId: targetYear,
+            schoolGlobalSettings: schoolDetails?.global_settings,
+          })
+        : { amount: 0, label: null, regime: null, isLegacyStudentField: false };
+      const totalDiscount = resolvedTargetDiscount.amount;
 
       const baseFee = tuitionFee;
       const applicableFee = isEnrolled && student.is_foreign && plan?.foreign_tuition_fee ? plan.foreign_tuition_fee : baseFee;
@@ -548,11 +558,12 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
       
       // Distinction entre Option Standard (Scolarité Pure) et Option Complète / Sociale (Scolarité + Frais Divers)
       const isCompleteScholarship = Boolean(
-        student.discount_label && (
-          student.discount_label.toLowerCase().includes('complète') ||
-          student.discount_label.toLowerCase().includes('sociale') ||
-          student.discount_label.toLowerCase().includes('frais divers')
-        )
+        resolvedTargetDiscount.regime === 'complete' ||
+        (resolvedTargetDiscount.label && (
+          resolvedTargetDiscount.label.toLowerCase().includes('complète') ||
+          resolvedTargetDiscount.label.toLowerCase().includes('sociale') ||
+          resolvedTargetDiscount.label.toLowerCase().includes('frais divers')
+        ))
       );
 
       let tuitionDiscountApplied = 0;
@@ -700,7 +711,15 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                 currentExchangeRate
               );
 
-              const totalYearDiscount = Number(enroll.tuition_discount || 0) + Number(student.discount_amount || 0);
+              const enrollYrObj = academicYears.find(y => y.id === yrId) || enroll.academic_year || null;
+              const enrollYrScope = getAcademicYearScope(academicYears, enrollYrObj);
+              const totalYearDiscount = getStudentYearDiscount({
+                student,
+                enrollment: enroll,
+                yearScope: enrollYrScope,
+                targetYearId: yrId,
+                schoolGlobalSettings: schoolDetails?.global_settings,
+              }).amount;
               const yrTuitionHTG = (student.is_foreign && planForYr.foreign_tuition_fee ? planForYr.foreign_tuition_fee : Number(planForYr.tuition_fee || 0)) + Number(enroll.tuition_addition || 0);
               const yrTuitionUSD = Number(planForYr.tuition_fee_usd || 0);
               const yrTuitionBreakdown = computeFeeCategoryBalance(
@@ -795,8 +814,8 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
         campaignsNativeUSD,
         exchangeRate: currentExchangeRate,
         tuitionAddition,
-        tuitionDiscount,
-        studentDiscount,
+        tuitionDiscount: totalDiscount,
+        studentDiscount: 0,
         totalDiscount,
         totalDue: totalExpected,
         totalDueHTG,

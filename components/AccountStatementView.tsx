@@ -59,6 +59,7 @@ import { addSecurityWatermark } from '../utils/pdfWatermark';
 import { fixOklchForCanvas } from '../utils/pdfFix';
 import { computeFeeCategoryBalance, getFormattedFeeRowDetails } from '../utils/financeCalculations';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
 import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 
 const getFeeRowDetails = (
@@ -530,8 +531,17 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           const campaignsExpected = adHocMap[student.id] || 0;
           
           const tuitionAddition = Number(enrollment?.tuition_addition || 0);
-          const tuitionDiscount = Number(enrollment?.tuition_discount || 0);
-          const studentDiscount = Number(student.discount_amount || 0);
+          const stmtYrObj = academicYears.find(y => y.id === selectedYear) || null;
+          const stmtYrScope = getAcademicYearScope(academicYears, stmtYrObj);
+          const resolvedStmtDiscount = getStudentYearDiscount({
+            student,
+            enrollment: enrollment || null,
+            yearScope: stmtYrScope,
+            targetYearId: selectedYear,
+            schoolGlobalSettings: schoolDetails?.global_settings,
+          });
+          const tuitionDiscount = resolvedStmtDiscount.amount;
+          const studentDiscount = 0;
 
           // Matching des paiements pour cet élève (avec nettoyage des chaînes ID)
           const studentIdClean = String(student.id).trim().toLowerCase();
@@ -1063,9 +1073,15 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       });
       
       const tuitionAddition = Number(enrollment?.tuition_addition || 0);
-      const tuitionDiscount = Number(enrollment?.tuition_discount || 0);
-      const studentDiscount = Number(student.discount_amount || 0);
-      const totalDiscount = tuitionDiscount + studentDiscount;
+      const auditYrObj = academicYears.find(y => y.id === activeYearId) || null;
+      const auditYrScope = getAcademicYearScope(academicYears, auditYrObj);
+      const totalDiscount = getStudentYearDiscount({
+        student,
+        enrollment: enrollment || null,
+        yearScope: auditYrScope,
+        targetYearId: activeYearId,
+        schoolGlobalSettings: schoolDetails?.global_settings,
+      }).amount;
 
       // Categorize payments accurately by nature/type/campaign
       const isCampaignPayment = (p: any) => {
@@ -1234,8 +1250,8 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         hasCampaigns: activeCampaigns.length > 0,
         exchangeRate,
         tuitionAddition,
-        tuitionDiscount,
-        studentDiscount,
+        tuitionDiscount: totalDiscount,
+        studentDiscount: 0,
         totalDiscount,
         totalDue,
         paid,

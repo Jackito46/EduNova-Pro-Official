@@ -153,6 +153,140 @@ export function getAcademicYearScope(allYears: any[] = [], targetYear: any): Aca
   };
 }
 
+export interface ResolvedYearDiscount {
+  amount: number;
+  label: string | null;
+  regime: 'standard' | 'complete' | null;
+  isLegacyStudentField: boolean;
+}
+
+/**
+ * Resolves a student's scholarship/discount strictly for the target academic year.
+ * - On the initial/sole academic year (e.g. first year before rollover), legacy
+ *   students.discount_amount / students.discount_label remain supported alongside
+ *   enrollments.tuition_discount.
+ * - On any subsequent/new academic year (e.g. 2026-2027 after rolling over from 2025-2026),
+ *   legacy students.discount_amount is NEVER inherited; only the target year's
+ *   enrollment discount (enrollments.tuition_discount) and optional per-year label metadata
+ *   apply.
+ */
+export function getStudentYearDiscount(params: {
+  student?: { id?: string | null; discount_amount?: number | null; discount_label?: string | null } | null;
+  enrollment?: { academic_year_id?: string | null; tuition_discount?: number | null; discount_label?: string | null } | null;
+  yearScope: Pick<AcademicYearScope, 'isInitialOrSoleYear'>;
+  targetYearId?: string | null;
+  schoolGlobalSettings?: any;
+}): ResolvedYearDiscount {
+  const { student, enrollment, yearScope, targetYearId, schoolGlobalSettings } = params;
+  const enrAmount = Number(enrollment?.tuition_discount || 0);
+  const effectiveYearId = targetYearId || enrollment?.academic_year_id || null;
+  const metaEntry =
+    effectiveYearId && student?.id
+      ? schoolGlobalSettings?.year_discounts?.[effectiveYearId]?.[student.id] || null
+      : null;
+
+  if (yearScope.isInitialOrSoleYear) {
+    const legacyAmount = Number(student?.discount_amount || 0);
+    const total = enrAmount + legacyAmount;
+    const label =
+      enrollment?.discount_label ||
+      metaEntry?.label ||
+      (total > 0 ? student?.discount_label || null : null);
+    const regime = metaEntry?.regime === 'complete' || metaEntry?.regime === 'standard'
+      ? metaEntry.regime
+      : null;
+    return {
+      amount: total,
+      label,
+      regime,
+      isLegacyStudentField: legacyAmount > 0 && enrAmount === 0,
+    };
+  }
+
+  const label =
+    enrollment?.discount_label ||
+    metaEntry?.label ||
+    (enrAmount > 0 ? 'Bourse / Réévaluation' : null);
+  const regime = metaEntry?.regime === 'complete' || metaEntry?.regime === 'standard'
+    ? metaEntry.regime
+    : null;
+
+  return {
+    amount: enrAmount,
+    label,
+    regime,
+    isLegacyStudentField: false,
+  };
+}
+
+/**
+ * Safely persists per-year scholarship label/regime metadata in schools.global_settings.year_discounts
+ * without touching students.discount_amount (so previous academic years stay untouched).
+ */
+export async function saveYearDiscountMetadata(
+  supabaseClient: any,
+  params: {
+    schoolId: string;
+    yearId: string;
+    entries: Array<{
+      studentId: string;
+      amount: number;
+      label: string | null;
+      regime?: 'standard' | 'complete' | null;
+    }>;
+  }
+): Promise<boolean> {
+  const { schoolId, yearId, entries } = params;
+  if (!supabaseClient || !schoolId || !yearId || !entries.length) return false;
+  try {
+    const { data: schoolRow, error: readErr } = await supabaseClient
+      .from('schools')
+      .select('global_settings')
+      .eq('id', schoolId)
+      .maybeSingle();
+    if (readErr) return false;
+
+    const currentSettings =
+      schoolRow?.global_settings && typeof schoolRow.global_settings === 'object'
+        ? { ...schoolRow.global_settings }
+        : {};
+    const allYearDiscounts =
+      currentSettings.year_discounts && typeof currentSettings.year_discounts === 'object'
+        ? { ...currentSettings.year_discounts }
+        : {};
+    const yearMap =
+      allYearDiscounts[yearId] && typeof allYearDiscounts[yearId] === 'object'
+        ? { ...allYearDiscounts[yearId] }
+        : {};
+
+    const nowIso = new Date().toISOString();
+    entries.forEach((entry) => {
+      if (!entry.studentId) return;
+      if (Number(entry.amount || 0) > 0) {
+        yearMap[entry.studentId] = {
+          amount: Number(entry.amount),
+          label: entry.label || 'Bourse / Réévaluation',
+          regime: entry.regime || 'standard',
+          updated_at: nowIso,
+        };
+      } else {
+        delete yearMap[entry.studentId];
+      }
+    });
+
+    allYearDiscounts[yearId] = yearMap;
+    currentSettings.year_discounts = allYearDiscounts;
+
+    const { error: updateErr } = await supabaseClient
+      .from('schools')
+      .update({ global_settings: currentSettings })
+      .eq('id', schoolId);
+    return !updateErr;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Checks whether a payroll period (month/year) falls within the given academic year window.
  */

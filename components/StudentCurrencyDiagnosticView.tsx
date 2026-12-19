@@ -30,6 +30,7 @@ import { useSchool } from '../contexts/SchoolContext';
 import { formatStudentName } from '../utils/formatters';
 import { computeFeeCategoryBalance } from '../utils/financeCalculations';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
 import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 
 interface StudentCurrencyDiagnosticViewProps {
@@ -554,19 +555,26 @@ export const StudentCurrencyDiagnosticView: React.FC<StudentCurrencyDiagnosticVi
         else campPrimary += req;
       });
 
-      // Discounts / Scholarships
-      const totalDiscountRaw =
-        Number(currentEnrollment?.tuition_discount || 0) +
-        Number(student.discount_amount || 0);
-      const discountLabel = student.discount_label || (totalDiscountRaw > 0 ? 'Bourse / Réduction' : '');
+      // Discounts / Scholarships (strictement isolés par année académique)
+      const diagYearScope = getAcademicYearScope(academicYears, effectiveYear);
+      const resolvedDiagDiscount = getStudentYearDiscount({
+        student,
+        enrollment: currentEnrollment || null,
+        yearScope: diagYearScope,
+        targetYearId,
+        schoolGlobalSettings: (school as any)?.global_settings,
+      });
+      const totalDiscountRaw = resolvedDiagDiscount.amount;
+      const discountLabel = resolvedDiagDiscount.label || (totalDiscountRaw > 0 ? 'Bourse / Réduction' : '');
       const labelLower = discountLabel.toLowerCase();
       const isCompleteScholarship = Boolean(
-        discountLabel &&
-          (labelLower.includes('complète') ||
-            labelLower.includes('complete') ||
-            labelLower.includes('sociale') ||
-            labelLower.includes('frais divers') ||
-            labelLower.includes('intégrale'))
+        resolvedDiagDiscount.regime === 'complete' ||
+          (discountLabel &&
+            (labelLower.includes('complète') ||
+              labelLower.includes('complete') ||
+              labelLower.includes('sociale') ||
+              labelLower.includes('frais divers') ||
+              labelLower.includes('intégrale')))
       );
 
       const tuitionTheoreticalGross = tuitionPrimary + tuitionUSD * activeRate;

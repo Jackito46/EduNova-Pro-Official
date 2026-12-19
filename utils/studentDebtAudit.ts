@@ -1,6 +1,7 @@
 import { supabase, withTimeout } from '../supabase';
 import { computeFeeCategoryBalance } from './financeCalculations';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { getAcademicYearScope, getStudentYearDiscount } from './academicYearScope';
 
 export interface StudentDebtAuditOptions {
   studentId: string;
@@ -153,7 +154,7 @@ export async function computeCertifiedStudentArrears({
     effectiveSchoolId = effectiveSchoolId || studentData.school_id;
 
     // 2. Charger en parallèle toutes les données comptables via select('*') pour éviter toute erreur de colonne manquante selon les schémas d'école
-    const [yearsRes, enrollmentsPrimaryRes, paymentsPrimaryRes, adHocPrimaryRes, rateRes] = await withTimeout(
+    const [yearsRes, enrollmentsPrimaryRes, paymentsPrimaryRes, adHocPrimaryRes, rateRes, schoolSettingsRes] = await withTimeout(
       Promise.all([
         supabase
           .from('academic_years')
@@ -176,11 +177,17 @@ export async function computeCertifiedStudentArrears({
           .select('*')
           .eq('school_id', effectiveSchoolId)
           .order('effective_date', { ascending: false })
-          .limit(1)
+          .limit(1),
+        supabase
+          .from('schools')
+          .select('global_settings')
+          .eq('id', effectiveSchoolId)
+          .maybeSingle()
       ]),
       9000,
       'Délai dépassé lors de l\'audit financier du dossier.'
     );
+    const schoolGlobalSettings = (schoolSettingsRes?.data as any)?.global_settings;
 
     // Tolérance de repli si une relation imbriquée échoue sur un schéma ancien (évite d'ignorer silencieusement des versements)
     let rawEnrollments = enrollmentsPrimaryRes.data;
@@ -379,8 +386,15 @@ export async function computeCertifiedStudentArrears({
       const miscUSD = plan && plan.is_misc_mandatory ? Number(plan.misc_fee_usd || 0) : 0;
       const miscBal = computeFeeCategoryBalance(miscHTG, miscUSD, miscPayments, currentExchangeRate);
 
-      // 3. Frais de Scolarité
-      const totalYearDiscount = Number(enr.tuition_discount || 0) + Number(studentData.discount_amount || 0);
+      // 3. Frais de Scolarité (remises strictement isolées par année académique)
+      const enrYearScope = getAcademicYearScope(allYears, yearsMap.get(yrId) || enr.academic_year);
+      const totalYearDiscount = getStudentYearDiscount({
+        student: studentData,
+        enrollment: enr,
+        yearScope: enrYearScope,
+        targetYearId: yrId,
+        schoolGlobalSettings,
+      }).amount;
       const baseTuitionHTG = plan
         ? Number((studentData.is_foreign && plan.foreign_tuition_fee ? plan.foreign_tuition_fee : plan.tuition_fee) || 0)
         : 0;

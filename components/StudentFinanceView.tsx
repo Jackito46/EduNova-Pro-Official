@@ -29,6 +29,7 @@ import { toast } from 'sonner';
 import { computeFeeCategoryBalance, getFormattedFeeRowDetails } from '../utils/financeCalculations';
 import { StudentWalletTopUpModal } from './StudentWalletTopUpModal';
 import { isPaymentCompleted } from '../src/utils/payment';
+import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
 import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 import { sendPaymentConfirmationSms } from '../services/paymentSmsService';
 
@@ -38,7 +39,7 @@ interface StudentFinanceViewProps {
 
 export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) => {
   const location = useLocation();
-  const { school, terminology, activeAcademicYear, setSelectedAcademicYearId } = useSchool();
+  const { school, terminology, activeAcademicYear, academicYears, setSelectedAcademicYearId } = useSchool();
   const isMultiCurrency = Boolean(school?.global_settings?.multi_currency_enabled);
   const { studentData, activeYear, loading: studentLoading } = useStudent(user);
   const isEnrolledInSelectedYear = studentData?.isEnrolledInTargetYear !== false;
@@ -565,8 +566,17 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
   const miscNativeHTG = isEnrolledInSelectedYear ? Number(feePlan?.misc_fee_htg || 0) : 0;
   const miscNativeUSD = isEnrolledInSelectedYear ? Number(feePlan?.misc_fee_usd || 0) : 0;
 
-  // Remises
-  const totalDiscount = isEnrolledInSelectedYear ? Number(studentData.discount_amount || 0) : 0;
+  // Remises (strictement isolées par année académique)
+  const studentFinanceYearScope = getAcademicYearScope(academicYears || [], activeYear || activeAcademicYear);
+  const totalDiscount = isEnrolledInSelectedYear
+    ? getStudentYearDiscount({
+        student: studentData,
+        enrollment: (studentData as any)?.currentEnrollment || (studentData as any)?.enrollment || null,
+        yearScope: studentFinanceYearScope,
+        targetYearId: activeYear?.id || activeAcademicYear?.id || null,
+        schoolGlobalSettings: (school as any)?.global_settings,
+      }).amount
+    : 0;
 
   // Calculs via le moteur financier unifié multi-devises
   const admissionDetails = getFormattedFeeRowDetails(admissionNativeHTG, admissionNativeUSD, admissionPayments, exchangeRate, 0);

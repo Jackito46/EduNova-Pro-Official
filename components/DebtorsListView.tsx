@@ -10,6 +10,7 @@ import { useSchool } from '../contexts/SchoolContext';
 import { UserProfile } from '../types';
 import { toast } from 'sonner';
 import { formatStudentName } from '../utils/formatters';
+import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
 
 interface Debtor {
   id: string;
@@ -41,18 +42,18 @@ const DebtorsListView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch active academic year
-      const { data: activeYear } = await supabase
+      // 1. Fetch academic years to resolve active year and isolation scope
+      const { data: allYears } = await supabase
         .from('academic_years')
-        .select('id')
-        .eq('school_id', user.school_id)
-        .or('is_active.eq.true,status.eq.ACTIVE')
-        .maybeSingle();
+        .select('*')
+        .eq('school_id', user.school_id);
+      const activeYear = (allYears || []).find((y: any) => y.is_active || y.status === 'ACTIVE') || null;
 
       if (!activeYear) {
         setLoading(false);
         return;
       }
+      const yearScope = getAcademicYearScope(allYears || [], activeYear);
 
       // 2. Fetch all students and their classes
       let studentsQuery = supabase
@@ -114,7 +115,13 @@ const DebtorsListView: React.FC<{ user: UserProfile }> = ({ user }) => {
           const baseInscription = isReenroll ? Number(plan.reenrollment_fee || 0) : Number(plan.inscription_fee || 0);
           const baseMisc = plan.is_misc_mandatory ? Number(plan.misc_fee_htg || 0) : 0;
           
-          const discount = Number(s.discount_amount || 0) + Number(enrollment?.tuition_discount || 0);
+          const discount = getStudentYearDiscount({
+            student: s,
+            enrollment: enrollment || null,
+            yearScope,
+            targetYearId: activeYear.id,
+            schoolGlobalSettings: (school as any)?.global_settings,
+          }).amount;
           const addition = Number(enrollment?.tuition_addition || 0);
           const originalDue = baseTuition + baseInscription + baseMisc + addition;
           

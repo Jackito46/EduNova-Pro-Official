@@ -8,6 +8,7 @@ import { supabase } from '../supabase';
 import { useSchool } from '../contexts/SchoolContext';
 import { computeFeeCategoryBalance } from '../utils/financeCalculations';
 import { isWalletDeposit } from '../src/utils/payment';
+import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
 
 export interface StudentSolvencySummaryProps {
   studentId: string;
@@ -137,7 +138,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
       // 3. Charger l'élève, ses inscriptions et sa classe effective (privilégier le préchargé en mémoire)
       let studentRecord = preloadedStudent || null;
       let enrollmentRecord = preloadedEnrollments && preloadedEnrollments.length > 0
-        ? (preloadedEnrollments.find((e: any) => e.academic_year_id === targetYearId) || preloadedEnrollments[0] || null)
+        ? (preloadedEnrollments.find((e: any) => e.academic_year_id === targetYearId) || null)
         : null;
       let previousEnrollments = preloadedEnrollments || [];
       let adHocFeesList = preloadedCampaigns || [];
@@ -337,10 +338,20 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
       const miscPayments = validPayments.filter(p => !isCampaignPayment(p) && !isAdmissionPayment(p) && isMiscPayment(p));
       const tuitionPayments = validPayments.filter(p => !isCampaignPayment(p) && !isAdmissionPayment(p) && !isMiscPayment(p));
 
-      // 8. Déductions & ajouts
-      const tuitionDiscount = Number(enrollmentRecord?.tuition_discount || 0);
-      const studentDirectDiscount = Number(studentRecord?.discount_amount || 0);
-      const totalDiscount = tuitionDiscount + studentDirectDiscount;
+      // 8. Déductions & ajouts (strictement isolés par année académique)
+      const { data: schoolYearsList } = await supabase
+        .from('academic_years')
+        .select('*')
+        .eq('school_id', effectiveSchoolId);
+      const targetYearObjForScope = (schoolYearsList || []).find((y: any) => y.id === targetYearId) || null;
+      const targetYearScope = getAcademicYearScope(schoolYearsList || [], targetYearObjForScope);
+      const totalDiscount = getStudentYearDiscount({
+        student: studentRecord,
+        enrollment: enrollmentRecord,
+        yearScope: targetYearScope,
+        targetYearId,
+        schoolGlobalSettings: (school as any)?.global_settings,
+      }).amount;
       const tuitionAddition = Number(enrollmentRecord?.tuition_addition || 0);
 
       // 9. Calcul précis par catégorie via computeFeeCategoryBalance

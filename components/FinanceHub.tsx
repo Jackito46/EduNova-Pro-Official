@@ -47,6 +47,7 @@ import { ApiVaultService } from '../services/apiVaultService';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
 import {
   getAcademicYearScope,
+  getStudentYearDiscount,
   isPayrollSlipInAcademicYear,
   OtherSessionNotice,
   CrossSessionTransactionItem,
@@ -296,7 +297,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       // Lancement simultané de TOUTES les requêtes en parallèle (1 seul aller-retour réseau)
       let paymentsQuery = supabase
         .from('payments')
-        .select('id, amount, amount_htg_equivalent, currency, payment_method, method, status, moncash_status, fee_type, nature, description, notes, payment_type, type, academic_year_id, ad_hoc_campaign_id, created_at, student_id, campaign:ad_hoc_campaigns(id, name)')
+        .select('*, campaign:ad_hoc_campaigns(id, name)')
         .eq('school_id', user.school_id);
       if (activeCampusId && isValidUuid(activeCampusId)) {
         paymentsQuery = paymentsQuery.eq('campus_id', activeCampusId);
@@ -304,7 +305,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       let suppliesQuery = supabase
         .from('school_supplies')
-        .select('id, transaction_id, student_id, total_amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, created_at, academic_year_id, payments:supply_payments(amount, amount_htg_equivalent, currency, payment_date)')
+        .select('*, payments:supply_payments(amount, amount_htg_equivalent, currency, payment_date)')
         .eq('school_id', user.school_id);
       if (activeCampusId && isValidUuid(activeCampusId)) {
         suppliesQuery = suppliesQuery.eq('campus_id', activeCampusId);
@@ -333,7 +334,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       const plansQuery = supabase.from('fee_plans').select('*').eq('school_id', user.school_id);
-      const enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id').eq('school_id', user.school_id);
+      const enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id, tuition_discount').eq('school_id', user.school_id);
       const classesQuery = supabase.from('classes').select('id, name').eq('school_id', user.school_id);
       const rateQuery = supabase.from('exchange_rates').select('*').eq('school_id', user.school_id).order('effective_date', { ascending: false }).limit(1);
       const activeYearQuery = supabase.from('academic_years').select('*').eq('school_id', user.school_id).order('created_at', { ascending: false });
@@ -383,7 +384,12 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                          allYears[0];
       const yearScope = getAcademicYearScope(allYears, activeYear);
 
-      const paymentsRaw = paymentsRes.data || [];
+      let paymentsRaw = paymentsRes.data || [];
+      if (paymentsRes.error) {
+        console.warn('FinanceHub payments fallback query:', paymentsRes.error);
+        const fbPay = await supabase.from('payments').select('*').eq('school_id', user.school_id);
+        paymentsRaw = fbPay.data || [];
+      }
       const payments = activeYear
         ? paymentsRaw.filter((p: any) =>
             p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
@@ -826,14 +832,18 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         // Group enrollments by student to identify returning students and active class
         const studentEnrollments = new Map<string, string[]>();
         const studentActiveClassMap = new Map<string, string>();
+        const studentActiveEnrollmentMap = new Map<string, any>();
         enrollments?.forEach(e => {
           const list = studentEnrollments.get(e.student_id) || [];
           list.push(e.academic_year_id);
           studentEnrollments.set(e.student_id, list);
-          if (e.academic_year_id === activeYear?.id && e.class_id) {
-            studentActiveClassMap.set(e.student_id, e.class_id);
+          if (e.academic_year_id === activeYear?.id) {
+            if (e.class_id) studentActiveClassMap.set(e.student_id, e.class_id);
+            studentActiveEnrollmentMap.set(e.student_id, e);
           }
         });
+        const schoolGlobalSettingsForDiscounts =
+          (schoolSettingsRes?.data as any)?.global_settings || (school as any)?.global_settings;
         
         let expected = 0;
         let expectedHTG = 0;
@@ -858,6 +868,14 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         activeStudents.forEach(s => {
           const activeClassId = studentActiveClassMap.get(s.id) || s.class_id;
+          const activeEnrollment = studentActiveEnrollmentMap.get(s.id) || null;
+          const resolvedDiscount = getStudentYearDiscount({
+            student: s,
+            enrollment: activeEnrollment,
+            yearScope,
+            targetYearId: activeYear?.id || null,
+            schoolGlobalSettings: schoolGlobalSettingsForDiscounts,
+          });
           const plan = plansMap.get(activeClassId) || plansMap.get(s.class_id);
           const studentClassName = classesMap.get(activeClassId) || classesMap.get(s.class_id) || classesMap.get(plan?.class_id) || plan?.class_name || 'Non spécifiée';
           
@@ -888,8 +906,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             const studentGrossHTG = baseHTG + miscHTG;
             const studentGrossUSD_raw = baseUSD_raw + miscUSD_raw;
             
-            const studentDiscount = Number(s.discount_amount || 0);
-            const discountLabel = (s.discount_label || '').toLowerCase();
+            const studentDiscount = resolvedDiscount.amount;
+            const discountLabel = (resolvedDiscount.label || '').toLowerCase();
 
             let sReductHTG = 0;
             let sReductUSD = 0;
@@ -973,7 +991,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 gender: s.gender,
                 regime: (s as any).regime || (s as any).boarding_type || null,
                 className: studentClassName,
-                discountLabel: s.discount_label || 'Bourse / Réduction',
+                discountLabel: resolvedDiscount.label || 'Bourse / Réduction',
                 discountAmountHTG: studentDiscount,
                 inscriptionHTG,
                 inscriptionUSD: inscriptionUSD_raw,
@@ -1013,7 +1031,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             expectedUSD += finalUSD;
           }
           
-          if (Number(s.discount_amount || 0) > 0) {
+          if (resolvedDiscount.amount > 0) {
             discountedCount++;
           }
           

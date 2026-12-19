@@ -23,7 +23,7 @@ import { SelectPill, SelectOption } from './SelectPill';
 import { DatePickerPill } from './DatePickerPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
-import { getAcademicYearScope, emitFinanceDataUpdated, sortAcademicYearsChronologically } from '../utils/academicYearScope';
+import { getAcademicYearScope, getStudentYearDiscount, emitFinanceDataUpdated, sortAcademicYearsChronologically } from '../utils/academicYearScope';
 
 interface ReportsViewProps {
   user: UserProfile;
@@ -285,14 +285,25 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
         allYears[allYears.length - 1] ||
         null;
 
-      const { data: enrollmentsData } = await supabase
-        .from('enrollments')
-        .select('student_id, academic_year_id, class_id')
-        .eq('school_id', user.school_id);
+      const reductionYearScope = reductionTargetYearObj
+        ? getAcademicYearScope(allYears, reductionTargetYearObj)
+        : { isInitialOrSoleYear: false, allowUntaggedLegacy: false };
+
+      const [{ data: enrollmentsData }, { data: schoolSettingsData }] = await Promise.all([
+        supabase
+          .from('enrollments')
+          .select('student_id, academic_year_id, class_id, tuition_discount')
+          .eq('school_id', user.school_id),
+        supabase
+          .from('schools')
+          .select('global_settings')
+          .eq('id', user.school_id)
+          .maybeSingle(),
+      ]);
 
       let studentsQuery = supabase
         .from('students')
-        .select('id, first_name, last_name, class_id, campus_id, discount_amount')
+        .select('id, first_name, last_name, class_id, campus_id, discount_amount, discount_label')
         .eq('school_id', user.school_id);
       
       if (effectiveCampusId) {
@@ -303,18 +314,27 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
 
       if (studentsError) throw studentsError;
 
-      const targetYearEnrolledIds = new Set<string>();
+      const targetYearEnrollmentMap = new Map<string, any>();
       (enrollmentsData || []).forEach((e: any) => {
         if (reductionTargetYearObj && e.academic_year_id === reductionTargetYearObj.id && e.student_id) {
-          targetYearEnrolledIds.add(e.student_id);
+          targetYearEnrollmentMap.set(e.student_id, e);
         }
       });
 
       const hasAnyEnrollments = (enrollmentsData || []).length > 0;
+      const schoolGlobalSettingsForDiscounts =
+        (schoolSettingsData as any)?.global_settings || (school as any)?.global_settings;
       let totalReductions = 0;
       studentsData?.forEach(s => {
-        if (!hasAnyEnrollments || !reductionTargetYearObj || targetYearEnrolledIds.has(s.id)) {
-          totalReductions += Number(s.discount_amount || 0);
+        const targetEnr = targetYearEnrollmentMap.get(s.id) || null;
+        if (!hasAnyEnrollments || !reductionTargetYearObj || targetEnr) {
+          totalReductions += getStudentYearDiscount({
+            student: s,
+            enrollment: targetEnr,
+            yearScope: reductionYearScope,
+            targetYearId: reductionTargetYearObj?.id || null,
+            schoolGlobalSettings: schoolGlobalSettingsForDiscounts,
+          }).amount;
         }
       });
       const reductionScopeLabel = reductionTargetYearObj?.label || reductionTargetYearObj?.name || 'Session active';

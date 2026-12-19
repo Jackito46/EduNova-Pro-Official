@@ -28,9 +28,14 @@ import * as XLSX from 'xlsx';
 import { useSchool } from '../contexts/SchoolContext';
 import { SelectPill } from './SelectPill';
 import { GraduationCap } from 'lucide-react';
+import {
+  getAcademicYearScope,
+  getStudentYearDiscount,
+  sortAcademicYearsChronologically
+} from '../utils/academicYearScope';
 
 const ReductionReportView: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { terminology, currentCampusId, campuses, school } = useSchool();
+  const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear } = useSchool();
   const { ipAddress } = useSecurity();
   const hasMultipleCampuses = Array.isArray(campuses) && campuses.length > 1;
 
@@ -56,10 +61,21 @@ const ReductionReportView: React.FC<{ user: UserProfile }> = ({ user }) => {
     if (!user?.school_id) return;
     setLoading(true);
     try {
-      // 1. Fetch active year
-      const { data: years } = await supabase.from('academic_years').select('*').eq('school_id', user.school_id);
-      const year = years?.find(y => y.is_active || y.status === 'ACTIVE') || years?.[0];
+      // 1. Fetch academic years & school global settings
+      const [{ data: years }, { data: schoolRow }] = await Promise.all([
+        supabase.from('academic_years').select('*').eq('school_id', user.school_id),
+        supabase.from('schools').select('global_settings').eq('id', user.school_id).maybeSingle(),
+      ]);
+      const sortedYears = sortAcademicYearsChronologically(years || []);
+      const preferredYear = selectedAcademicYear || activeAcademicYear;
+      const year =
+        (preferredYear && sortedYears.find(y => y.id === preferredYear.id)) ||
+        sortedYears.find(y => y.is_active || y.status === 'ACTIVE') ||
+        sortedYears[sortedYears.length - 1] ||
+        null;
       setActiveYear(year);
+      const yearScope = getAcademicYearScope(sortedYears, year);
+      const schoolSettings = (schoolRow as any)?.global_settings || (school as any)?.global_settings;
 
       // 2. Fetch classes for filtering
       let classesQuery = supabase
@@ -76,19 +92,96 @@ const ReductionReportView: React.FC<{ user: UserProfile }> = ({ user }) => {
       const { data: classesData } = await classesQuery;
       if (classesData) setClasses(classesData);
 
-      // 3. Fetch students with discounts
-      let studentsQuery = supabase
-        .from('students')
-        .select('*, class:classes(id, name, campus_id)')
-        .eq('school_id', user.school_id)
-        .gt('discount_amount', 0);
-        
-      if (activeCampus) {
-        studentsQuery = studentsQuery.eq('campus_id', activeCampus);
+      // 3. Fetch students with year-scoped discounts
+      if (yearScope.isInitialOrSoleYear || !year) {
+        let studentsQuery = supabase
+          .from('students')
+          .select('*, class:classes(id, name, campus_id)')
+          .eq('school_id', user.school_id);
+        if (activeCampus) {
+          studentsQuery = studentsQuery.eq('campus_id', activeCampus);
+        }
+
+        const [{ data: stuRows }, { data: enrRows }] = await Promise.all([
+          studentsQuery.order('discount_amount', { ascending: false }),
+          year
+            ? supabase
+                .from('enrollments')
+                .select('student_id, academic_year_id, class_id, tuition_discount')
+                .eq('school_id', user.school_id)
+                .eq('academic_year_id', year.id)
+            : Promise.resolve({ data: [] } as any),
+        ]);
+        const enrMap = new Map<string, any>();
+        (enrRows || []).forEach((e: any) => enrMap.set(e.student_id, e));
+
+        const rows = (stuRows || [])
+          .map((s: any) => {
+            const enr = enrMap.get(s.id) || null;
+            const resolved = getStudentYearDiscount({
+              student: s,
+              enrollment: enr,
+              yearScope,
+              targetYearId: year?.id || null,
+              schoolGlobalSettings: schoolSettings,
+            });
+            return {
+              ...s,
+              discount_amount: resolved.amount,
+              discount_label: resolved.label,
+            };
+          })
+          .filter((s: any) => Number(s.discount_amount || 0) > 0)
+          .sort((a: any, b: any) => Number(b.discount_amount || 0) - Number(a.discount_amount || 0));
+        setStudents(rows);
+      } else {
+        const { data: enrRows } = await supabase
+          .from('enrollments')
+          .select('student_id, academic_year_id, class_id, tuition_discount')
+          .eq('school_id', user.school_id)
+          .eq('academic_year_id', year.id)
+          .gt('tuition_discount', 0);
+
+        const studentIds = Array.from(new Set((enrRows || []).map((e: any) => e.student_id).filter(Boolean)));
+        if (studentIds.length === 0) {
+          setStudents([]);
+          return;
+        }
+
+        let studentsQuery = supabase
+          .from('students')
+          .select('*, class:classes(id, name, campus_id)')
+          .eq('school_id', user.school_id)
+          .in('id', studentIds);
+        if (activeCampus) {
+          studentsQuery = studentsQuery.eq('campus_id', activeCampus);
+        }
+
+        const { data: stuRows } = await studentsQuery;
+        const enrMap = new Map<string, any>();
+        (enrRows || []).forEach((e: any) => enrMap.set(e.student_id, e));
+
+        const rows = (stuRows || [])
+          .map((s: any) => {
+            const enr = enrMap.get(s.id) || null;
+            const resolved = getStudentYearDiscount({
+              student: s,
+              enrollment: enr,
+              yearScope,
+              targetYearId: year.id,
+              schoolGlobalSettings: schoolSettings,
+            });
+            return {
+              ...s,
+              class_id: enr?.class_id || s.class_id,
+              discount_amount: resolved.amount,
+              discount_label: resolved.label,
+            };
+          })
+          .filter((s: any) => Number(s.discount_amount || 0) > 0)
+          .sort((a: any, b: any) => Number(b.discount_amount || 0) - Number(a.discount_amount || 0));
+        setStudents(rows);
       }
-      
-      const { data } = await studentsQuery.order('discount_amount', { ascending: false });
-      setStudents(data || []);
     } catch (err) {
       console.error("Report error:", err);
     } finally {
@@ -98,7 +191,7 @@ const ReductionReportView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   useEffect(() => {
     fetchData();
-  }, [user?.school_id, selectedCampusFilter, currentCampusId]);
+  }, [user?.school_id, selectedCampusFilter, currentCampusId, selectedAcademicYear?.id, activeAcademicYear?.id]);
 
   const filteredStudents = useMemo(() => {
     return students.filter(s => {

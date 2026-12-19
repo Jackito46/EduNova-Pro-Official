@@ -46,6 +46,13 @@ import { SelectPill, SelectOption } from './SelectPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { useSecurity } from './SecurityGuard';
 import { appendSecuritySheet } from '../utils/excelWatermark';
+import {
+  getAcademicYearScope,
+  getStudentYearDiscount,
+  saveYearDiscountMetadata,
+  sortAcademicYearsChronologically,
+  emitFinanceDataUpdated
+} from '../utils/academicYearScope';
 
 const discountSchema = z.object({
   category: z.string().min(1, "Veuillez sélectionner un motif de réévaluation"),
@@ -189,7 +196,7 @@ type TargetType = 'student' | 'class' | 'school';
 type ViewTab = 'form' | 'register' | 'report';
 
 const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { school, terminology, currentCampusId, campuses } = useSchool();
+  const { school, terminology, currentCampusId, campuses, activeAcademicYear, selectedAcademicYear } = useSchool();
   const { ipAddress } = useSecurity();
   const hasMultipleCampuses = Array.isArray(campuses) && campuses.length > 1;
 
@@ -210,6 +217,8 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [activeYear, setActiveYear] = useState<any>(null);
+  const [allYears, setAllYears] = useState<any[]>([]);
+  const [schoolSettings, setSchoolSettings] = useState<any>(null);
 
   // Registre des Réévaluations State
   const [registerLoading, setRegisterLoading] = useState(false);
@@ -231,8 +240,19 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
   useEffect(() => {
     const fetchInitial = async () => {
       if (!user?.school_id) return;
-      const { data: years } = await supabase.from('academic_years').select('*').eq('school_id', user.school_id);
-      const year = years?.find(y => y.is_active || y.status === 'ACTIVE') || years?.[0];
+      const [{ data: years }, { data: schoolRow }] = await Promise.all([
+        supabase.from('academic_years').select('*').eq('school_id', user.school_id),
+        supabase.from('schools').select('global_settings').eq('id', user.school_id).maybeSingle(),
+      ]);
+      const sortedYears = sortAcademicYearsChronologically(years || []);
+      setAllYears(sortedYears);
+      if (schoolRow?.global_settings) setSchoolSettings(schoolRow.global_settings);
+      const preferredYear = selectedAcademicYear || activeAcademicYear;
+      const year =
+        (preferredYear && sortedYears.find(y => y.id === preferredYear.id)) ||
+        sortedYears.find(y => y.is_active || y.status === 'ACTIVE') ||
+        sortedYears[sortedYears.length - 1] ||
+        null;
       setActiveYear(year);
 
       let clsQuery = supabase
@@ -250,7 +270,9 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       setClasses(cls || []);
     };
     fetchInitial();
-  }, [user?.school_id, user?.campus_id, selectedCampusFilterId]);
+  }, [user?.school_id, user?.campus_id, selectedCampusFilterId, selectedAcademicYear?.id, activeAcademicYear?.id]);
+
+  const yearScope = useMemo(() => getAcademicYearScope(allYears, activeYear), [allYears, activeYear]);
 
   // Recherche dynamique des élèves pour le formulaire
   useEffect(() => {
@@ -414,13 +436,25 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     const paidAmount = payments?.filter(isPaymentCompleted)
       .reduce((acc, p) => acc + Number(p.currency === 'USD' ? p.amount * exchangeRate : (p.amount_htg_equivalent || p.amount || 0)), 0) || 0;
 
-    const existingDiscountAmount = Number(student.discount_amount || 0) + Number(currentEnrollment?.tuition_discount || 0);
+    const resolvedDiscount = getStudentYearDiscount({
+      student,
+      enrollment: currentEnrollment ? { ...currentEnrollment, academic_year_id: activeYear.id } : null,
+      yearScope,
+      targetYearId: activeYear.id,
+      schoolGlobalSettings: schoolSettings || (school as any)?.global_settings,
+    });
+    const existingDiscountAmount = resolvedDiscount.amount;
+    const existingDiscountLabel = resolvedDiscount.label;
     const hasExistingDiscount = existingDiscountAmount > 0;
     const netContractTotal = Math.max(0, initialTotal - existingDiscountAmount);
     const detteRestanteReelle = Math.max(0, netContractTotal - paidAmount);
 
     setSelectedStudent({ 
       ...student, 
+      discount_amount: existingDiscountAmount,
+      discount_label: existingDiscountLabel,
+      currentEnrollment,
+      effectiveClassId,
       admHTG,
       admUSD,
       tuiHTG,
@@ -433,54 +467,160 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       adHocFeesTotal,
       initialTotal, 
       existingDiscountAmount,
+      existingDiscountLabel,
       hasExistingDiscount, 
       netContractTotal,
       detteRestanteReelle,
       paidAmount,
       exchangeRate
     });
-  }, [activeYear, user.school_id]);
+  }, [activeYear, user.school_id, yearScope, schoolSettings, school]);
 
-  // Charger le registre des réévaluations
+  // Charger le registre des réévaluations (strictement isolé par année académique)
   const fetchRegisterData = useCallback(async () => {
     if (!user?.school_id) return;
     setRegisterLoading(true);
     try {
-      let query = supabase
-        .from('students')
-        .select(`
-          id,
-          first_name,
-          last_name,
-          discount_amount,
-          discount_label,
-          campus_id,
-          class_id,
-          created_at,
-          class:classes (
-            id,
-            name,
-            level
-          )
-        `)
-        .eq('school_id', user.school_id)
-        .gt('discount_amount', 0);
+      const [{ data: yearsData }, { data: schoolRow }] = await Promise.all([
+        supabase.from('academic_years').select('*').eq('school_id', user.school_id),
+        supabase.from('schools').select('global_settings').eq('id', user.school_id).maybeSingle(),
+      ]);
+      const sortedYears = sortAcademicYearsChronologically(yearsData || []);
+      const preferredYear = selectedAcademicYear || activeAcademicYear || activeYear;
+      const targetYear =
+        (preferredYear && sortedYears.find(y => y.id === preferredYear.id)) ||
+        sortedYears.find(y => y.is_active || y.status === 'ACTIVE') ||
+        sortedYears[sortedYears.length - 1] ||
+        null;
+      const targetScope = getAcademicYearScope(sortedYears, targetYear);
+      const latestSettings = schoolRow?.global_settings || schoolSettings || (school as any)?.global_settings;
+      if (schoolRow?.global_settings) setSchoolSettings(schoolRow.global_settings);
 
       const activeCampusId = user.campus_id || (registerCampusFilter !== 'all' ? registerCampusFilter : null);
-      if (activeCampusId) {
-        query = query.eq('campus_id', activeCampusId);
-      }
 
-      const { data, error } = await query.order('last_name');
-      if (error) throw error;
-      setDiscountedStudents(data || []);
+      if (targetScope.isInitialOrSoleYear || !targetYear) {
+        let query = supabase
+          .from('students')
+          .select(`
+            id,
+            first_name,
+            last_name,
+            discount_amount,
+            discount_label,
+            campus_id,
+            class_id,
+            created_at,
+            class:classes (
+              id,
+              name,
+              level
+            )
+          `)
+          .eq('school_id', user.school_id);
+        if (activeCampusId) query = query.eq('campus_id', activeCampusId);
+
+        const [{ data: stuRows, error }, { data: enrRows }] = await Promise.all([
+          query.order('last_name'),
+          targetYear
+            ? supabase
+                .from('enrollments')
+                .select('student_id, academic_year_id, class_id, tuition_discount')
+                .eq('school_id', user.school_id)
+                .eq('academic_year_id', targetYear.id)
+            : Promise.resolve({ data: [] } as any),
+        ]);
+        if (error) throw error;
+        const enrMap = new Map<string, any>();
+        (enrRows || []).forEach((e: any) => enrMap.set(e.student_id, e));
+
+        const rows = (stuRows || [])
+          .map((st: any) => {
+            const enr = enrMap.get(st.id) || null;
+            const resolved = getStudentYearDiscount({
+              student: st,
+              enrollment: enr,
+              yearScope: targetScope,
+              targetYearId: targetYear?.id || null,
+              schoolGlobalSettings: latestSettings,
+            });
+            return {
+              ...st,
+              discount_amount: resolved.amount,
+              discount_label: resolved.label,
+            };
+          })
+          .filter((st: any) => Number(st.discount_amount || 0) > 0);
+        setDiscountedStudents(rows);
+      } else {
+        // Nouvelle année académique : ne lire STRICTEMENT que les bourses/réévaluations de cette session (enrollments.tuition_discount)
+        const { data: enrRows, error: enrErr } = await supabase
+          .from('enrollments')
+          .select('id, student_id, academic_year_id, class_id, tuition_discount')
+          .eq('school_id', user.school_id)
+          .eq('academic_year_id', targetYear.id)
+          .gt('tuition_discount', 0);
+        if (enrErr) throw enrErr;
+
+        const studentIds = Array.from(new Set((enrRows || []).map((e: any) => e.student_id).filter(Boolean)));
+        if (studentIds.length === 0) {
+          setDiscountedStudents([]);
+          return;
+        }
+
+        let stuQuery = supabase
+          .from('students')
+          .select(`
+            id,
+            first_name,
+            last_name,
+            discount_amount,
+            discount_label,
+            campus_id,
+            class_id,
+            created_at,
+            class:classes (
+              id,
+              name,
+              level
+            )
+          `)
+          .eq('school_id', user.school_id)
+          .in('id', studentIds);
+        if (activeCampusId) stuQuery = stuQuery.eq('campus_id', activeCampusId);
+
+        const { data: stuRows, error: stuErr } = await stuQuery.order('last_name');
+        if (stuErr) throw stuErr;
+
+        const enrMap = new Map<string, any>();
+        (enrRows || []).forEach((e: any) => enrMap.set(e.student_id, e));
+
+        const rows = (stuRows || [])
+          .map((st: any) => {
+            const enr = enrMap.get(st.id) || null;
+            const resolved = getStudentYearDiscount({
+              student: st,
+              enrollment: enr,
+              yearScope: targetScope,
+              targetYearId: targetYear.id,
+              schoolGlobalSettings: latestSettings,
+            });
+            return {
+              ...st,
+              class_id: enr?.class_id || st.class_id,
+              discount_amount: resolved.amount,
+              discount_label: resolved.label,
+            };
+          })
+          .filter((st: any) => Number(st.discount_amount || 0) > 0);
+        setDiscountedStudents(rows);
+      }
     } catch (err: any) {
       console.error("Erreur chargement registre réévaluations:", err);
       toast.error("Impossible de charger le registre des réévaluations.");
     } finally {
       setRegisterLoading(false);
     }
-  }, [user?.school_id, user?.campus_id, registerCampusFilter]);
+  }, [user?.school_id, user?.campus_id, registerCampusFilter, selectedAcademicYear?.id, activeAcademicYear?.id, activeYear?.id]);
 
   useEffect(() => {
     if (activeTab === 'register') {
@@ -632,16 +772,65 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           computedLabel = cat.label;
         }
 
-        const { error } = await supabase
-          .from('students')
-          .update({ 
-            discount_amount: discountValue,
-            discount_label: computedLabel
-          })
-          .eq('id', selectedStudent.id)
-          .eq('school_id', user.school_id);
+        if (yearScope.isInitialOrSoleYear || !activeYear?.id) {
+          const { error } = await supabase
+            .from('students')
+            .update({ 
+              discount_amount: discountValue,
+              discount_label: computedLabel
+            })
+            .eq('id', selectedStudent.id)
+            .eq('school_id', user.school_id);
+          if (error) throw error;
 
-        if (error) throw error;
+          if (activeYear?.id) {
+            await supabase
+              .from('enrollments')
+              .update({ tuition_discount: 0 })
+              .eq('school_id', user.school_id)
+              .eq('student_id', selectedStudent.id)
+              .eq('academic_year_id', activeYear.id);
+          }
+        } else {
+          // Nouvelle année académique : sauvegarder STRICTEMENT sur l'inscription de l'année active
+          // sans jamais altérer students.discount_amount (historique des années antérieures préservé)
+          const { data: existingEnr } = await supabase
+            .from('enrollments')
+            .select('id')
+            .eq('school_id', user.school_id)
+            .eq('student_id', selectedStudent.id)
+            .eq('academic_year_id', activeYear.id)
+            .maybeSingle();
+
+          if (!existingEnr) {
+            throw new Error(
+              `Cet(te) ${terminology.student.toLowerCase()} n'est pas encore inscrit(e) pour la session ${activeYear.label || 'active'}. Veuillez d'abord valider son inscription pour cette année.`
+            );
+          }
+
+          const { error: enrErr } = await supabase
+            .from('enrollments')
+            .update({ tuition_discount: discountValue })
+            .eq('id', existingEnr.id)
+            .eq('school_id', user.school_id);
+          if (enrErr) throw enrErr;
+        }
+
+        if (activeYear?.id) {
+          await saveYearDiscountMetadata(supabase, {
+            schoolId: user.school_id,
+            yearId: activeYear.id,
+            entries: [
+              {
+                studentId: selectedStudent.id,
+                amount: discountValue,
+                label: computedLabel,
+                regime: scholarshipRegime,
+              },
+            ],
+          });
+        }
+        emitFinanceDataUpdated(user.school_id);
 
         AuditLogger.log({
           school_id: user.school_id,
@@ -689,19 +878,24 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         const planMap = new Map(plans?.map(p => [p.class_id, p]) || []);
 
-        // Fetch active enrollments (for effective class_id and tuition_addition)
+        // Fetch active enrollments (for effective class_id, tuition_discount and tuition_addition)
         const studentIds = studentsToUpdate.map(s => s.id);
         const { data: activeEnrollments } = await supabase
           .from('enrollments')
-          .select('student_id, class_id, tuition_addition')
+          .select('id, student_id, class_id, tuition_discount, tuition_addition')
           .eq('school_id', user.school_id)
           .eq('academic_year_id', activeYear.id)
           .in('student_id', studentIds);
 
         const activeEnrollMap = new Map(activeEnrollments?.map(e => [e.student_id, e]) || []);
+        const metadataEntries: Array<{ studentId: string; amount: number; label: string | null; regime: 'standard' | 'complete' }> = [];
 
         for (const student of studentsToUpdate) {
           const activeEnroll = activeEnrollMap.get(student.id);
+          if (!yearScope.isInitialOrSoleYear && !activeEnroll) {
+            skippedCount++;
+            continue;
+          }
           const effectiveClassId = activeEnroll?.class_id || student.class_id;
           const plan = planMap.get(effectiveClassId);
 
@@ -725,8 +919,16 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           const baseEligible = scholarshipRegime === 'complete' ? (tuitionTotal + miscTotal) : tuitionTotal;
           let calculatedDiscount = cat.id === 'reset' ? 0 : (cat.id === 'custom' ? Math.max(0, parseFloat(customAmount) || 0) : (baseEligible * cat.value) / 100);
           calculatedDiscount = Math.min(calculatedDiscount, baseEligible);
+
+          const currentYearDiscount = getStudentYearDiscount({
+            student,
+            enrollment: activeEnroll || null,
+            yearScope,
+            targetYearId: activeYear.id,
+            schoolGlobalSettings: schoolSettings || (school as any)?.global_settings,
+          }).amount;
           
-          if (cat.id !== 'reset' && Number(student.discount_amount || 0) >= calculatedDiscount) {
+          if (cat.id !== 'reset' && currentYearDiscount >= calculatedDiscount) {
             skippedCount++;
             continue;
           }
@@ -736,17 +938,48 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
             finalLabel = cat.label;
           }
 
-          await supabase
-            .from('students')
-            .update({ 
-              discount_amount: calculatedDiscount,
-              discount_label: finalLabel
-            })
-            .eq('id', student.id)
-            .eq('school_id', user.school_id);
+          if (yearScope.isInitialOrSoleYear) {
+            await supabase
+              .from('students')
+              .update({ 
+                discount_amount: calculatedDiscount,
+                discount_label: finalLabel
+              })
+              .eq('id', student.id)
+              .eq('school_id', user.school_id);
+            if (activeEnroll?.id) {
+              await supabase
+                .from('enrollments')
+                .update({ tuition_discount: 0 })
+                .eq('id', activeEnroll.id)
+                .eq('school_id', user.school_id);
+            }
+          } else if (activeEnroll?.id) {
+            await supabase
+              .from('enrollments')
+              .update({ tuition_discount: calculatedDiscount })
+              .eq('id', activeEnroll.id)
+              .eq('school_id', user.school_id);
+          }
+
+          metadataEntries.push({
+            studentId: student.id,
+            amount: calculatedDiscount,
+            label: finalLabel,
+            regime: scholarshipRegime,
+          });
             
           updatedCount++;
         }
+
+        if (activeYear?.id && metadataEntries.length > 0) {
+          await saveYearDiscountMetadata(supabase, {
+            schoolId: user.school_id,
+            yearId: activeYear.id,
+            entries: metadataEntries,
+          });
+        }
+        emitFinanceDataUpdated(user.school_id);
 
         AuditLogger.log({
           school_id: user.school_id,
@@ -782,16 +1015,41 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     if (!resetModalStudent || !user?.school_id) return;
     setIsSubmitting(true);
     try {
-      const { error } = await supabase
-        .from('students')
-        .update({
-          discount_amount: 0,
-          discount_label: null
-        })
-        .eq('id', resetModalStudent.id)
-        .eq('school_id', user.school_id);
+      if (yearScope.isInitialOrSoleYear || !activeYear?.id) {
+        const { error } = await supabase
+          .from('students')
+          .update({
+            discount_amount: 0,
+            discount_label: null
+          })
+          .eq('id', resetModalStudent.id)
+          .eq('school_id', user.school_id);
 
-      if (error) throw error;
+        if (error) throw error;
+      }
+
+      if (activeYear?.id) {
+        const { error: enrErr } = await supabase
+          .from('enrollments')
+          .update({ tuition_discount: 0 })
+          .eq('school_id', user.school_id)
+          .eq('student_id', resetModalStudent.id)
+          .eq('academic_year_id', activeYear.id);
+        if (enrErr) throw enrErr;
+
+        await saveYearDiscountMetadata(supabase, {
+          schoolId: user.school_id,
+          yearId: activeYear.id,
+          entries: [
+            {
+              studentId: resetModalStudent.id,
+              amount: 0,
+              label: null,
+            },
+          ],
+        });
+      }
+      emitFinanceDataUpdated(user.school_id);
 
       AuditLogger.log({
         school_id: user.school_id,
@@ -1201,7 +1459,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                         <div>
                           <p className="text-xs font-bold uppercase tracking-wider">Réévaluation déjà existante</p>
                           <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
-                            Cet(te) {terminology.student.toLowerCase()} bénéficie déjà d'un ajustement de <strong>{selectedStudent.discount_amount?.toLocaleString()} HTG</strong> ({selectedStudent.discount_label}).
+                            Cet(te) {terminology.student.toLowerCase()} bénéficie déjà d'un ajustement de <strong>{selectedStudent.existingDiscountAmount?.toLocaleString()} HTG</strong> ({selectedStudent.existingDiscountLabel || 'Bourse / Réévaluation'}) pour {activeYear?.label || 'la session active'}.
                           </p>
                         </div>
                       </div>

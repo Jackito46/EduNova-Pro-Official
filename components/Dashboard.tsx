@@ -79,6 +79,7 @@ import { computeCertifiedStudentArrears } from '../utils/studentDebtAudit';
 import {
   getAcademicYearScope,
   getAcademicYearActivatedAt,
+  getStudentYearDiscount,
   OtherSessionNotice,
   CrossSessionTransactionItem,
   reassignRecentTransactionsToYear
@@ -1000,7 +1001,16 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
           const plannedMiscHTG = (!enrolledInTarget || !planData?.is_misc_mandatory) ? 0 : Number(planData.misc_fee_htg || 0);
           const plannedMiscUSD = (!enrolledInTarget || !planData?.is_misc_mandatory) ? 0 : Number(planData.misc_fee_usd || 0);
-          const studentDiscount = !enrolledInTarget ? 0 : Number(studentData.discount_amount || 0);
+          const targetStudentEnrollment = enrollmentsData.find((e: any) => e.academic_year_id === activeYear.id) || null;
+          const studentDiscount = !enrolledInTarget
+            ? 0
+            : getStudentYearDiscount({
+                student: studentData,
+                enrollment: targetStudentEnrollment,
+                yearScope,
+                targetYearId: activeYear.id,
+                schoolGlobalSettings: (school as any)?.global_settings,
+              }).amount;
 
           const admBreakdown = computeFeeCategoryBalance(plannedAdmHTG, plannedAdmUSD, admissionPayments, currentExchangeRate);
           const tuitionBreakdown = computeFeeCategoryBalance(plannedTuitionHTG, plannedTuitionUSD, tuitionPayments, currentExchangeRate, studentDiscount);
@@ -1135,7 +1145,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       // Étape 2 : Lancement PARALLÈLE des requêtes de données massives (strictement isolées par année académique)
       let studentsQuery = supabase.from('students').select('id, reference_number, first_name, last_name, gender, status, class_id, campus_id, discount_amount, discount_label, created_at').eq('school_id', user.school_id);
-      let paymentsQuery = supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, method, status, moncash_status, fee_type, nature, description, notes, payment_type, type, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id);
+      let paymentsQuery = supabase.from('payments').select('*').eq('school_id', user.school_id);
       paymentsQuery = yearScope.allowUntaggedLegacy
         ? paymentsQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
         : paymentsQuery.eq('academic_year_id', activeYear.id);
@@ -1151,7 +1161,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       let assignmentsQuery = supabase.from('staff_assignments').select('id, staff_id, duration_hours, hourly_rate, academic_year_id').eq('school_id', user.school_id);
 
-      let suppliesQuery = supabase.from('school_supplies').select('id, transaction_id, student_id, total_amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, academic_year_id, campus_id, created_at, payments:supply_payments(amount, amount_htg_equivalent, currency, payment_date)').eq('school_id', user.school_id);
+      let suppliesQuery = supabase.from('school_supplies').select('*, payments:supply_payments(amount, amount_htg_equivalent, currency, payment_date)').eq('school_id', user.school_id);
       suppliesQuery = yearScope.allowUntaggedLegacy
         ? suppliesQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
         : suppliesQuery.eq('academic_year_id', activeYear.id);
@@ -1161,7 +1171,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         ? plansQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
         : plansQuery.eq('academic_year_id', activeYear.id);
 
-      let enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id, status, created_at').eq('school_id', user.school_id);
+      let enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id, status, tuition_discount, created_at').eq('school_id', user.school_id);
       let catalogQuery = supabase.from('supply_catalog').select('id, name, stock_quantity, low_stock_threshold, sell_price, cost_price').eq('school_id', user.school_id);
       
       const isMultiCampus = Boolean(campuses && campuses.length > 1);
@@ -1188,7 +1198,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       let recentOtherPaymentsQuery = checkOtherSessions
         ? supabase
             .from('payments')
-            .select('id, student_id, amount, amount_htg_equivalent, currency, status, moncash_status, payment_method, method, fee_type, nature, type, payment_type, academic_year_id, created_at, ad_hoc_campaign_id, campaign:ad_hoc_campaigns(id, name)')
+            .select('*, campaign:ad_hoc_campaigns(id, name)')
             .eq('school_id', user.school_id)
             .gte('created_at', recentWindowIso)
         : null;
@@ -1199,7 +1209,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       let recentOtherSuppliesQuery = checkOtherSessions
         ? supabase
             .from('school_supplies')
-            .select('id, transaction_id, student_id, total_amount, amount_htg_equivalent, currency, payment_method, status, moncash_status, academic_year_id, created_at, payments:supply_payments(amount, amount_htg_equivalent, currency)')
+            .select('*, payments:supply_payments(amount, amount_htg_equivalent, currency)')
             .eq('school_id', user.school_id)
             .gte('created_at', recentWindowIso)
         : null;
@@ -1251,7 +1261,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         console.warn("Moteur de secours pour les paiements du tableau de bord:", paymentsRes.error);
         try {
           const fallbackPayments = await withTimeout(
-            supabase.from('payments').select('id, amount, amount_htg_equivalent, currency, payment_method, method, status, moncash_status, fee_type, nature, description, notes, payment_type, type, ad_hoc_campaign_id, created_at, student_id, academic_year_id, campus_id').eq('school_id', user.school_id),
+            supabase.from('payments').select('*').eq('school_id', user.school_id),
             8000,
             'Fallback paiements'
           );
@@ -1308,8 +1318,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       const useStrictEnrollments = !yearScope.isInitialOrSoleYear || hasAnyEnrollmentsInSchool;
 
       const studentActiveClassMap = new Map();
+      const studentActiveEnrollmentMap = new Map<string, any>();
       activeYearEnrollments.forEach(e => {
         if (e.class_id) studentActiveClassMap.set(e.student_id, e.class_id);
+        if (e.student_id) studentActiveEnrollmentMap.set(e.student_id, e);
       });
       
       const activeStudentIds = new Set(activeYearEnrollments.map(e => e.student_id));
@@ -1364,8 +1376,15 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           const expectedGrossHTG = baseHTG + miscHTG;
           const expectedGrossUSD = baseUSD_raw + miscUSD_raw;
           
-          const discount = Number(s.discount_amount || 0);
-          const discountLabel = (s.discount_label || '').toLowerCase();
+          const resolvedDiscount = getStudentYearDiscount({
+            student: s,
+            enrollment: studentActiveEnrollmentMap.get(s.id) || null,
+            yearScope,
+            targetYearId: activeYear.id,
+            schoolGlobalSettings: (school as any)?.global_settings,
+          });
+          const discount = resolvedDiscount.amount;
+          const discountLabel = (resolvedDiscount.label || '').toLowerCase();
           
           let studentReductionsHTG = 0;
           let studentReductionsUSD = 0;
@@ -2072,7 +2091,14 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               const miscFee = plan.is_misc_mandatory ? (Number(plan.misc_fee_htg || 0) + (Number(plan.misc_fee_usd || 0) * currentExchangeRate)) : 0;
               const campaignsFee = campaignsExpectedByStudent[child.id] || 0;
 
-              expected = Math.max(0, (applicableFee + tuitionFee + miscFee + campaignsFee) - Number(child.discount_amount || 0));
+              const childResolvedDiscount = getStudentYearDiscount({
+                student: child,
+                enrollment: studentActiveEnrollmentMap.get(child.id) || null,
+                yearScope,
+                targetYearId: activeYear?.id || null,
+                schoolGlobalSettings: (school as any)?.global_settings,
+              });
+              expected = Math.max(0, (applicableFee + tuitionFee + miscFee + campaignsFee) - childResolvedDiscount.amount);
             }
 
             const due = Math.max(0, expected - childPaid);

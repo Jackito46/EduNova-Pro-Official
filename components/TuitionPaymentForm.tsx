@@ -55,6 +55,7 @@ import { formatStudentName } from '../utils/formatters';
 import { supabase, clearNetworkFailureWindow, isEffectivelyOffline, isBrowserStrictlyOffline, isLocalDeploymentMode } from '../supabase';
 import { useSchool } from '../contexts/SchoolContext';
 import { computeCertifiedStudentArrears } from '../utils/studentDebtAudit';
+import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
 import { AuditLogger } from '../utils/auditLogger';
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { UserProfile } from '../types';
@@ -1063,10 +1064,15 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       const curAdmUSD = currentPlan ? (hasPrior ? Number(currentPlan.reenrollment_fee_usd ?? 0) : Number(currentPlan.inscription_fee_usd ?? 0)) : 0;
       const curMiscHTG = currentPlan && currentPlan.is_misc_mandatory ? Number(currentPlan.misc_fee_htg || 0) : 0;
       const curMiscUSD = currentPlan && currentPlan.is_misc_mandatory ? Number(currentPlan.misc_fee_usd || 0) : 0;
-      const curTuitionDiscount = Number(currentEnrollment?.tuition_discount || 0);
       const curTuitionAddition = Number(currentEnrollment?.tuition_addition || 0);
-      const curStudentDiscount = Number(studentData.discount_amount || 0);
-      const curTotalDiscount = curTuitionDiscount + curStudentDiscount;
+      const curYearScope = getAcademicYearScope(academicYears, targetYearObjForPrior);
+      const curTotalDiscount = getStudentYearDiscount({
+        student: studentData,
+        enrollment: currentEnrollment,
+        yearScope: curYearScope,
+        targetYearId,
+        schoolGlobalSettings: (school as any)?.global_settings,
+      }).amount;
       const curBaseTuitionHTG = currentPlan
         ? Number((studentData.is_foreign && currentPlan.foreign_tuition_fee ? currentPlan.foreign_tuition_fee : currentPlan.tuition_fee) || 0)
         : 0;
@@ -1226,10 +1232,16 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         const pastAdmUSD = pastPlan ? Number(pastPlan.inscription_fee_usd || pastPlan.reenrollment_fee_usd || 0) : 0;
         const pastMiscHTG = pastPlan && pastPlan.is_misc_mandatory ? Number(pastPlan.misc_fee_htg || 0) : 0;
         const pastMiscUSD = pastPlan && pastPlan.is_misc_mandatory ? Number(pastPlan.misc_fee_usd || 0) : 0;
-        const pastTuitionDiscount = Number(enr.tuition_discount || 0);
         const pastTuitionAddition = Number(enr.tuition_addition || 0);
-        const pastStudentDiscount = Number(studentData.discount_amount || 0);
-        const pastTotalDiscount = pastTuitionDiscount + pastStudentDiscount;
+        const pastYrObj = academicYears.find(y => y.id === enr.academic_year_id) || enr.academic_year || null;
+        const pastYrScope = getAcademicYearScope(academicYears, pastYrObj);
+        const pastTotalDiscount = getStudentYearDiscount({
+          student: studentData,
+          enrollment: enr,
+          yearScope: pastYrScope,
+          targetYearId: enr.academic_year_id,
+          schoolGlobalSettings: (school as any)?.global_settings,
+        }).amount;
         const pastTuitionHTG = pastPlan ? (Number(pastPlan.tuition_fee || 0) + pastTuitionAddition) : pastTuitionAddition;
         const pastTuitionUSD = pastPlan ? Number(pastPlan.tuition_fee_usd || 0) : 0;
 
@@ -1821,10 +1833,16 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           currentExchangeRate
         );
 
-        const studentDiscount = Number(data.discount_amount || 0);
-        const tuitionDiscount = Number(enrollment?.tuition_discount || 0);
         const tuitionAddition = Number(enrollment?.tuition_addition || 0);
-        const totalDiscount = studentDiscount + tuitionDiscount;
+        const feeYearScope = getAcademicYearScope(academicYears, targetYearObjForReturning);
+        const resolvedFeeDiscount = getStudentYearDiscount({
+          student: data,
+          enrollment,
+          yearScope: feeYearScope,
+          targetYearId: yearId,
+          schoolGlobalSettings: (school as any)?.global_settings,
+        });
+        const totalDiscount = resolvedFeeDiscount.amount;
         
         const tuitionHTG_val = plan ? (data.is_foreign && plan.foreign_tuition_fee ? Number(plan.foreign_tuition_fee) : Number(plan.tuition_fee || 0)) : 0;
         const tuitionUSD_val = plan ? Number(plan.tuition_fee_usd || 0) : 0;
@@ -1832,11 +1850,12 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         
         // Distinction entre Option Standard (Scolarité Pure) et Option Complète / Sociale (Scolarité + Frais Divers)
         const isCompleteScholarship = Boolean(
-          data.discount_label && (
-            data.discount_label.toLowerCase().includes('complète') ||
-            data.discount_label.toLowerCase().includes('sociale') ||
-            data.discount_label.toLowerCase().includes('frais divers')
-          )
+          resolvedFeeDiscount.regime === 'complete' ||
+          (resolvedFeeDiscount.label && (
+            resolvedFeeDiscount.label.toLowerCase().includes('complète') ||
+            resolvedFeeDiscount.label.toLowerCase().includes('sociale') ||
+            resolvedFeeDiscount.label.toLowerCase().includes('frais divers')
+          ))
         );
 
         let tuitionDiscountApplied = 0;
@@ -2007,6 +2026,8 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         setSelectedStudent({
           ...data,
+          discount_amount: resolvedFeeDiscount.amount,
+          discount_label: resolvedFeeDiscount.label,
           wallet_balance_htg: certifiedWalletHTG,
           last_name: formatted.lastName,
           first_name: formatted.firstName,
@@ -2128,11 +2149,8 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             .select('academic_year_id, academic_year:academic_years(id, label, status, is_active)')
             .eq('student_id', effectiveStudentId)
             .order('created_at', { ascending: false });
-          const preferredEnr =
-            enrs?.find((e: any) => e.academic_year?.status === 'ACTIVE' || e.academic_year?.is_active) ||
-            enrs?.find((e: any) => e.academic_year?.status !== 'FUTURE') ||
-            enrs?.[0];
-          const foundYear = preferredEnr?.academic_year_id || activeYear?.id;
+          const activeEnr = enrs?.find((e: any) => e.academic_year?.status === 'ACTIVE' || e.academic_year?.is_active);
+          const foundYear = activeEnr?.academic_year_id || activeYear?.id || enrs?.[0]?.academic_year_id;
           if (foundYear) {
             userSelectedYearRef.current = false;
             setTargetYearId(foundYear);
