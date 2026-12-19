@@ -1296,9 +1296,14 @@ export const HomeworkManager: React.FC<HomeworkManagerProps> = ({ user, defaultT
         ? new Date(dueDate).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })
         : 'prochainement';
 
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
       const response = await fetch('/api/push/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify({
           schoolId: effectiveSchoolId,
           campusId: targetClass?.campus_id || currentCampusId || undefined,

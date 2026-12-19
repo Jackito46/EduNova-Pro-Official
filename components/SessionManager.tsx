@@ -360,6 +360,33 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
       if (status === 'ACTIVE') {
         markAcademicYearActivated(user.school_id, yearId);
         setSelectedAcademicYearId(yearId);
+        try {
+          const { data: schoolRow } = await supabase
+            .from('schools')
+            .select('global_settings')
+            .eq('id', user.school_id)
+            .maybeSingle();
+          const currentSettings = (schoolRow?.global_settings && typeof schoolRow.global_settings === 'object')
+            ? schoolRow.global_settings
+            : {};
+          const currentActivations = (currentSettings.academic_year_activations && typeof currentSettings.academic_year_activations === 'object')
+            ? currentSettings.academic_year_activations
+            : {};
+          await supabase
+            .from('schools')
+            .update({
+              global_settings: {
+                ...currentSettings,
+                academic_year_activations: {
+                  ...currentActivations,
+                  [yearId]: new Date().toISOString()
+                }
+              }
+            })
+            .eq('id', user.school_id);
+        } catch (err) {
+          console.warn('Non-critical warning saving activation timestamp:', err);
+        }
       }
       await Promise.all([onRefresh(), refreshActiveYear()]);
       window.dispatchEvent(new CustomEvent('edunova_academic_year_updated', {

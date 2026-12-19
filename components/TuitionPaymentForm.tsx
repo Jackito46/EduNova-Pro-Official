@@ -93,6 +93,7 @@ import {
   isStrictInscriptionOrderDbError,
   tryRepairPaymentOrderTrigger,
 } from '../utils/paymentOrderRepair';
+import { emitFinanceDataUpdated } from '../utils/academicYearScope';
 
 const getReceiptFeeText = (
   feeType: string,
@@ -163,7 +164,7 @@ const getReceiptFeeText = (
 };
 
 const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { terminology, currentCampusId, campuses, school } = useSchool();
+  const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYearId } = useSchool();
   const location = useLocation();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -712,10 +713,13 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (!userSelectedYearRef.current) {
           const searchParams = new URLSearchParams(location.search);
           const requestedYearId = location.state?.academicYearId || searchParams.get('academicYearId') || searchParams.get('yearId');
-          if (requestedYearId && years.some(y => y.id === requestedYearId)) {
-            setTargetYearId(prev => prev || requestedYearId);
-          } else if (activeYearFound) {
-            setTargetYearId(prev => prev || activeYearFound.id);
+          const preferredContextYearId =
+            (requestedYearId && years.some(y => y.id === requestedYearId) ? requestedYearId : null) ||
+            (selectedAcademicYearId && years.some(y => y.id === selectedAcademicYearId) ? selectedAcademicYearId : null) ||
+            activeYearFound?.id ||
+            '';
+          if (preferredContextYearId) {
+            setTargetYearId(prev => prev || preferredContextYearId);
           }
         }
       };
@@ -826,13 +830,24 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       clearNetworkFailureWindow();
       setContextRetryNonce((n) => n + 1);
     };
+    const handleAcademicYearUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user?.school_id && detail.schoolId !== user.school_id) return;
+      userSelectedYearRef.current = false;
+      if (detail?.activeYearId) {
+        setTargetYearId(detail.activeYearId);
+      }
+      setContextRetryNonce((n) => n + 1);
+    };
     window.addEventListener('edunova_retry_active_view', handleGlobalRetry);
+    window.addEventListener('edunova_academic_year_updated', handleAcademicYearUpdated);
 
     return () => {
       active = false;
       window.removeEventListener('edunova_retry_active_view', handleGlobalRetry);
+      window.removeEventListener('edunova_academic_year_updated', handleAcademicYearUpdated);
     };
-  }, [user?.id, user?.school_id, contextRetryNonce]);
+  }, [user?.id, user?.school_id, contextRetryNonce, activeAcademicYear?.id, selectedAcademicYearId]);
 
   // 2. MOTEUR DE RECHERCHE ÉTUDIANTS (En ligne RPC + Fallback Hors-ligne Chiffré)
   useEffect(() => {
@@ -2182,14 +2197,32 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (enrollments && enrollments.length > 0) {
         const isEnrolledInCurrent = enrollments.some((e: any) => e.academic_year_id === targetYearId);
         if (!isEnrolledInCurrent) {
-          const preferred =
-            enrollments.find((e: any) => e.academic_year?.status === 'ACTIVE' || e.academic_year?.is_active) ||
-            enrollments.find((e: any) => e.academic_year?.status !== 'FUTURE') ||
-            enrollments[0];
-          if (preferred?.academic_year_id) {
-            targetYear = preferred.academic_year_id;
+          const CLOSED_SET = new Set(['PAST', 'CLOTUREE', 'ARCHIVED', 'CLOSED']);
+          const currentTargetYearObj = academicYears.find((y: any) => y.id === targetYearId);
+          const currentTargetStatus = String(currentTargetYearObj?.status || '').toUpperCase();
+          const isCurrentTargetOpen = Boolean(
+            currentTargetYearObj &&
+            !CLOSED_SET.has(currentTargetStatus) &&
+            (currentTargetYearObj.is_active || currentTargetStatus === 'ACTIVE' || currentTargetStatus === 'FUTURE')
+          );
+
+          const activeEnrollment = enrollments.find((e: any) => e.academic_year?.status === 'ACTIVE' || e.academic_year?.is_active);
+          // Do NOT silently downgrade an ACTIVE or FUTURE session back to a PAST/archived session
+          // when a returning student has not yet been re-enrolled in the new session:
+          // keep targetYearId so the banner offers 1-click re-enrollment/payment in the active session!
+          if (activeEnrollment?.academic_year_id) {
+            targetYear = activeEnrollment.academic_year_id;
             userSelectedYearRef.current = true;
-            setTargetYearId(preferred.academic_year_id);
+            setTargetYearId(activeEnrollment.academic_year_id);
+          } else if (!isCurrentTargetOpen || CLOSED_SET.has(currentTargetStatus)) {
+            const preferred =
+              enrollments.find((e: any) => e.academic_year?.status !== 'FUTURE') ||
+              enrollments[0];
+            if (preferred?.academic_year_id) {
+              targetYear = preferred.academic_year_id;
+              userSelectedYearRef.current = true;
+              setTargetYearId(preferred.academic_year_id);
+            }
           }
         }
       }
@@ -3013,7 +3046,8 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (selectedStudent?.id && targetYearId) {
           loadStudentDetails(selectedStudent.id, targetYearId);
         }
-        
+        emitFinanceDataUpdated(user.school_id);
+
         AuditLogger.log({
           school_id: user.school_id,
           user_id: (await supabase.auth.getUser()).data.user?.id || '',

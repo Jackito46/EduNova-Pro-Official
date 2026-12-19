@@ -22,6 +22,8 @@ import Modal from './Modal';
 import { SelectPill, SelectOption } from './SelectPill';
 import { DatePickerPill } from './DatePickerPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
+import { AcademicSessionPill } from './AcademicSessionPill';
+import { getAcademicYearScope, emitFinanceDataUpdated, sortAcademicYearsChronologically } from '../utils/academicYearScope';
 
 interface ReportsViewProps {
   user: UserProfile;
@@ -91,7 +93,9 @@ const computePresetBounds = (range: DateRange): { start: string; end: string } =
 
 const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
   const { ipAddress } = useSecurity();
-  const { school, campuses, terminology, currentCampusId, setCurrentCampusId } = useSchool();
+  const { school, campuses, terminology, currentCampusId, setCurrentCampusId, academicYears, activeAcademicYear, selectedAcademicYear } = useSchool();
+  const [localAcademicYears, setLocalAcademicYears] = useState<any[]>([]);
+  const [selectedYearFilter, setSelectedYearFilter] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<ReportTab>('FINANCE');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +136,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
     totalUSD: 0,
     totalEquivHTG: 0,
     totalReductions: 0,
+    reductionScopeLabel: '',
     byType: {} as Record<string, {htg: number, usd: number, equiv_htg: number, count: number}>, 
     byClass: {} as Record<string, {htg: number, usd: number, equiv_htg: number, count: number}>,
     byMethod: {} as Record<string, {htg: number, usd: number, equiv_htg: number, count: number}>,
@@ -256,6 +261,35 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
 
       if (suppliesError) throw suppliesError;
 
+      const { data: yearsData } = await supabase
+        .from('academic_years')
+        .select('*')
+        .eq('school_id', user.school_id);
+      const allYears = sortAcademicYearsChronologically(yearsData || []);
+      setLocalAcademicYears(allYears);
+
+      const yearsLabelMap = new Map<string, string>();
+      allYears.forEach((y: any) => yearsLabelMap.set(y.id, y.label || y.name || 'Session'));
+
+      const targetFilterYearObj = selectedYearFilter !== 'all'
+        ? allYears.find((y: any) => y.id === selectedYearFilter) || null
+        : null;
+      const filterYearScope = targetFilterYearObj ? getAcademicYearScope(allYears, targetFilterYearObj) : null;
+      const earliestYearId = allYears[0]?.id || null;
+
+      const reductionTargetYearObj =
+        targetFilterYearObj ||
+        (selectedAcademicYear && allYears.find((y: any) => y.id === selectedAcademicYear.id)) ||
+        (activeAcademicYear && allYears.find((y: any) => y.id === activeAcademicYear.id)) ||
+        allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') ||
+        allYears[allYears.length - 1] ||
+        null;
+
+      const { data: enrollmentsData } = await supabase
+        .from('enrollments')
+        .select('student_id, academic_year_id, class_id')
+        .eq('school_id', user.school_id);
+
       let studentsQuery = supabase
         .from('students')
         .select('id, first_name, last_name, class_id, campus_id, discount_amount')
@@ -269,10 +303,21 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
 
       if (studentsError) throw studentsError;
 
+      const targetYearEnrolledIds = new Set<string>();
+      (enrollmentsData || []).forEach((e: any) => {
+        if (reductionTargetYearObj && e.academic_year_id === reductionTargetYearObj.id && e.student_id) {
+          targetYearEnrolledIds.add(e.student_id);
+        }
+      });
+
+      const hasAnyEnrollments = (enrollmentsData || []).length > 0;
       let totalReductions = 0;
       studentsData?.forEach(s => {
-        totalReductions += Number(s.discount_amount || 0);
+        if (!hasAnyEnrollments || !reductionTargetYearObj || targetYearEnrolledIds.has(s.id)) {
+          totalReductions += Number(s.discount_amount || 0);
+        }
       });
+      const reductionScopeLabel = reductionTargetYearObj?.label || reductionTargetYearObj?.name || 'Session active';
 
       let classesQuery = supabase
         .from('classes')
@@ -290,6 +335,16 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
       const classesMap = new Map();
       classesData?.forEach(c => {
         classesMap.set(c.id, c.name);
+      });
+
+      const enrollmentClassMap = new Map<string, string>();
+      (enrollmentsData || []).forEach((e: any) => {
+        if (e.student_id && e.academic_year_id && e.class_id) {
+          const cName = classesMap.get(e.class_id);
+          if (cName) {
+            enrollmentClassMap.set(`${e.student_id}_${e.academic_year_id}`, cName);
+          }
+        }
       });
 
       const campusesMap = new Map();
@@ -310,6 +365,11 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
       (paymentsData || []).forEach(p => {
         if (p.status === 'ANNULE' || p.moncash_status === 'PENDING' || (p.payment_method && (p.payment_method.includes('EN ATTENTE') || p.payment_method.includes('REJETÉ')))) return;
         
+        if (targetFilterYearObj && filterYearScope) {
+          const matchesYear = p.academic_year_id === targetFilterYearObj.id || (filterYearScope.allowUntaggedLegacy && !p.academic_year_id);
+          if (!matchesYear) return;
+        }
+
         // Filtrage strict par date locale pour garantir zéro fuite hors de l'intervalle sélectionné
         const pDateStr = getLocalDayString(new Date(p.created_at));
         if (pDateStr < startDate || pDateStr > endDate) return;
@@ -358,6 +418,14 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
           originalAmount = equivHTG;
         }
 
+        const baseStudentP = studentsMap.get(p.student_id) || null;
+        const resolvedYearIdP = p.academic_year_id || earliestYearId || null;
+        const resolvedYearLabelP = resolvedYearIdP ? (yearsLabelMap.get(resolvedYearIdP) || null) : null;
+        const sessionClassNameP = p.student_id && resolvedYearIdP ? enrollmentClassMap.get(`${p.student_id}_${resolvedYearIdP}`) : null;
+        const resolvedStudentP = baseStudentP
+          ? { ...baseStudentP, className: sessionClassNameP || baseStudentP.className }
+          : null;
+
         allTransactions.push({
           id: p.id,
           created_at: p.created_at,
@@ -370,7 +438,9 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
           method: p.payment_method || 'Cash',
           campus_id: p.campus_id,
           campus_name: campusName,
-          students: studentsMap.get(p.student_id) || null
+          academic_year_id: resolvedYearIdP,
+          academic_year_label: resolvedYearLabelP,
+          students: resolvedStudentP
         });
       });
 
@@ -379,6 +449,11 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
       (suppliesData || []).forEach(s => {
         if (s.status === 'ANNULE' || (s.payment_method && (s.payment_method.includes('EN ATTENTE') || s.payment_method.includes('REJETÉ')))) return;
         
+        if (targetFilterYearObj && filterYearScope) {
+          const matchesYear = s.academic_year_id === targetFilterYearObj.id || (filterYearScope.allowUntaggedLegacy && !s.academic_year_id);
+          if (!matchesYear) return;
+        }
+
         // Filtrage strict par date locale pour les fournitures
         const sDateStr = getLocalDayString(new Date(s.created_at));
         if (sDateStr < startDate || sDateStr > endDate) return;
@@ -388,6 +463,14 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
         const isUSD = s.currency === 'USD';
         const sRawAmount = Number(s.total_amount || 0);
         const sEquiv = Number(s.amount_htg_equivalent || (isUSD ? sRawAmount * 145 : sRawAmount));
+
+        const baseStudentS = studentsMap.get(s.student_id) || null;
+        const resolvedYearIdS = s.academic_year_id || earliestYearId || null;
+        const resolvedYearLabelS = resolvedYearIdS ? (yearsLabelMap.get(resolvedYearIdS) || null) : null;
+        const sessionClassNameS = s.student_id && resolvedYearIdS ? enrollmentClassMap.get(`${s.student_id}_${resolvedYearIdS}`) : null;
+        const resolvedStudentS = baseStudentS
+          ? { ...baseStudentS, className: sessionClassNameS || baseStudentS.className }
+          : null;
 
         if (groupedSupplies.has(txId)) {
           const existing = groupedSupplies.get(txId);
@@ -406,7 +489,9 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
             method: s.payment_method || 'Cash',
             campus_id: s.campus_id,
             campus_name: campusName,
-            students: studentsMap.get(s.student_id) || null
+            academic_year_id: resolvedYearIdS,
+            academic_year_label: resolvedYearLabelS,
+            students: resolvedStudentS
           });
         }
       });
@@ -458,7 +543,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
         isUSD ? byCampus[campusName].usd += Number(p.original_amount || 0) : byCampus[campusName].htg += Number(p.original_amount || 0);
       });
 
-      setFinanceStats({ totalHTG, totalUSD, totalEquivHTG, totalReductions, byType, byClass, byMethod, byCampus });
+      setFinanceStats({ totalHTG, totalUSD, totalEquivHTG, totalReductions, reductionScopeLabel, byType, byClass, byMethod, byCampus });
 
     } catch (err: any) {
       console.error("Error fetching finance data:", err);
@@ -466,7 +551,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [startDate, endDate, user.school_id, effectiveCampusId, terminology]);
+  }, [startDate, endDate, user.school_id, effectiveCampusId, terminology, selectedYearFilter, selectedAcademicYear?.id, activeAcademicYear?.id]);
 
   const canCancelTransaction = user?.is_super_admin || ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DIRECTOR', 'COMPTABLE', 'DIRECTEUR', 'SECRETARY', 'SECRETAIRE'].includes(user?.role || '');
 
@@ -568,6 +653,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
       });
 
       toast.success(`Transaction annulée avec succès (Autorisée par ${authorizer.full_name || authorizer.email}).`);
+      emitFinanceDataUpdated(user.school_id);
       setCancellingPayment(null);
       fetchFinanceData();
     } catch (err: any) {
@@ -620,7 +706,25 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
     } else {
       fetchStudentsData();
     }
-  }, [activeTab, dateRange, startDate, endDate, selectedClassId, effectiveCampusId]);
+  }, [activeTab, dateRange, startDate, endDate, selectedClassId, effectiveCampusId, selectedYearFilter]);
+
+  useEffect(() => {
+    const handleRefreshEvent = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && user.school_id && detail.schoolId !== user.school_id) return;
+      if (activeTab === 'FINANCE') {
+        fetchFinanceData();
+      } else {
+        fetchStudentsData();
+      }
+    };
+    window.addEventListener('edunova_finance_updated', handleRefreshEvent);
+    window.addEventListener('edunova_academic_year_updated', handleRefreshEvent);
+    return () => {
+      window.removeEventListener('edunova_finance_updated', handleRefreshEvent);
+      window.removeEventListener('edunova_academic_year_updated', handleRefreshEvent);
+    };
+  }, [activeTab, fetchFinanceData, fetchStudentsData, user.school_id]);
 
   // Client-side search and filtering for Payments
   const filteredPayments = useMemo(() => {
@@ -671,7 +775,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
   // Reset to page 1 when dataset or filters change
   useEffect(() => {
     setFinanceCurrentPage(1);
-  }, [paymentMethodFilter, feeTypeFilter, currencyFilter, startDate, endDate, selectedCampusFilter, payments.length]);
+  }, [paymentMethodFilter, feeTypeFilter, currencyFilter, startDate, endDate, selectedCampusFilter, selectedYearFilter, payments.length]);
 
   const paginatedPayments = useMemo(() => {
     const start = (financeCurrentPage - 1) * financeItemsPerPage;
@@ -907,6 +1011,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
     const wsData = filteredPayments.map(p => ({
       'Date': p.created_at ? new Date(p.created_at).toLocaleDateString('fr-FR') : '-',
       'Heure': p.created_at ? new Date(p.created_at).toLocaleTimeString('fr-FR') : '-',
+      'Session Académique': p.academic_year_label || '-',
       [terminology.student]: p.students ? formatStudentName(p.students.last_name, p.students.first_name).fullName : 'N/A',
       [terminology.option]: p.students?.className || 'Non assigné',
       'Annexe / Campus': p.campus_name || 'Siège',
@@ -1257,8 +1362,28 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
             </div>
 
             {/* LIGNE 2 : FILTRES SPÉCIFIQUES & BOUTON D'ACTION ACTUALISER */}
-            <div className={`pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${hasMultiCampus && !user.campus_id ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3.5 items-end`}>
+            <div className={`pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${hasMultiCampus && !user.campus_id ? 'lg:grid-cols-3 xl:grid-cols-6' : 'lg:grid-cols-5'} gap-3.5 items-end`}>
               
+              {/* Filtre Session Académique */}
+              <div className="space-y-1.5 min-w-0">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 truncate">
+                  <Calendar size={13} className="text-indigo-600 shrink-0" />
+                  <span>Session Académique</span>
+                </label>
+                <AcademicSessionPill
+                  academicYears={localAcademicYears.length > 0 ? localAcademicYears : academicYears}
+                  selectedYearId={selectedYearFilter}
+                  onSelectYear={(val) => setSelectedYearFilter(val)}
+                  allowAll={true}
+                  allLabel="Toutes les sessions"
+                  variant="field"
+                  size="sm"
+                  colorScheme="indigo"
+                  portal={true}
+                  className="w-full"
+                />
+              </div>
+
               {/* Filtre Mode de Règlement (Pill) */}
               <div className="space-y-1.5 min-w-0">
                 <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 truncate">
@@ -1336,7 +1461,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
               )}
 
               {/* Bouton Actualiser le Bilan (Intégré avec ergonomie fluide) */}
-              <div className={`space-y-1.5 min-w-0 ${!hasMultiCampus || user.campus_id ? 'sm:col-span-2 md:col-span-3 lg:col-span-1' : 'sm:col-span-2 md:col-span-2 lg:col-span-1'}`}>
+              <div className={`space-y-1.5 min-w-0 ${!hasMultiCampus || user.campus_id ? 'sm:col-span-2 md:col-span-2 lg:col-span-1' : 'sm:col-span-1 md:col-span-1 lg:col-span-1'}`}>
                 <div className="flex items-center justify-between gap-1.5">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 truncate">
                     <RefreshCcw size={12} className={`text-indigo-600 shrink-0 ${loading ? 'animate-spin' : ''}`} />
@@ -1421,8 +1546,10 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                   </p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-500">
-                  <span className="text-amber-700 font-semibold">Bourses & Allègements accordés</span>
-                  <span className="text-[11px] text-slate-400">Déductions</span>
+                  <span className="text-amber-700 font-semibold">
+                    Bourses ({financeStats.reductionScopeLabel || 'Session active'})
+                  </span>
+                  <span className="text-[11px] text-slate-400">Allègements annuels</span>
                 </div>
               </div>
 
@@ -1431,20 +1558,20 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                 <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-500 to-purple-500" />
                 <div>
                   <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Recettes Nettes (Consolidées)</span>
+                    <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Recettes Nettes Encaissées</span>
                     <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
                       <Wallet size={20} />
                     </div>
                   </div>
                   <p className="text-3xl font-black text-indigo-950 font-mono tracking-tight">
-                    {Math.max(0, (financeStats.totalEquivHTG || financeStats.totalHTG) - financeStats.totalReductions).toLocaleString('fr-FR')} <span className="text-xs font-black text-indigo-600">HTG</span>
+                    {(financeStats.totalEquivHTG || financeStats.totalHTG).toLocaleString('fr-FR')} <span className="text-xs font-black text-indigo-600">HTG</span>
                   </p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-500">
                   <span className="text-indigo-600 flex items-center gap-1 font-extrabold">
                     <ShieldCheck size={14} /> Solde Effectif Net
                   </span>
-                  <span className="text-[11px] text-slate-400">Après allègements</span>
+                  <span className="text-[11px] text-slate-400">Hors annulations</span>
                 </div>
               </div>
 
@@ -1796,11 +1923,16 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                           )}
                         </div>
 
-                        {/* Badges : Type de frais, Mode de règlement, Annexe */}
+                        {/* Badges : Type de frais, Session, Mode de règlement, Annexe */}
                         <div className="flex items-center gap-1.5 flex-wrap pt-0.5 text-[10px]">
                           <span className="inline-flex items-center px-2 py-0.5 bg-indigo-50 text-indigo-700 font-black uppercase tracking-wider rounded-lg border border-indigo-100">
                             {p.type || 'Autre'}
                           </span>
+                          {p.academic_year_label && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 font-extrabold rounded-lg border border-amber-200/70">
+                              <Calendar size={10} /> {p.academic_year_label}
+                            </span>
+                          )}
                           {getMethodBadge(p.method)}
                           {hasMultiCampus && p.campus_name && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 font-bold rounded-lg border border-slate-200/60">
@@ -1974,11 +2106,18 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                               </td>
                             )}
 
-                            {/* Fee Type */}
+                            {/* Fee Type & Session */}
                             <td className="px-4 py-3.5 whitespace-nowrap">
-                              <span className="inline-flex items-center px-2.5 py-1 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase tracking-wider rounded-lg border border-indigo-100">
-                                {p.type || 'Autre'}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="inline-flex items-center px-2.5 py-1 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase tracking-wider rounded-lg border border-indigo-100">
+                                  {p.type || 'Autre'}
+                                </span>
+                                {p.academic_year_label && (
+                                  <span className="inline-flex items-center px-2 py-0.5 bg-amber-50 text-amber-800 text-[10px] font-extrabold rounded-md border border-amber-200/70">
+                                    {p.academic_year_label}
+                                  </span>
+                                )}
+                              </div>
                             </td>
 
                             {/* Payment Method */}

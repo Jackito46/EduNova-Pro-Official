@@ -12,7 +12,7 @@ import { evaluatePayrollSensitivity } from '../utils/payrollSensitivity';
 import { isAutonomousAccount, AUTONOMOUS_RESTRICTION_MESSAGE } from '../utils/autonomousAdminGuard';
 import { DoubleRegardSubmitModal } from './DoubleRegardSubmitModal';
 import { AuditLogger } from '../utils/auditLogger';
-import { getAcademicYearScope } from '../utils/academicYearScope';
+import { getAcademicYearScope, emitFinanceDataUpdated } from '../utils/academicYearScope';
 import {
   fetchStaffYearRenewalState,
   evaluateStaffForAcademicYear,
@@ -1180,6 +1180,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       setAdvances(advances.map(a => (a.deduction_period_id === periodId && (!effectiveCampusId || activeStaffIds.includes(a.staff_id))) ? { ...a, status: 'PAID', deduction_period_id: null } : a));
       
       showToast(shouldDeletePeriodRecord ? "Période et toutes ses traces supprimées avec succès." : "Fiches de paie pour cette période supprimées avec succès.");
+      emitFinanceDataUpdated(user.school_id);
       setPeriodToDelete(null);
 
       // Log the action
@@ -1259,6 +1260,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
           ? "Fiche supprimée — Alerte transmise aux administrateurs." 
           : "Fiche de paie supprimée."
       );
+      emitFinanceDataUpdated(user.school_id);
       setSlipToDelete(null);
 
       // Log the action with full audit & sensitivity context
@@ -1420,21 +1422,31 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
           showToast("Fiche de paie enregistrée avec succès !");
         }
       } else {
-        const { data, error } = await supabase
+        const targetYearId = selectedAcademicYear?.id || activeAcademicYear?.id || null;
+        const baseSlipPayload: Record<string, any> = {
+          school_id: user.school_id,
+          campus_id: targetCampusId,
+          period_id: selectedPeriodId,
+          staff_id: staffId,
+          base_salary: base,
+          bonuses: bonus,
+          deductions: deduction,
+          net_salary: net,
+          status: 'UNPAID'
+        };
+        let insertRes = await supabase
           .from('payroll_slips')
-          .insert([{
-            school_id: user.school_id,
-            campus_id: targetCampusId,
-            period_id: selectedPeriodId,
-            staff_id: staffId,
-            base_salary: base,
-            bonuses: bonus,
-            deductions: deduction,
-            net_salary: net,
-            status: 'UNPAID'
-          }])
+          .insert([targetYearId ? { ...baseSlipPayload, academic_year_id: targetYearId } : baseSlipPayload])
           .select('*, staff:staff(*), period:payroll_periods(*)')
           .single();
+        if (insertRes.error && targetYearId && (insertRes.error.code === '42703' || insertRes.error.message?.includes('academic_year_id'))) {
+          insertRes = await supabase
+            .from('payroll_slips')
+            .insert([baseSlipPayload])
+            .select('*, staff:staff(*), period:payroll_periods(*)')
+            .single();
+        }
+        const { data, error } = insertRes;
         if (error) throw error;
         setSlips([...slips, data]);
 
@@ -1505,7 +1517,8 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         return;
       }
 
-      const newSlips = staffToPrepare.map(member => {
+      const targetYearId = selectedAcademicYear?.id || activeAcademicYear?.id || null;
+      const baseSlips = staffToPrepare.map(member => {
         const memberAdvances = advances.filter(a => 
           a.staff_id === member.id && 
           (a.status === 'PAID' || a.status === 'APPROVED') &&
@@ -1530,10 +1543,17 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         };
       });
 
-      const { data, error } = await supabase
+      let batchRes = await supabase
         .from('payroll_slips')
-        .insert(newSlips)
+        .insert(targetYearId ? baseSlips.map(s => ({ ...s, academic_year_id: targetYearId })) : baseSlips)
         .select('*, staff:staff(*), period:payroll_periods(*)');
+      if (batchRes.error && targetYearId && (batchRes.error.code === '42703' || batchRes.error.message?.includes('academic_year_id'))) {
+        batchRes = await supabase
+          .from('payroll_slips')
+          .insert(baseSlips)
+          .select('*, staff:staff(*), period:payroll_periods(*)');
+      }
+      const { data, error } = batchRes;
 
       if (error) throw error;
       
@@ -1587,7 +1607,8 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         return;
       }
 
-      const newSlips = targetStaff.map(member => {
+      const targetYearId = selectedAcademicYear?.id || activeAcademicYear?.id || null;
+      const baseSlips = targetStaff.map(member => {
         const memberAdvances = advances.filter(a => 
           a.staff_id === member.id && 
           (a.status === 'PAID' || a.status === 'APPROVED') &&
@@ -1610,10 +1631,17 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         };
       });
 
-      const { data, error } = await supabase
+      let campusBatchRes = await supabase
         .from('payroll_slips')
-        .insert(newSlips)
+        .insert(targetYearId ? baseSlips.map(s => ({ ...s, academic_year_id: targetYearId })) : baseSlips)
         .select('*, staff:staff(*), period:payroll_periods(*)');
+      if (campusBatchRes.error && targetYearId && (campusBatchRes.error.code === '42703' || campusBatchRes.error.message?.includes('academic_year_id'))) {
+        campusBatchRes = await supabase
+          .from('payroll_slips')
+          .insert(baseSlips)
+          .select('*, staff:staff(*), period:payroll_periods(*)');
+      }
+      const { data, error } = campusBatchRes;
 
       if (error) throw error;
 
@@ -1680,21 +1708,46 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       throw new Error("Opération non autorisée pour un compte autonome sous tutelle.");
     }
 
-    // We update the slip
-    const { data: updatedSlip, error: slipError } = await supabase
-      .from('payroll_slips')
-      .update({
-        status: 'PAID',
-        payment_date: new Date().toISOString(),
-        payment_method: method,
-        notes: notes,
-        paid_by: user.id
-      })
-      .eq('id', slip.id)
-      .select('*, staff:staff(*), period:payroll_periods(*)')
-      .single();
+    const targetAcademicYearId =
+      (slip.period as any)?.academic_year_id ||
+      selectedAcademicYear?.id ||
+      activeAcademicYear?.id ||
+      null;
+
+    const baseUpdatePayload: Record<string, any> = {
+      status: 'PAID',
+      payment_date: new Date().toISOString(),
+      payment_method: method,
+      notes: notes,
+      paid_by: user.id
+    };
+
+    let updatedSlip: any = null;
+    let slipError: any = null;
+    if (targetAcademicYearId) {
+      const resWithYear = await supabase
+        .from('payroll_slips')
+        .update({ ...baseUpdatePayload, academic_year_id: targetAcademicYearId })
+        .eq('id', slip.id)
+        .select('*, staff:staff(*), period:payroll_periods(*)')
+        .single();
+      updatedSlip = resWithYear.data;
+      slipError = resWithYear.error;
+    }
+
+    if (!targetAcademicYearId || (slipError && (slipError.code === '42703' || slipError.message?.includes('academic_year_id')))) {
+      const resFallback = await supabase
+        .from('payroll_slips')
+        .update(baseUpdatePayload)
+        .eq('id', slip.id)
+        .select('*, staff:staff(*), period:payroll_periods(*)')
+        .single();
+      updatedSlip = resFallback.data;
+      slipError = resFallback.error;
+    }
 
     if (slipError) throw slipError;
+    emitFinanceDataUpdated(user.school_id);
 
     // Update advances in DB
     const { data: dbAdvances } = await supabase
@@ -1797,6 +1850,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       showToast(`${periodSlips.length} salaires payés avec succès !`);
       
       await handleUpdatePeriodStatus(periodId, 'CLOSED');
+      emitFinanceDataUpdated(user.school_id);
       fetchData();
     } catch (error: any) {
       console.error("Error paying all slips:", error);
@@ -1850,6 +1904,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       if (allPaid && currentPeriod && currentPeriod.status !== 'CLOSED') {
         await handleUpdatePeriodStatus(selectedPeriodId, 'CLOSED');
       }
+      emitFinanceDataUpdated(user.school_id);
       fetchData();
     } catch (error: any) {
       console.error("Error processing payment:", error);
@@ -2034,6 +2089,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       setAdvancePaymentBank('');
       setAdvancePaymentRefNumber('');
       setAdvancePaymentRefError(null);
+      emitFinanceDataUpdated(user.school_id);
       showToast("Paiement de l'avance enregistré !");
 
       // Log the action

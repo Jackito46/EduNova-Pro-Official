@@ -28,6 +28,7 @@ import {
 import { SelectPill, SelectOption } from './SelectPill';
 import { StudentWalletTopUpModal } from './StudentWalletTopUpModal';
 import { MonCashSummaryModal } from './MonCashSummaryModal';
+import { emitFinanceDataUpdated } from '../utils/academicYearScope';
 
 interface SuppliesPOSProps {
   user: UserProfile;
@@ -791,6 +792,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
       });
 
       setTransactionRef(txId);
+      emitFinanceDataUpdated(user.school_id);
 
       if (paymentMethod === 'MonCash' && moncashOrderId) {
         try {

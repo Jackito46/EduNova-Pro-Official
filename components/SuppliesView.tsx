@@ -39,7 +39,7 @@ import { AcademicSessionPill } from './AcademicSessionPill';
 import { SelectPill, SelectOption } from './SelectPill';
 import { DatePickerPill } from './DatePickerPill';
 import { TablePagination } from './TablePagination';
-import { getAcademicYearScope } from '../utils/academicYearScope';
+import { getAcademicYearScope, emitFinanceDataUpdated } from '../utils/academicYearScope';
 
 interface CatalogItem {
   id: string;
@@ -1463,6 +1463,7 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       setShowModal(false);
       resetSaleForm();
+      emitFinanceDataUpdated(user.school_id);
       fetchData();
       toast.success("Transaction enregistrée.");
     } catch (err: any) {
@@ -1608,6 +1609,9 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
           deviation_alert: !isSiegeActive ? "SUPPRESSION LOCALE DE RESSOURCE" : undefined
         }
       });
+      if (deleteType === 'record') {
+        emitFinanceDataUpdated(user.school_id);
+      }
       fetchData();
       if (deleteType === 'record') {
         toast.success("✅ Vente annulée : articles réintégrés en stock & solde financier élève corrigé avec succès !");

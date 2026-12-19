@@ -85,7 +85,6 @@ const supabaseUrl = internalSupabaseUrl || publicRuntimeSupabaseUrl;
 const supabaseServiceKey = (
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_SERVICE_ROLE ||
-  process.env.VITE_SUPABASE_SERVICE_ROLE ||
   process.env.SUPABASE_SERVICE_KEY ||
   ''
 ).trim();
@@ -5040,13 +5039,24 @@ async function startServer() {
   app.get('/api/debug/solvency/:studentId', async (req, res) => {
     try {
       const auth = await authenticateRequest(req);
-      if (!auth.authorized) {
+      if (!auth.authorized || !auth.user) {
         return res.status(auth.status).json({ success: false, error: auth.error });
       }
 
       const dbClient = getSupabaseClient(req);
       const studentId = req.params.studentId;
       const { data: student } = await dbClient.from('students').select('*, class:classes(*)').eq('id', studentId).maybeSingle();
+      if (!auth.user.isSuperAdmin) {
+        if (!student) {
+          return res.status(404).json({ success: false, error: 'Élève introuvable.' });
+        }
+        const adminRoles = ['SCHOOL_ADMIN', 'ADMIN', 'DIRECTION', 'PRINCIPAL', 'DIRECTEUR', 'ACCOUNTANT', 'COMPTABLE', 'ECONOME', 'FINANCE'];
+        const isSchoolAdmin = adminRoles.includes(auth.user.role) && auth.user.schoolId && student.school_id === auth.user.schoolId;
+        const isOwner = student.user_id === auth.user.userId || student.parent_id === auth.user.userId;
+        if (!isSchoolAdmin && !isOwner) {
+          return res.status(403).json({ success: false, error: 'Accès refusé à ce dossier financier.' });
+        }
+      }
       const { data: enrollments } = await dbClient.from('enrollments').select('*, academic_year:academic_years(*), class:classes(*)').eq('student_id', studentId);
       const { data: feePlans } = await dbClient.from('fee_plans').select('*').eq('school_id', student?.school_id || 'a0ed9087-0554-40ae-ac26-86599a183b16');
       const { data: payments } = await dbClient.from('payments').select('*').eq('student_id', studentId);
@@ -6556,6 +6566,22 @@ async function startServer() {
   // API Route for checking subscriptions and sending reminders
   app.post('/api/cron/check-subscriptions', async (req, res) => {
     try {
+      const configuredCronSecret = (process.env.CRON_SECRET || '').trim();
+      const providedCronSecret = String(req.headers['x-cron-secret'] || '').trim();
+      let cronAuthorized = false;
+      if (configuredCronSecret && providedCronSecret) {
+        const a = Buffer.from(configuredCronSecret);
+        const b = Buffer.from(providedCronSecret);
+        if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+          cronAuthorized = true;
+        }
+      }
+      if (!cronAuthorized) {
+        const auth = await authorizeSuperAdmin(req);
+        if (!auth.authorized) {
+          return res.status(auth.status).json({ error: auth.error });
+        }
+      }
       if (!supabase) {
         return res.status(500).json({ error: 'Supabase client not initialized on server' });
       }
@@ -7441,6 +7467,16 @@ async function startServer() {
       return res.status(400).json({ error: 'schoolId, title, and body are required' });
     }
 
+    const auth = await authenticateRequest(req);
+    if (!auth.authorized || !auth.user) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+    const allowedStaffRoles = ['SCHOOL_ADMIN', 'ADMIN', 'DIRECTION', 'PRINCIPAL', 'DIRECTEUR', 'ACCOUNTANT', 'COMPTABLE', 'ECONOME', 'FINANCE', 'TEACHER', 'ENSEIGNANT', 'PROFESSEUR', 'SECRETARY', 'SECRETAIRE', 'PREFECT', 'SURVEILLANT', 'STAFF'];
+    const canSendForSchool = auth.user.isSuperAdmin || (allowedStaffRoles.includes(auth.user.role) && auth.user.schoolId === schoolId);
+    if (!canSendForSchool) {
+      return res.status(403).json({ error: 'Accès refusé : Privilèges insuffisants pour envoyer des notifications pour cet établissement.' });
+    }
+
     try {
       if (!supabase) throw new Error('Supabase client not initialized');
 
@@ -7524,6 +7560,14 @@ async function startServer() {
       return res.status(400).json({ error: 'schoolId, paymentId ou orderId est requis' });
     }
 
+    const auth = await authenticateRequest(req);
+    if (!auth.authorized || !auth.user) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+    if (!auth.user.isSuperAdmin && schoolId && auth.user.schoolId !== schoolId) {
+      return res.status(403).json({ error: 'Accès refusé pour cet établissement.' });
+    }
+
     try {
       if (!supabase) throw new Error('Client Supabase non initialisé sur le serveur');
 
@@ -7577,7 +7621,10 @@ async function startServer() {
   app.get('/sw.js', (req, res) => {
     const distSwPath = path.join(process.cwd(), 'dist', 'sw.js');
     const pubSwPath = path.join(process.cwd(), 'public', 'sw.js');
-    const filePath = process.env.NODE_ENV === 'production'
+    const isProdSw = process.env.NODE_ENV === 'production'
+      || Boolean(process.env.COOLIFY_RESOURCE_UUID || process.env.COOLIFY_URL || process.env.COOLIFY_FQDN)
+      || fs.existsSync(path.join(process.cwd(), 'dist', 'index.html'));
+    const filePath = isProdSw
       ? (fs.existsSync(distSwPath) ? distSwPath : pubSwPath)
       : (fs.existsSync(pubSwPath) ? pubSwPath : distSwPath);
     if (fs.existsSync(filePath)) {
@@ -8106,7 +8153,19 @@ async function startServer() {
       res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     }
 
-    if (process.env.NODE_ENV === 'production') {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    const isCoolifyRuntime = Boolean(
+      process.env.COOLIFY_RESOURCE_UUID ||
+      process.env.COOLIFY_URL ||
+      process.env.COOLIFY_FQDN
+    );
+    const hasBuiltDist = fs.existsSync(path.join(distPath, 'index.html'));
+    const isProductionRuntime =
+      process.env.NODE_ENV === 'production' ||
+      isCoolifyRuntime ||
+      hasBuiltDist;
+
+    if (isProductionRuntime) {
       if (fs.existsSync(distFile)) {
         return res.sendFile(distFile);
       } else if (fs.existsSync(pubFile)) {
@@ -8145,19 +8204,41 @@ async function startServer() {
     serveStaticPwaAsset(req, res, fileName, 'application/javascript; charset=utf-8');
   });
 
-  // Vite middleware for development
-  if (process.env.NODE_ENV !== 'production') {
+  // Garde-fou de sécurité absolu : Vite Dev Server est STRICTEMENT interdit en production,
+  // sous Coolify, ou dès qu'un build compilé dist/index.html est présent (même si NODE_ENV est oublié).
+  const distPath = path.resolve(process.cwd(), 'dist');
+  const isCoolifyRuntime = Boolean(
+    process.env.COOLIFY_RESOURCE_UUID ||
+    process.env.COOLIFY_URL ||
+    process.env.COOLIFY_FQDN
+  );
+  const hasBuiltDist = fs.existsSync(path.join(distPath, 'index.html'));
+  const isProductionRuntime =
+    process.env.NODE_ENV === 'production' ||
+    isCoolifyRuntime ||
+    hasBuiltDist;
+
+  if (!isProductionRuntime && process.env.ENABLE_VITE_DEV_SERVER !== 'false') {
+    console.log('[Server Mode] Local development preview (Vite middleware enabled)');
     const vite = await createViteServer({
       server: { 
         middlewareMode: true,
         hmr: process.env.ENABLE_HMR === 'true' ? undefined : false,
         allowedHosts: true,
+        fs: {
+          strict: true,
+          deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/data/**', '**/backups/**'],
+        },
       },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    if (!hasBuiltDist) {
+      console.error('[Server Security] Refus de démarrer Vite Dev Server en environnement de production sans dist/index.html. Exécutez "npm run build".');
+    } else {
+      console.log('[Server Mode] Production static serving enabled (Vite middleware disabled)');
+    }
 
     // Service direct des fichiers pré-compressés Brotli (.br) / Gzip (.gz) sur les assets statiques
     const mimeByExt: Record<string, string> = {
@@ -8176,8 +8257,11 @@ async function startServer() {
       const ext = path.extname(reqPath).toLowerCase();
       if (!mimeByExt[ext] || reqPath.endsWith('/sw.js') || reqPath.endsWith('sw.js')) return next();
 
-      const safeRel = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, '');
-      const baseFile = path.join(distPath, safeRel);
+      const safeRel = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, '').replace(/^[/\\]+/, '');
+      const baseFile = path.resolve(distPath, safeRel);
+      if (!baseFile.startsWith(distPath + path.sep)) {
+        return next();
+      }
       const acceptEncoding = String(req.headers['accept-encoding'] || '');
 
       let encodedPath: string | null = null;
@@ -8208,7 +8292,7 @@ async function startServer() {
     });
 
     app.use(express.static(distPath, { 
-      dotfiles: 'allow',
+      dotfiles: 'ignore',
       setHeaders: (res, filePath) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
         if (filePath.endsWith('sw.js') || filePath.endsWith('.webmanifest') || filePath.endsWith('.json') || filePath.includes('workbox')) {
@@ -8264,7 +8348,9 @@ async function startServer() {
     });
   }
 
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.COOLIFY_RESOURCE_UUID || process.env.COOLIFY_URL || process.env.COOLIFY_FQDN);
   // En développement, le port 3000 est strictement requis pour le proxy inverse du sandbox AI Studio.
   // En production (Cloud Run, conteneur), écouter sur le port fourni par Cloud Run ($PORT, ex: 8080 ou 3000).
   const primaryPort = isProduction && process.env.PORT ? parseInt(process.env.PORT, 10) : PORT;

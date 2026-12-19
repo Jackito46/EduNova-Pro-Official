@@ -48,7 +48,7 @@ import { DatePickerPill } from './DatePickerPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { ThermalReceiptModal, ThermalReceiptData } from './ThermalReceiptModal';
-import { getAcademicYearScope } from '../utils/academicYearScope';
+import { getAcademicYearScope, emitFinanceDataUpdated } from '../utils/academicYearScope';
 import { 
   canUserApproveCancellation, 
   parseCancellationInfo, 
@@ -489,6 +489,7 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (error) throw error;
       
       toast.success("Paiement validé avec succès");
+      emitFinanceDataUpdated(user.school_id);
       
       // Refresh list
       fetchPayments();
@@ -532,6 +533,7 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (error) throw error;
       
       toast.success("Paiement rejeté");
+      emitFinanceDataUpdated(user.school_id);
       
       // Log audit
       await AuditLogger.log({
@@ -652,6 +654,7 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       toast.success(res.message);
+      emitFinanceDataUpdated(user.school_id);
       
       // Refresh list
       fetchPayments();
@@ -695,6 +698,7 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       toast.success(res.message);
+      emitFinanceDataUpdated(user.school_id);
       fetchPayments();
       setReviewingCancellation(null);
       setRefundToWallet(false);
@@ -728,6 +732,7 @@ const PaymentHistoryList: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       toast.success(res.message);
+      emitFinanceDataUpdated(user.school_id);
       fetchPayments();
       setReviewingCancellation(null);
       setIsRejectingModalOpen(false);

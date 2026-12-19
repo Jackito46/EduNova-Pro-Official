@@ -155,9 +155,14 @@ const PushModule: React.FC<PushModuleProps> = ({ user }) => {
       }
 
       const dummyOrderId = `MC-${Date.now().toString().slice(-6)}`;
+      const { data: mcSessionData } = await supabase.auth.getSession();
+      const mcAccessToken = mcSessionData?.session?.access_token;
       const res = await fetch('/api/push/send-moncash-confirmation', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(mcAccessToken ? { Authorization: `Bearer ${mcAccessToken}` } : {}),
+        },
         body: JSON.stringify({
           schoolId: user.school_id,
           amount: 3500,
@@ -189,9 +194,14 @@ const PushModule: React.FC<PushModuleProps> = ({ user }) => {
 
     setLoading(true);
     try {
+      const { data: pushSessionData } = await supabase.auth.getSession();
+      const pushAccessToken = pushSessionData?.session?.access_token;
       const response = await fetch('/api/push/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(pushAccessToken ? { Authorization: `Bearer ${pushAccessToken}` } : {}),
+        },
         body: JSON.stringify({
           schoolId: user.school_id,
           campusId: currentCampusId || undefined,

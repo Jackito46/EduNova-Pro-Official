@@ -26,6 +26,7 @@ import { isCashDateLocked } from '../services/cashClosureService';
 import { getLocalTodayString } from '../utils/dateUtils';
 import { DatePickerPill } from './DatePickerPill';
 import { SelectPill } from './SelectPill';
+import { emitFinanceDataUpdated } from '../utils/academicYearScope';
 
 const ExpenseForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   const { currentCampusId, campuses } = useSchool();
@@ -204,7 +205,8 @@ const ExpenseForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         entity_id: dbRes.data?.id,
         details: { amount: payload.amount, category_id: payload.category_id, label: payload.label }
       });
-      
+
+      emitFinanceDataUpdated(schoolId);
       setIsSuccess(true);
     } catch (err: any) {
       setError(err.message || "Erreur lors de la synchronisation Cloud.");

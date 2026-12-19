@@ -37,7 +37,10 @@ COPY --from=builder /app/index.html ./index.html
 COPY --from=builder /app/sql ./sql
 COPY --from=builder /app/GUIDE_INSTALLATION_CLIENT_LOCAL_LAN.pdf ./GUIDE_INSTALLATION_CLIENT_LOCAL_LAN.pdf
 
-RUN mkdir -p /app/backups
+RUN mkdir -p /app/backups /app/data/backups && chown -R node:node /app/backups /app/data
+
+# Exécution sans privilèges root (principe du moindre privilège)
+USER node
 
 # Port unique d'écoute (Interface + API + Proxy LAN /local-supabase)
 EXPOSE 3000
@@ -47,4 +50,3 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 # Démarrage du serveur Full-Stack Express + SPA
 CMD ["npx", "tsx", "server.ts"]
-

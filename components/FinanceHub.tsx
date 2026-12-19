@@ -33,7 +33,8 @@ import {
   Building2,
   Activity,
   Landmark,
-  Coins
+  Coins,
+  CheckCircle2
 } from 'lucide-react';
 import { UserProfile, UserRole } from '../types';
 import { toast } from 'sonner';
@@ -44,12 +45,25 @@ import { GatewayWebhookSimulatorModal } from './GatewayWebhookSimulatorModal';
 import { GatewayDiagnosticModal } from './GatewayDiagnosticModal';
 import { ApiVaultService } from '../services/apiVaultService';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
-import { getAcademicYearScope, isPayrollPeriodInAcademicYear } from '../utils/academicYearScope';
+import {
+  getAcademicYearScope,
+  isPayrollSlipInAcademicYear,
+  OtherSessionNotice,
+  CrossSessionTransactionItem,
+  reassignRecentTransactionsToYear
+} from '../utils/academicYearScope';
+import { formatStudentName } from '../utils/formatters';
+import { AcademicSessionPill } from './AcademicSessionPill';
+import Modal from './Modal';
 
 const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
-  const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear } = useSchool();
+  const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear, academicYears, selectedAcademicYearId, setSelectedAcademicYearId } = useSchool();
   const targetContextYear = selectedAcademicYear || activeAcademicYear;
+  const [localAcademicYears, setLocalAcademicYears] = useState<any[]>([]);
+  const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
+  const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
+  const [isReassigning, setIsReassigning] = useState(false);
   const [isClosureModalOpen, setIsClosureModalOpen] = useState(false);
   const [isWebhookSimulatorOpen, setIsWebhookSimulatorOpen] = useState(false);
   const [isGatewayDiagnosticOpen, setIsGatewayDiagnosticOpen] = useState(false);
@@ -187,6 +201,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           if (p.netBalance) setNetBalance(p.netBalance);
           if (p.reevaluatedStudents) setReevaluatedStudents(p.reevaluatedStudents);
           if (p.exchangeRate) setExchangeRate(p.exchangeRate);
+          if (p.otherSessionNotice !== undefined) setOtherSessionNotice(p.otherSessionNotice);
           setLoading(false);
         }
       }
@@ -305,7 +320,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       let payrollQuery = supabase
         .from('payroll_slips')
-        .select('id, net_salary, base_salary, status, staff:staff_id(id, campus_id), period:period_id(id, month, year)')
+        .select('id, net_salary, base_salary, status, payment_date, created_at, academic_year_id, staff:staff_id(id, campus_id), period:period_id(id, month, year, created_at)')
         .eq('school_id', user.school_id)
         .eq('status', 'PAID');
 
@@ -322,6 +337,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       const classesQuery = supabase.from('classes').select('id, name').eq('school_id', user.school_id);
       const rateQuery = supabase.from('exchange_rates').select('*').eq('school_id', user.school_id).order('effective_date', { ascending: false }).limit(1);
       const activeYearQuery = supabase.from('academic_years').select('*').eq('school_id', user.school_id).order('created_at', { ascending: false });
+      const schoolSettingsQuery = supabase.from('schools').select('global_settings').eq('id', user.school_id).maybeSingle();
 
       const [
         paymentsRes,
@@ -333,7 +349,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         enrollmentsRes,
         classesRes,
         rateRes,
-        activeYearRes
+        activeYearRes,
+        schoolSettingsRes
       ] = await Promise.all([
         paymentsQuery,
         suppliesQuery,
@@ -344,10 +361,22 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         enrollmentsQuery,
         classesQuery,
         rateQuery,
-        activeYearQuery
+        activeYearQuery,
+        schoolSettingsQuery
       ]);
 
+      let payrollRows: any[] | null = payrollRes.data;
+      if (payrollRes.error && (payrollRes.error.code === '42703' || payrollRes.error.message?.includes('academic_year_id'))) {
+        const fallbackPayrollRes = await supabase
+          .from('payroll_slips')
+          .select('id, net_salary, base_salary, status, payment_date, created_at, staff:staff_id(id, campus_id), period:period_id(id, month, year, created_at)')
+          .eq('school_id', user.school_id)
+          .eq('status', 'PAID');
+        payrollRows = fallbackPayrollRes.data;
+      }
+
       const allYears = activeYearRes.data || [];
+      setLocalAcademicYears(allYears);
       const activeYear = (targetContextYear && allYears.find((y: any) => y.id === targetContextYear.id)) ||
                          targetContextYear ||
                          allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') || 
@@ -375,12 +404,19 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           )
         : expensesRaw;
 
-      const salaryRaw = payrollRes.data || [];
+      const salaryRaw = payrollRows || [];
+      const hasAnyTaggedSlips = salaryRaw.some((s: any) => {
+        const periodObj = Array.isArray(s.period) ? s.period[0] : s.period;
+        return Boolean(s.academic_year_id || periodObj?.academic_year_id);
+      });
+      const resolvedGlobalSettings = schoolSettingsRes?.data?.global_settings || (school as any)?.global_settings;
       const salaryData = activeYear
-        ? salaryRaw.filter((s: any) => {
-            const periodObj = Array.isArray(s.period) ? s.period[0] : s.period;
-            return isPayrollPeriodInAcademicYear(periodObj, activeYear, yearScope);
-          })
+        ? salaryRaw.filter((s: any) =>
+            isPayrollSlipInAcademicYear(s, activeYear, yearScope, user.school_id, {
+              schoolGlobalSettings: resolvedGlobalSettings,
+              hasAnyTaggedSlips
+            })
+          )
         : salaryRaw;
 
       const students = studentsRes.data || [];
@@ -388,6 +424,119 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       const enrollments = enrollmentsRes.data || [];
       const classesData = classesRes.data || [];
       const rateData = rateRes.data || [];
+      const currentFxRate = rateData?.[0]?.rate_usd_to_htg || rateData?.[0]?.rate || 132.50;
+      const todayLocalStr = new Date(Date.now() - today.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+
+      let computedOtherSessionNotice: OtherSessionNotice | null = null;
+
+      if (activeYear && allYears.length > 1) {
+        const recentWindowMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
+        const otherPayments = paymentsRaw.filter((p: any) => {
+          if (!isPaymentCompleted(p) || isWalletDeposit(p)) return false;
+          const inActive = p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id);
+          if (inActive) return false;
+          const ts = new Date(p.created_at).getTime();
+          return !isNaN(ts) && ts >= recentWindowMs;
+        });
+        const otherSupplies = suppliesRaw.filter((s: any) => {
+          if (s.status === 'ANNULE' || s.payment_method?.includes('EN ATTENTE') || s.payment_method?.includes('REJETÉ') || s.moncash_status === 'PENDING') return false;
+          const inActive = s.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !s.academic_year_id);
+          if (inActive) return false;
+          const ts = new Date(s.created_at).getTime();
+          return !isNaN(ts) && ts >= recentWindowMs;
+        });
+
+        const uniqueOtherSupplyCount = new Set(otherSupplies.map((s: any) => s.transaction_id || s.id)).size;
+        const totalOtherCount = otherPayments.length + uniqueOtherSupplyCount;
+
+        if (totalOtherCount > 0) {
+          const studentsById = new Map<string, any>(students.map((st: any) => [st.id, st]));
+          const yearsLabelById = new Map<string, string>(
+            allYears.map((y: any) => [y.id, y.label || y.name || 'Session précédente'])
+          );
+          const transactions: CrossSessionTransactionItem[] = [];
+          const byYear: Record<string, { count: number; totalHTG: number; latestTs: number }> = {};
+
+          otherPayments.forEach((p: any) => {
+            const yId = p.academic_year_id || yearScope.earliestYearId || '';
+            if (!yId || yId === activeYear.id) return;
+            if (!byYear[yId]) byYear[yId] = { count: 0, totalHTG: 0, latestTs: 0 };
+            const amtHtg = Number(
+              p.amount_htg_equivalent ||
+              (p.currency === 'USD' ? Number(p.amount || 0) * currentFxRate : Number(p.amount || 0))
+            );
+            byYear[yId].count += 1;
+            byYear[yId].totalHTG += amtHtg;
+            byYear[yId].latestTs = Math.max(byYear[yId].latestTs, new Date(p.created_at).getTime() || 0);
+
+            const st = p.student_id ? studentsById.get(p.student_id) : null;
+            const campaignObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+            const feeLabel = campaignObj?.name
+              ? `Campagne : ${campaignObj.name}`
+              : (p.fee_type || p.nature || terminology.tuition);
+
+            transactions.push({
+              id: p.id,
+              student_id: p.student_id || null,
+              studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève',
+              amountHTG: amtHtg,
+              originalAmount: Number(p.amount || 0),
+              currency: p.currency || 'HTG',
+              created_at: p.created_at,
+              sourceYearId: yId,
+              sourceYearLabel: yearsLabelById.get(yId) || 'Session précédente',
+              feeLabel,
+              isSupply: false
+            });
+          });
+
+          otherSupplies.forEach((s: any) => {
+            const yId = s.academic_year_id || yearScope.earliestYearId || '';
+            if (!yId || yId === activeYear.id) return;
+            if (!byYear[yId]) byYear[yId] = { count: 0, totalHTG: 0, latestTs: 0 };
+            byYear[yId].count += 1;
+            const paidHtg = s.payments && s.payments.length > 0
+              ? s.payments.reduce((acc: number, sp: any) => acc + Number(sp.amount_htg_equivalent || sp.amount || 0), 0)
+              : Number(s.amount_htg_equivalent || (s.currency === 'USD' ? Number(s.total_amount || 0) * currentFxRate : Number(s.total_amount || 0)));
+            byYear[yId].totalHTG += paidHtg;
+            byYear[yId].latestTs = Math.max(byYear[yId].latestTs, new Date(s.created_at).getTime() || 0);
+
+            const st = s.student_id ? studentsById.get(s.student_id) : null;
+            transactions.push({
+              id: s.id,
+              student_id: s.student_id || null,
+              studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève',
+              amountHTG: paidHtg,
+              originalAmount: Number(s.total_amount || paidHtg),
+              currency: s.currency || 'HTG',
+              created_at: s.created_at,
+              sourceYearId: yId,
+              sourceYearLabel: yearsLabelById.get(yId) || 'Session précédente',
+              feeLabel: 'Fournitures',
+              isSupply: true
+            });
+          });
+
+          transactions.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+          const sortedOtherYears = Object.entries(byYear).sort((a, b) => b[1].latestTs - a[1].latestTs);
+          if (sortedOtherYears.length > 0) {
+            const [topYearId] = sortedOtherYears[0];
+            const topYearObj = allYears.find((y: any) => y.id === topYearId);
+            const grandTotalHTG = transactions.reduce((sum, t) => sum + t.amountHTG, 0);
+            computedOtherSessionNotice = {
+              count: totalOtherCount,
+              totalHTG: grandTotalHTG,
+              primaryYearId: topYearId,
+              primaryYearLabel: topYearObj?.label || topYearObj?.name || 'session précédente',
+              currentYearId: activeYear.id,
+              currentYearLabel: activeYear.label || activeYear.name || 'session active',
+              transactions
+            };
+          }
+        }
+      }
+      setOtherSessionNotice(computedOtherSessionNotice);
         
       let allRecentTx: any[] = [];
       let breakdown = { academique: 0, inscription: 0, fournitures: 0, autres: 0 };
@@ -478,14 +627,22 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         );
 
         suppliesTotal = validSupplies.reduce((sum, s) => {
-          const paid = s.payments?.reduce((acc: number, p: any) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0) || 0;
+          const paid = s.payments && s.payments.length > 0
+            ? s.payments.reduce((acc: number, p: any) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0)
+            : Number(s.amount_htg_equivalent || (s.currency === 'USD' ? Number(s.total_amount || 0) * currentFxRate : Number(s.total_amount || 0)));
           return sum + paid;
         }, 0);
         suppliesTotalHTG = validSupplies.reduce((sum, s) => {
-          return sum + (s.payments?.filter((p: any) => !p.currency || p.currency === 'HTG').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) || 0);
+          const paidHTG = s.payments && s.payments.length > 0
+            ? s.payments.filter((p: any) => !p.currency || p.currency === 'HTG').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0)
+            : (!s.currency || s.currency === 'HTG' ? Number(s.total_amount || 0) : 0);
+          return sum + paidHTG;
         }, 0);
         suppliesTotalUSD = validSupplies.reduce((sum, s) => {
-          return sum + (s.payments?.filter((p: any) => p.currency === 'USD').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) || 0);
+          const paidUSD = s.payments && s.payments.length > 0
+            ? s.payments.filter((p: any) => p.currency === 'USD').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0)
+            : (s.currency === 'USD' ? Number(s.total_amount || 0) : 0);
+          return sum + paidUSD;
         }, 0);
         
         setTotalCollectedSupplies(suppliesTotal);
@@ -499,18 +656,28 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         });
 
         cashTotalHTG += todaySupplies.reduce((sum, s) => {
-          return sum + (s.payments?.filter((p: any) => (!p.currency || p.currency === 'HTG') && (s.payment_method === 'Cash' || !s.payment_method)).reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) || 0);
+          const isCash = s.payment_method === 'Cash' || !s.payment_method;
+          if (!isCash) return sum;
+          const cashAmt = s.payments && s.payments.length > 0
+            ? s.payments.filter((p: any) => !p.currency || p.currency === 'HTG').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0)
+            : (!s.currency || s.currency === 'HTG' ? Number(s.total_amount || 0) : 0);
+          return sum + cashAmt;
         }, 0);
         cashTotalUSD += todaySupplies.reduce((sum, s) => {
-          return sum + (s.payments?.filter((p: any) => p.currency === 'USD' && (s.payment_method === 'Cash' || !s.payment_method)).reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) || 0);
+          const isCash = s.payment_method === 'Cash' || !s.payment_method;
+          if (!isCash) return sum;
+          const cashAmt = s.payments && s.payments.length > 0
+            ? s.payments.filter((p: any) => p.currency === 'USD').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0)
+            : (s.currency === 'USD' ? Number(s.total_amount || 0) : 0);
+          return sum + cashAmt;
         }, 0);
 
-        todayTotal += todaySupplies.reduce((acc, s) => acc + Number(s.amount_htg_equivalent || s.total_amount || 0), 0);
+        todayTotal += todaySupplies.reduce((acc, s) => acc + Number(s.amount_htg_equivalent || (s.currency === 'USD' ? Number(s.total_amount || 0) * currentFxRate : Number(s.total_amount || 0))), 0);
         todayTotalHTG += todaySupplies.reduce((sum, s) => {
-          return sum + (s.payments && s.payments.length > 0 ? s.payments.filter((p: any) => p.payment_date === today.toISOString().split('T')[0] && (!p.currency || p.currency === 'HTG')).reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) : (!s.currency || s.currency === 'HTG' ? Number(s.total_amount || 0) : 0));
+          return sum + (s.payments && s.payments.length > 0 ? s.payments.filter((p: any) => p.payment_date === todayLocalStr && (!p.currency || p.currency === 'HTG')).reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) : (!s.currency || s.currency === 'HTG' ? Number(s.total_amount || 0) : 0));
         }, 0);
         todayTotalUSD += todaySupplies.reduce((sum, s) => {
-          return sum + (s.payments && s.payments.length > 0 ? s.payments.filter((p: any) => p.payment_date === today.toISOString().split('T')[0] && p.currency === 'USD').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) : (s.currency === 'USD' ? Number(s.total_amount || 0) : 0));
+          return sum + (s.payments && s.payments.length > 0 ? s.payments.filter((p: any) => p.payment_date === todayLocalStr && p.currency === 'USD').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) : (s.currency === 'USD' ? Number(s.total_amount || 0) : 0));
         }, 0);
         const uniqueSupplyTransactionsToday = new Set(todaySupplies.map(s => s.transaction_id || s.id));
         todayCount += uniqueSupplyTransactionsToday.size;
@@ -568,27 +735,36 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       const suppliesIncome = supplies?.filter(s => 
         s.status !== 'ANNULE' && 
         !s.payment_method?.includes('EN ATTENTE') && 
+        !s.payment_method?.includes('REJETÉ') &&
         s.moncash_status !== 'PENDING'
       ).reduce((sum, s) => {
-        const paid = s.payments?.reduce((acc: number, p: any) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0) || 0;
+        const paid = s.payments && s.payments.length > 0
+          ? s.payments.reduce((acc: number, p: any) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0)
+          : Number(s.amount_htg_equivalent || (s.currency === 'USD' ? Number(s.total_amount || 0) * currentFxRate : Number(s.total_amount || 0)));
         return sum + paid;
       }, 0) || 0;
 
       const suppliesIncomeHTG = supplies?.filter(s => 
         s.status !== 'ANNULE' && 
         !s.payment_method?.includes('EN ATTENTE') && 
+        !s.payment_method?.includes('REJETÉ') &&
         s.moncash_status !== 'PENDING'
       ).reduce((sum, s) => {
-        const paid = s.payments?.filter((p: any) => !p.currency || p.currency === 'HTG').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) || 0;
+        const paid = s.payments && s.payments.length > 0
+          ? s.payments.filter((p: any) => !p.currency || p.currency === 'HTG').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0)
+          : (!s.currency || s.currency === 'HTG' ? Number(s.total_amount || 0) : 0);
         return sum + paid;
       }, 0) || 0;
 
       const suppliesIncomeUSD = supplies?.filter(s => 
         s.status !== 'ANNULE' && 
         !s.payment_method?.includes('EN ATTENTE') && 
+        !s.payment_method?.includes('REJETÉ') &&
         s.moncash_status !== 'PENDING'
       ).reduce((sum, s) => {
-        const paid = s.payments?.filter((p: any) => p.currency === 'USD').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0) || 0;
+        const paid = s.payments && s.payments.length > 0
+          ? s.payments.filter((p: any) => p.currency === 'USD').reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0)
+          : (s.currency === 'USD' ? Number(s.total_amount || 0) : 0);
         return sum + paid;
       }, 0) || 0;
 
@@ -858,7 +1034,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         const validSupplies = supplies.filter(s => 
           s.status !== 'ANNULE' && 
           !s.payment_method?.includes('EN ATTENTE') && 
-          !s.payment_method?.includes('REJETÉ')
+          !s.payment_method?.includes('REJETÉ') &&
+          s.moncash_status !== 'PENDING'
         );
         const uniqueBuyers = new Set(validSupplies.map(s => s.student_id).filter(Boolean));
         const computedEconomatPenetration = activeStudents.length > 0 ? (uniqueBuyers.size / activeStudents.length) * 100 : 0;
@@ -931,6 +1108,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             },
             reevaluatedStudents: reevaluatedList,
             exchangeRate: currentExchangeRate,
+            otherSessionNotice: computedOtherSessionNotice,
             timestamp: Date.now()
           }));
         } catch (e) {}
@@ -954,31 +1132,41 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (detail?.schoolId && detail.schoolId !== user.school_id) return;
       fetchFinanceData(true);
     };
+    const handleFinanceUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.schoolId && detail.schoolId !== user.school_id) return;
+      fetchFinanceData(true);
+    };
     window.addEventListener('edunova_academic_year_updated', handleYearUpdated);
+    window.addEventListener('edunova_finance_updated', handleFinanceUpdated);
 
     const paymentsSub = supabase.channel('financehub_payments')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `school_id=eq.${user.school_id}` }, () => {
-        fetchFinanceData();
+        fetchFinanceData(true);
       })
       .subscribe();
 
     const suppliesSub = supabase.channel('financehub_supplies')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'school_supplies', filter: `school_id=eq.${user.school_id}` }, () => {
-        fetchFinanceData();
+        fetchFinanceData(true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'supply_payments' }, () => {
-        fetchFinanceData();
+        fetchFinanceData(true);
       })
       .subscribe();
 
     const expensesSub = supabase.channel('financehub_expenses')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter: `school_id=eq.${user.school_id}` }, () => {
-        fetchFinanceData();
+        fetchFinanceData(true);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payroll_slips', filter: `school_id=eq.${user.school_id}` }, () => {
+        fetchFinanceData(true);
       })
       .subscribe();
 
     return () => {
       window.removeEventListener('edunova_academic_year_updated', handleYearUpdated);
+      window.removeEventListener('edunova_finance_updated', handleFinanceUpdated);
       supabase.removeChannel(paymentsSub);
       supabase.removeChannel(suppliesSub);
       supabase.removeChannel(expensesSub);
@@ -1142,8 +1330,17 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
             </div>
 
-            {/* Live Metric Badges (En haut à droite sur desktop, fluide sous le titre sur tablette/mobile) */}
+            {/* Live Metric Badges + Session Selector (En haut à droite sur desktop, fluide sous le titre sur tablette/mobile) */}
             <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs font-bold text-slate-300 shrink-0">
+              {(localAcademicYears.length > 0 || academicYears.length > 0) && (
+                <AcademicSessionPill
+                  academicYears={localAcademicYears.length > 0 ? localAcademicYears : academicYears}
+                  selectedYearId={selectedAcademicYearId || targetContextYear?.id || ''}
+                  onSelectYear={(yId) => setSelectedAcademicYearId(yId)}
+                  size="sm"
+                  dropdownAlign="right"
+                />
+              )}
               <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700/60 text-[11px] sm:text-xs shadow-2xs backdrop-blur-md">
                 <Receipt size={13} className="text-indigo-400 shrink-0" />
                 <span><strong className="text-white font-black">{todayTransactions}</strong> Tx Aujourd'hui</span>
@@ -1246,6 +1443,37 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
         </div>
       </div>
+      {otherSessionNotice && canViewSensitiveStats && (
+        <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-2.5 text-xs text-amber-950">
+            <AlertCircle size={17} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <p className="font-medium leading-relaxed">
+              <strong className="font-black">
+                {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
+              </strong>{' '}
+              concernent la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> (ex. arriérés ou recouvrement tardif). La vue actuelle isole uniquement la session <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsReassignModalOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
+            >
+              <CheckCircle2 size={14} />
+              <span>Rattacher à {otherSessionNotice.currentYearLabel}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedAcademicYearId(otherSessionNotice.primaryYearId)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
+            >
+              <span>Voir {otherSessionNotice.primaryYearLabel}</span>
+              <ArrowRight size={14} />
+            </button>
+          </div>
+        </div>
+      )}
       {canViewSensitiveStats && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
           {/* Card 1: Scolarité */}
@@ -1828,6 +2056,60 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           initialOperator={simulatorOperator}
           onSimulationSuccess={fetchFinanceData}
         />
+      )}
+
+      {otherSessionNotice && (
+        <Modal
+          isOpen={isReassignModalOpen}
+          onClose={() => !isReassigning && setIsReassignModalOpen(false)}
+          title={`Rattacher ${otherSessionNotice.count} encaissement${otherSessionNotice.count > 1 ? 's' : ''} à ${otherSessionNotice.currentYearLabel}`}
+          type="info"
+          confirmLabel={isReassigning ? 'Transfert...' : `Confirmer le rattachement (${Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)`}
+          cancelLabel="Annuler"
+          isLoading={isReassigning}
+          onConfirm={async () => {
+            if (!user?.school_id || !otherSessionNotice) return;
+            setIsReassigning(true);
+            try {
+              const res = await reassignRecentTransactionsToYear(supabase, {
+                schoolId: user.school_id,
+                targetYearId: otherSessionNotice.currentYearId,
+                transactions: otherSessionNotice.transactions
+              });
+              setIsReassignModalOpen(false);
+              toast.success(
+                `${res.updatedPayments + res.updatedSupplies} encaissement(s) rattaché(s) à ${otherSessionNotice.currentYearLabel}${res.createdEnrollments > 0 ? ` (${res.createdEnrollments} réinscription(s) créée(s))` : ''}.`
+              );
+              await fetchFinanceData(true);
+            } catch (err: any) {
+              console.error('Erreur rattachement session:', err);
+              toast.error(err?.message || "Impossible de rattacher ces encaissements à la session active.");
+            } finally {
+              setIsReassigning(false);
+            }
+          }}
+        >
+          <div className="space-y-3 text-left">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Les encaissements ci-dessous ont été enregistrés sous <strong className="text-slate-900">{otherSessionNotice.primaryYearLabel}</strong>. En confirmant, ils seront transférés vers <strong className="text-indigo-700">{otherSessionNotice.currentYearLabel}</strong> et les élèves concernés seront automatiquement inscrits dans cette session s'ils ne l'étaient pas encore.
+            </p>
+            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70">
+              {otherSessionNotice.transactions.map((tx) => (
+                <div key={`${tx.isSupply ? 'sup' : 'pay'}-${tx.id}`} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-800 truncate">{tx.studentName || 'Élève'}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {tx.feeLabel} • {new Date(tx.created_at).toLocaleDateString('fr-FR')} • {tx.sourceYearLabel}
+                    </p>
+                  </div>
+                  <span className="font-black font-mono text-emerald-700 shrink-0">
+                    {Math.round(tx.amountHTG).toLocaleString('fr-FR')} HTG
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

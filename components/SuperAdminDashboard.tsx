@@ -876,9 +876,14 @@ const [editSchoolModal, setEditSchoolModal] = useState<{
       let result: any = null;
 
       try {
+        const { data: cronSessionData } = await supabase.auth.getSession();
+        const cronAccessToken = cronSessionData?.session?.access_token;
         const response = await fetch('/api/cron/check-subscriptions', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' }
+          headers: {
+            'Content-Type': 'application/json',
+            ...(cronAccessToken ? { Authorization: `Bearer ${cronAccessToken}` } : {}),
+          }
         });
 
         const contentType = response.headers.get('content-type') || '';

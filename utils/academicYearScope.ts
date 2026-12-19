@@ -8,6 +8,10 @@ export interface AcademicYearScope {
   attendanceEndDate: string | null;
   previousYearEndDate: string | null;
   targetCreatedAtMs: number | null;
+  targetUpdatedAtMs: number | null;
+  previousYearUpdatedAtMs: number | null;
+  nextCreatedAtMs: number | null;
+  nextYearStartDate: string | null;
 }
 
 const CLOSED_STATUSES = new Set(['PAST', 'CLOTUREE', 'ARCHIVED', 'CLOSED']);
@@ -85,6 +89,10 @@ export function getAcademicYearScope(allYears: any[] = [], targetYear: any): Aca
       attendanceEndDate: null,
       previousYearEndDate: null,
       targetCreatedAtMs: null,
+      targetUpdatedAtMs: null,
+      previousYearUpdatedAtMs: null,
+      nextCreatedAtMs: null,
+      nextYearStartDate: null,
     };
   }
 
@@ -117,6 +125,17 @@ export function getAcademicYearScope(allYears: any[] = [], targetYear: any): Aca
     attendanceEndDate = toIsoDate(nextYear.start_date);
   }
 
+  const prevCreatedMs = toTimestampMs(previousYear?.created_at);
+  const prevUpdatedMs = toTimestampMs(previousYear?.updated_at);
+  const previousYearUpdatedAtMs =
+    previousYear &&
+    CLOSED_STATUSES.has(String(previousYear.status || '').toUpperCase()) &&
+    prevUpdatedMs !== null &&
+    prevUpdatedMs <= Date.now() + 60_000 &&
+    (prevCreatedMs === null || prevUpdatedMs > prevCreatedMs + 60_000)
+      ? prevUpdatedMs
+      : null;
+
   return {
     allowUntaggedLegacy,
     earliestYearId: earliestYear?.id || null,
@@ -127,6 +146,10 @@ export function getAcademicYearScope(allYears: any[] = [], targetYear: any): Aca
     attendanceEndDate,
     previousYearEndDate,
     targetCreatedAtMs: toTimestampMs(targetYear.created_at),
+    targetUpdatedAtMs: toTimestampMs(targetYear.updated_at),
+    previousYearUpdatedAtMs,
+    nextCreatedAtMs: toTimestampMs(nextYear?.created_at),
+    nextYearStartDate: toIsoDate(nextYear?.start_date),
   };
 }
 
@@ -175,6 +198,95 @@ export function isPayrollPeriodInAcademicYear(
   return scope.isInitialOrSoleYear;
 }
 
+/**
+ * Attributes a paid payroll slip accurately to an academic year.
+ * Uses explicit academic_year_id first; for legacy untagged slips, verifies both the
+ * period calendar window AND that the slip was not paid/created before the target year
+ * even existed/activated (avoiding late-year prior-session payroll leaking into a newly
+ * transitioned academic year).
+ */
+export function isPayrollSlipInAcademicYear(
+  slip: {
+    academic_year_id?: string | null;
+    payment_date?: string | null;
+    created_at?: string | null;
+    period?: { month?: number; year?: number; created_at?: string | null; academic_year_id?: string | null } | any;
+  } | null | undefined,
+  targetYear: any,
+  scope: AcademicYearScope,
+  schoolId?: string | null,
+  options?: {
+    schoolGlobalSettings?: any;
+    hasAnyTaggedSlips?: boolean;
+  }
+): boolean {
+  if (!slip || !targetYear) return false;
+  if (slip.academic_year_id) {
+    return slip.academic_year_id === targetYear.id;
+  }
+  const periodObj = Array.isArray(slip.period) ? slip.period[0] : slip.period;
+  if (periodObj?.academic_year_id) {
+    return periodObj.academic_year_id === targetYear.id;
+  }
+  if (!scope.hasMultipleYears) return true;
+
+  const targetStatus = String(targetYear.status || '').toUpperCase();
+  if (!scope.isInitialOrSoleYear && ['FUTURE', 'VIERGE'].includes(targetStatus)) {
+    return false;
+  }
+
+  if (!scope.isInitialOrSoleYear && options?.hasAnyTaggedSlips) {
+    return false;
+  }
+
+  const rawPaymentDate = slip.payment_date ? String(slip.payment_date).trim() : '';
+  const paymentDateMs = toTimestampMs(slip.payment_date);
+  const createdAtMs = toTimestampMs(slip.created_at);
+  const periodCreatedAtMs = toTimestampMs(periodObj?.created_at);
+  const slipDateMs =
+    rawPaymentDate.length === 10 && paymentDateMs !== null && createdAtMs !== null
+      ? Math.max(paymentDateMs, createdAtMs)
+      : (paymentDateMs ?? createdAtMs ?? periodCreatedAtMs);
+
+  const GRACE_MS = 5 * 60_000; // 5 minutes clock skew tolerance
+
+  const localActivatedAtMs = getAcademicYearActivatedAt(schoolId, targetYear.id);
+  const settingsActivatedAtMs = toTimestampMs(
+    options?.schoolGlobalSettings?.academic_year_activations?.[targetYear.id]
+  );
+
+  if (!scope.isInitialOrSoleYear) {
+    const creationBoundaryMs = Math.max(
+      scope.targetCreatedAtMs || 0,
+      localActivatedAtMs || 0,
+      settingsActivatedAtMs || 0,
+      scope.previousYearUpdatedAtMs || 0
+    );
+    if (creationBoundaryMs > 0 && slipDateMs !== null && slipDateMs < creationBoundaryMs - GRACE_MS) {
+      return false;
+    }
+    if (scope.hasClosedYears && creationBoundaryMs === 0 && slipDateMs !== null && scope.targetUpdatedAtMs) {
+      if (slipDateMs < scope.targetUpdatedAtMs - GRACE_MS) {
+        return false;
+      }
+    }
+    return isPayrollPeriodInAcademicYear(periodObj, targetYear, scope);
+  }
+
+  // Initial / earlier academic year:
+  // If the school kept running into late months before creating/activating the next year,
+  // slips paid prior to the next year's creation/closure boundary belong to this earlier year.
+  if (scope.nextCreatedAtMs && slipDateMs !== null) {
+    if (slipDateMs < scope.nextCreatedAtMs - GRACE_MS) {
+      if (!scope.targetCreatedAtMs || slipDateMs >= scope.targetCreatedAtMs - GRACE_MS) {
+        return true;
+      }
+    }
+  }
+
+  return isPayrollPeriodInAcademicYear(periodObj, targetYear, scope);
+}
+
 export function markAcademicYearActivated(schoolId?: string | null, yearId?: string | null) {
   if (!schoolId || !yearId || typeof window === 'undefined') return;
   try {
@@ -197,7 +309,8 @@ export function getAcademicYearActivatedAt(schoolId?: string | null, yearId?: st
 }
 
 /**
- * Purges cached dashboard/finance entries for a school after academic year transitions.
+ * Purges cached dashboard/finance entries for a school after academic year transitions
+ * or financial mutations (payments, cancellations, expenses, supplies, payroll).
  */
 export function invalidateSchoolAcademicCaches(schoolId?: string | null) {
   if (!schoolId || typeof window === 'undefined') return;
@@ -223,4 +336,130 @@ export function invalidateSchoolAcademicCaches(schoolId?: string | null) {
   } catch {
     // Ignore storage quota / security errors
   }
+}
+
+/**
+ * Invalidates financial/dashboard caches for a school and notifies any active listeners
+ * so Dashboard and Direction de l'Économat refresh immediately without stale figures.
+ */
+export function emitFinanceDataUpdated(schoolId?: string | null) {
+  invalidateSchoolAcademicCaches(schoolId);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('edunova_finance_updated', { detail: { schoolId } }));
+  }
+}
+
+export interface CrossSessionTransactionItem {
+  id: string;
+  student_id: string | null;
+  studentName?: string;
+  amountHTG: number;
+  originalAmount: number;
+  currency: string;
+  created_at: string;
+  sourceYearId: string | null;
+  sourceYearLabel?: string;
+  feeLabel?: string;
+  isSupply?: boolean;
+}
+
+export interface OtherSessionNotice {
+  count: number;
+  totalHTG: number;
+  primaryYearId: string;
+  primaryYearLabel: string;
+  currentYearId: string;
+  currentYearLabel: string;
+  transactions: CrossSessionTransactionItem[];
+}
+
+export async function reassignRecentTransactionsToYear(
+  supabaseClient: any,
+  params: {
+    schoolId: string;
+    targetYearId: string;
+    transactions: CrossSessionTransactionItem[];
+  }
+): Promise<{ updatedPayments: number; updatedSupplies: number; createdEnrollments: number }> {
+  const { schoolId, targetYearId, transactions } = params;
+  if (!supabaseClient || !schoolId || !targetYearId || !transactions || transactions.length === 0) {
+    return { updatedPayments: 0, updatedSupplies: 0, createdEnrollments: 0 };
+  }
+
+  const paymentIds = Array.from(new Set(transactions.filter(t => !t.isSupply).map(t => t.id).filter(Boolean)));
+  const supplyIds = Array.from(new Set(transactions.filter(t => t.isSupply).map(t => t.id).filter(Boolean)));
+  const studentIds = Array.from(new Set(transactions.map(t => t.student_id).filter(Boolean) as string[]));
+
+  let updatedPayments = 0;
+  let updatedSupplies = 0;
+  let createdEnrollments = 0;
+
+  if (paymentIds.length > 0) {
+    const { error: payErr } = await supabaseClient
+      .from('payments')
+      .update({ academic_year_id: targetYearId })
+      .eq('school_id', schoolId)
+      .in('id', paymentIds);
+    if (payErr) throw payErr;
+    updatedPayments = paymentIds.length;
+  }
+
+  if (supplyIds.length > 0) {
+    const { error: supErr } = await supabaseClient
+      .from('school_supplies')
+      .update({ academic_year_id: targetYearId })
+      .eq('school_id', schoolId)
+      .in('id', supplyIds);
+    if (supErr) throw supErr;
+    updatedSupplies = supplyIds.length;
+  }
+
+  if (studentIds.length > 0) {
+    const [{ data: existingEnrollments }, { data: studentRows }] = await Promise.all([
+      supabaseClient
+        .from('enrollments')
+        .select('student_id, academic_year_id, class_id')
+        .eq('school_id', schoolId)
+        .in('student_id', studentIds),
+      supabaseClient
+        .from('students')
+        .select('id, class_id')
+        .eq('school_id', schoolId)
+        .in('id', studentIds)
+    ]);
+
+    const enrolledInTarget = new Set<string>();
+    const fallbackClassByStudent = new Map<string, string>();
+    (existingEnrollments || []).forEach((e: any) => {
+      if (e.academic_year_id === targetYearId) enrolledInTarget.add(e.student_id);
+      if (e.class_id && !fallbackClassByStudent.has(e.student_id)) {
+        fallbackClassByStudent.set(e.student_id, e.class_id);
+      }
+    });
+    (studentRows || []).forEach((s: any) => {
+      if (s.class_id) fallbackClassByStudent.set(s.id, s.class_id);
+    });
+
+    const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
+    const missingPayloads = studentIds
+      .filter(sid => !enrolledInTarget.has(sid))
+      .map(sid => ({
+        school_id: schoolId,
+        student_id: sid,
+        class_id: fallbackClassByStudent.get(sid) || null,
+        academic_year_id: targetYearId,
+        enrollment_date: todayIso,
+        status: 'ACTIVE'
+      }));
+
+    if (missingPayloads.length > 0) {
+      const { error: enrollErr } = await supabaseClient.from('enrollments').insert(missingPayloads);
+      if (!enrollErr) {
+        createdEnrollments = missingPayloads.length;
+      }
+    }
+  }
+
+  emitFinanceDataUpdated(schoolId);
+  return { updatedPayments, updatedSupplies, createdEnrollments };
 }
