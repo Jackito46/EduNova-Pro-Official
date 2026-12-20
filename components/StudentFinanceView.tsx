@@ -294,6 +294,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
             ? supabase
                 .from('fee_plans')
                 .select('*')
+                .eq('school_id', user.school_id)
                 .eq('class_id', studentData.class_id)
                 .eq('academic_year_id', activeYear.id)
                 .maybeSingle()
@@ -301,6 +302,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
           supabase
             .from('payments')
             .select('*, campaign:ad_hoc_campaigns(id, name, currency, amount)')
+            .eq('school_id', user.school_id)
             .eq('student_id', studentData.id)
             .order('created_at', { ascending: false }),
           isEnrolledInSelectedYear
@@ -312,6 +314,7 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
                   adjustment_reason,
                   campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, due_date, type, academic_year_id)
                 `)
+                .eq('school_id', user.school_id)
                 .eq('student_id', studentData.id)
             : Promise.resolve({ data: [], error: null } as any)
         ]);
@@ -327,9 +330,10 @@ export const StudentFinanceView: React.FC<StudentFinanceViewProps> = ({ user }) 
           console.error("Erreur chargement payments dans StudentFinanceView:", paymentsErr);
         }
 
+        const viewYearScope = getAcademicYearScope(academicYears || [], activeYear || activeAcademicYear);
         const validSessionPayments = (paymentsData || []).filter((p: any) => {
           if (!activeYear?.id) return true;
-          return isTargetActiveSession
+          return viewYearScope.allowUntaggedLegacy
             ? (!p.academic_year_id || p.academic_year_id === activeYear.id)
             : p.academic_year_id === activeYear.id;
         });

@@ -161,6 +161,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
             ? supabase
                 .from('enrollments')
                 .select('class_id, academic_year_id, tuition_discount, tuition_addition')
+                .eq('school_id', effectiveSchoolId)
                 .eq('student_id', studentId)
                 .eq('academic_year_id', targetYearId)
                 .maybeSingle()
@@ -169,6 +170,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
             ? supabase
                 .from('enrollments')
                 .select('academic_year_id')
+                .eq('school_id', effectiveSchoolId)
                 .eq('student_id', studentId)
             : Promise.resolve({ data: previousEnrollments }),
           (preloadedCampaigns === undefined)

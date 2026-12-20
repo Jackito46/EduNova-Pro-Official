@@ -10,7 +10,7 @@ import { useSchool } from '../contexts/SchoolContext';
 import { UserProfile } from '../types';
 import { toast } from 'sonner';
 import { formatStudentName } from '../utils/formatters';
-import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
+import { getAcademicYearScope, getStudentYearDiscount, sortAcademicYearsChronologically } from '../utils/academicYearScope';
 
 interface Debtor {
   id: string;
@@ -43,17 +43,18 @@ const DebtorsListView: React.FC<{ user: UserProfile }> = ({ user }) => {
     setLoading(true);
     try {
       // 1. Fetch academic years to resolve active year and isolation scope
-      const { data: allYears } = await supabase
+      const { data: rawYears } = await supabase
         .from('academic_years')
         .select('*')
         .eq('school_id', user.school_id);
-      const activeYear = (allYears || []).find((y: any) => y.is_active || y.status === 'ACTIVE') || null;
+      const allYears = sortAcademicYearsChronologically(rawYears || []);
+      const activeYear = allYears.find((y: any) => y.is_active || y.status === 'ACTIVE') || allYears[allYears.length - 1] || null;
 
       if (!activeYear) {
         setLoading(false);
         return;
       }
-      const yearScope = getAcademicYearScope(allYears || [], activeYear);
+      const yearScope = getAcademicYearScope(allYears, activeYear);
 
       // 2. Fetch all students and their classes
       let studentsQuery = supabase
@@ -104,11 +105,17 @@ const DebtorsListView: React.FC<{ user: UserProfile }> = ({ user }) => {
         
         const debtorsList: Debtor[] = [];
         
+        const hasAnyEnrollments = Boolean((enrollments && enrollments.length > 0) || (allPrevEnrollments && allPrevEnrollments.length > 0));
+        const useStrictEnrollments = !yearScope.isInitialOrSoleYear || hasAnyEnrollments;
+
         students.forEach(s => {
-          const plan = plansMap.get(s.class_id);
+          const enrollment = enrollmentsMap.get(s.id);
+          if (useStrictEnrollments && !enrollment) return;
+
+          const effectiveClassId = enrollment?.class_id || s.class_id;
+          const plan = plansMap.get(effectiveClassId);
           if (!plan) return;
 
-          const enrollment = enrollmentsMap.get(s.id);
           const isReenroll = reenrollSet.has(s.id);
           
           const baseTuition = Number(plan.tuition_fee || 0);

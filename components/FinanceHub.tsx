@@ -387,7 +387,11 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       let paymentsRaw = paymentsRes.data || [];
       if (paymentsRes.error) {
         console.warn('FinanceHub payments fallback query:', paymentsRes.error);
-        const fbPay = await supabase.from('payments').select('*').eq('school_id', user.school_id);
+        let fbPayQuery = supabase.from('payments').select('*').eq('school_id', user.school_id);
+        if (activeCampusId && isValidUuid(activeCampusId)) {
+          fbPayQuery = fbPayQuery.eq('campus_id', activeCampusId);
+        }
+        const fbPay = await fbPayQuery;
         paymentsRaw = fbPay.data || [];
       }
       const payments = activeYear

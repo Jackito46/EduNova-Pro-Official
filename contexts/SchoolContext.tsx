@@ -98,6 +98,11 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
       if (user && user.campus_id && !isSuperUser) {
          return user.campus_id; 
       }
+      if (schoolId) {
+        const savedScoped = localStorage.getItem(`edunova_current_campus_id_${schoolId}`);
+        if (savedScoped === 'GLOBAL') return null;
+        if (savedScoped) return savedScoped;
+      }
       const saved = localStorage.getItem('edunova_current_campus_id');
       if (saved === 'GLOBAL') return null;
       return saved || (user?.campus_id || null);
@@ -113,6 +118,66 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
       setCurrentCampusIdState(user.campus_id);
     }
   }, [user?.campus_id, isSuperUser]);
+
+  // Immediately re-hydrate all school-scoped state when switching schools (prevents cross-tenant state bleed)
+  useEffect(() => {
+    if (!schoolId) {
+      setSchool(null);
+      setCampuses([]);
+      setActiveAcademicYear(null);
+      setAcademicYears([]);
+      setSelectedAcademicYearIdState('');
+      setCurrentCampusIdState(user?.campus_id && !isSuperUser ? user.campus_id : null);
+      return;
+    }
+    try {
+      const cachedSchool = localStorage.getItem(`edunova_cached_school_${schoolId}`);
+      setSchool(cachedSchool ? JSON.parse(cachedSchool) : null);
+    } catch {
+      setSchool(null);
+    }
+    try {
+      const cachedCampuses = localStorage.getItem(`edunova_cached_campuses_${schoolId}`);
+      const parsedCampuses = cachedCampuses ? JSON.parse(cachedCampuses) : [];
+      setCampuses(Array.isArray(parsedCampuses) ? parsedCampuses : []);
+    } catch {
+      setCampuses([]);
+    }
+    try {
+      const cachedYears = localStorage.getItem(`edunova_cached_years_${schoolId}`);
+      const parsedYears = cachedYears ? JSON.parse(cachedYears) : [];
+      setAcademicYears(Array.isArray(parsedYears) ? parsedYears : []);
+    } catch {
+      setAcademicYears([]);
+    }
+    let nextActiveId = '';
+    try {
+      const cachedActive = localStorage.getItem(`edunova_cached_active_year_${schoolId}`);
+      const parsedActive = cachedActive ? JSON.parse(cachedActive) : null;
+      setActiveAcademicYear(parsedActive || null);
+      nextActiveId = parsedActive?.id || '';
+    } catch {
+      setActiveAcademicYear(null);
+    }
+    try {
+      const sessionKey = `edunova_selected_year_${schoolId}_${user?.id || 'user'}`;
+      const savedYear = sessionStorage.getItem(sessionKey);
+      setSelectedAcademicYearIdState(savedYear || nextActiveId || '');
+    } catch {
+      setSelectedAcademicYearIdState(nextActiveId || '');
+    }
+    try {
+      if (user && user.campus_id && !isSuperUser) {
+        setCurrentCampusIdState(user.campus_id);
+      } else {
+        const savedCampus = localStorage.getItem(`edunova_current_campus_id_${schoolId}`);
+        if (savedCampus === 'GLOBAL') setCurrentCampusIdState(null);
+        else setCurrentCampusIdState(savedCampus || null);
+      }
+    } catch {
+      setCurrentCampusIdState(user?.campus_id && !isSuperUser ? user.campus_id : null);
+    }
+  }, [schoolId, user?.id, user?.campus_id, isSuperUser]);
 
   const isValidUuid = (id: any): boolean => {
     if (typeof id !== 'string') return false;
@@ -252,7 +317,8 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
       const isGlobalAdmin = (user?.role === 'SUPER_ADMIN' || user?.role === 'SCHOOL_ADMIN' || user?.role === 'DIRECTOR') && !user?.campus_id;
       
       if (sortedCampuses && sortedCampuses.length > 0) {
-        const savedPreference = localStorage.getItem('edunova_current_campus_id');
+        const campusStorageKey = schoolId ? `edunova_current_campus_id_${schoolId}` : 'edunova_current_campus_id';
+        const savedPreference = localStorage.getItem(campusStorageKey);
         const isValidSaved = savedPreference ? (savedPreference === 'GLOBAL' || sortedCampuses.some((c: SchoolCampus) => c.id === savedPreference)) : false;
         
         const siegeSocial = sortedCampuses.find((c: SchoolCampus) => 
@@ -306,10 +372,11 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     }
     setCurrentCampusIdState(id);
     try {
+      const storageKey = schoolId ? `edunova_current_campus_id_${schoolId}` : 'edunova_current_campus_id';
       if (id) {
-        localStorage.setItem('edunova_current_campus_id', id);
+        localStorage.setItem(storageKey, id);
       } else {
-        localStorage.setItem('edunova_current_campus_id', 'GLOBAL');
+        localStorage.setItem(storageKey, 'GLOBAL');
       }
     } catch (e) {
       console.error(e);

@@ -143,11 +143,15 @@ export async function resolveAuthenticatedStudent(
   // Sync class for target academic year via enrollments if available
   if (resolved && activeYearId) {
     try {
-      const { data: enrollment } = await supabase
+      let enrollQuery = supabase
         .from('enrollments')
-        .select('class_id, status, class:classes(id, name, level)')
+        .select('id, academic_year_id, class_id, status, tuition_discount, tuition_addition, class:classes(id, name, level)')
         .eq('student_id', resolved.id)
-        .eq('academic_year_id', activeYearId)
+        .eq('academic_year_id', activeYearId);
+      if (schoolId) {
+        enrollQuery = enrollQuery.eq('school_id', schoolId);
+      }
+      const { data: enrollment } = await enrollQuery
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -162,6 +166,7 @@ export async function resolveAuthenticatedStudent(
           primary_class: resolved.class,
           class_id: enrollment.class_id,
           class: enrolledClass || resolved.class,
+          currentEnrollment: enrollment,
           isEnrolledInTargetYear: true,
           enrollmentStatusForTargetYear: enrollment.status || 'VALIDEE'
         };
@@ -174,6 +179,7 @@ export async function resolveAuthenticatedStudent(
           primary_class: resolved.class,
           class_id: isNonActiveSession ? null : resolved.class_id,
           class: isNonActiveSession ? null : resolved.class,
+          currentEnrollment: null,
           isEnrolledInTargetYear: !isNonActiveSession,
           enrollmentStatusForTargetYear: isNonActiveSession ? 'NOT_ENROLLED' : 'FALLBACK_ACTIVE'
         };

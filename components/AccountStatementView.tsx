@@ -59,7 +59,7 @@ import { addSecurityWatermark } from '../utils/pdfWatermark';
 import { fixOklchForCanvas } from '../utils/pdfFix';
 import { computeFeeCategoryBalance, getFormattedFeeRowDetails } from '../utils/financeCalculations';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
-import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
+import { getAcademicYearScope, getStudentYearDiscount, sortAcademicYearsChronologically } from '../utils/academicYearScope';
 import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 
 const getFeeRowDetails = (
@@ -354,6 +354,14 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
   }, [currentCampusId, campuses]);
 
   useEffect(() => {
+    setSelectedYear('');
+    setGenYear('');
+    setGenClass('');
+    setStudentBalances([]);
+    setSelectedGenStudent(null);
+  }, [user?.school_id]);
+
+  useEffect(() => {
     const fetchContext = async () => {
       if (!user?.school_id) return;
       try {
@@ -384,12 +392,13 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (schoolData) setSchoolDetails(schoolData);
 
         if (yearsData) {
-          setAcademicYears(yearsData);
-          const active = yearsData.find(y => y.status === 'ACTIVE') || yearsData[0];
+          const sortedYears = sortAcademicYearsChronologically(yearsData);
+          setAcademicYears(sortedYears);
+          const active = sortedYears.find(y => y.is_active || y.status === 'ACTIVE') || sortedYears[sortedYears.length - 1];
           if (active) {
-            setSelectedYear(prev => prev || active.id);
+            setSelectedYear(prev => (prev && sortedYears.some(y => y.id === prev)) ? prev : active.id);
             if (!studentIdParam && !yearParam) {
-              setGenYear(prev => prev || active.id);
+              setGenYear(prev => (prev && sortedYears.some(y => y.id === prev)) ? prev : active.id);
             }
           }
         }
@@ -509,8 +518,16 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           }
         });
 
+        const stmtYearScopeForFilter = getAcademicYearScope(
+          academicYears,
+          academicYears.find(y => y.id === selectedYear) || null
+        );
+        const hasAnyEnrollmentsInStmt = Boolean((enrollments && enrollments.length > 0) || (allPrevEnrollments && allPrevEnrollments.length > 0));
+        const useStrictStmtEnrollments = !stmtYearScopeForFilter.isInitialOrSoleYear || hasAnyEnrollmentsInStmt;
+
         const balances = students.map(student => {
           const enrollment = enrollments?.find(e => e.student_id === student.id);
+          if (useStrictStmtEnrollments && !enrollment) return null;
           if (!enrollment && selectedClass !== 'all') return null;
           
           const classId = enrollment?.class_id || student.class_id;
@@ -550,8 +567,12 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
             const pStudentIdClean = String(p.student_id).trim().toLowerCase();
             if (pStudentIdClean !== studentIdClean) return false;
 
-            // Filtre d'année académique souple
-            if (p.academic_year_id && p.academic_year_id !== selectedYear) return false;
+            // Isolation stricte par année académique (aucune fuite des paiements non tagués sur une nouvelle année)
+            if (p.academic_year_id) {
+              if (p.academic_year_id !== selectedYear) return false;
+            } else if (!stmtYrScope.allowUntaggedLegacy) {
+              return false;
+            }
 
             // Exclusion formelle des paiements annulés, rejetés ou en attente non aboutis
             if (!isPaymentCompleted(p)) return false;

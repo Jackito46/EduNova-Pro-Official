@@ -847,14 +847,52 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           }
         });
       } else {
-        // Bulk Reevaluation
-        let query = supabase.from('students').select('*').eq('school_id', user.school_id);
-        if (targetType === 'class' && selectedClassId && selectedClassId.toLowerCase() !== 'all') query = query.eq('class_id', selectedClassId);
-        
+        // Bulk Reevaluation (strictly scoped by school, campus, and active academic year enrollments)
         const activeCampusId = user.campus_id || (selectedCampusFilterId !== 'all' ? selectedCampusFilterId : null);
-        if (activeCampusId) query = query.eq('campus_id', activeCampusId);
-        
-        const { data: studentsToUpdate } = await query;
+        const isSpecificClass = targetType === 'class' && selectedClassId && selectedClassId.toLowerCase() !== 'all';
+
+        let studentsToUpdate: any[] = [];
+        let activeEnrollments: any[] = [];
+
+        if (!yearScope.isInitialOrSoleYear && activeYear?.id) {
+          let enrQuery = supabase
+            .from('enrollments')
+            .select('id, student_id, class_id, tuition_discount, tuition_addition')
+            .eq('school_id', user.school_id)
+            .eq('academic_year_id', activeYear.id);
+          if (isSpecificClass) {
+            enrQuery = enrQuery.eq('class_id', selectedClassId);
+          }
+          const { data: yrEnrs } = await enrQuery;
+          activeEnrollments = yrEnrs || [];
+          const enrolledIds = Array.from(new Set(activeEnrollments.map(e => e.student_id).filter(Boolean)));
+          if (enrolledIds.length === 0) {
+            throw new Error(`Aucun(e) ${terminology.student.toLowerCase()} inscrit(e) trouvé(e) pour cette session.`);
+          }
+          let stuQuery = supabase
+            .from('students')
+            .select('*')
+            .eq('school_id', user.school_id)
+            .in('id', enrolledIds);
+          if (activeCampusId) stuQuery = stuQuery.eq('campus_id', activeCampusId);
+          const { data: stuData } = await stuQuery;
+          studentsToUpdate = stuData || [];
+        } else {
+          let query = supabase.from('students').select('*').eq('school_id', user.school_id);
+          if (isSpecificClass) query = query.eq('class_id', selectedClassId);
+          if (activeCampusId) query = query.eq('campus_id', activeCampusId);
+          const { data: stuData } = await query;
+          studentsToUpdate = stuData || [];
+          if (studentsToUpdate.length > 0 && activeYear?.id) {
+            const { data: enrs } = await supabase
+              .from('enrollments')
+              .select('id, student_id, class_id, tuition_discount, tuition_addition')
+              .eq('school_id', user.school_id)
+              .eq('academic_year_id', activeYear.id)
+              .in('student_id', studentsToUpdate.map(s => s.id));
+            activeEnrollments = enrs || [];
+          }
+        }
         if (!studentsToUpdate || studentsToUpdate.length === 0) throw new Error(`Aucun(e) ${terminology.student.toLowerCase()} trouvé(e).`);
 
         // Fetch exchange rate
@@ -867,8 +905,16 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         const exchangeRate = rateRes?.[0]?.rate_usd_to_htg || rateRes?.[0]?.rate || 135;
 
-        // Fetch fee plans for classes
-        const classIds = Array.from(new Set(studentsToUpdate.map(s => s.class_id).filter(Boolean)));
+        const activeEnrollMap = new Map(activeEnrollments.map(e => [e.student_id, e]));
+
+        // Fetch fee plans for effective active-year classes
+        const classIds = Array.from(
+          new Set(
+            studentsToUpdate
+              .map(s => activeEnrollMap.get(s.id)?.class_id || s.class_id)
+              .filter(Boolean)
+          )
+        );
         const { data: plans } = classIds.length > 0 ? await supabase
           .from('fee_plans')
           .select('*')
@@ -877,17 +923,6 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           .eq('academic_year_id', activeYear.id) : { data: [] };
 
         const planMap = new Map(plans?.map(p => [p.class_id, p]) || []);
-
-        // Fetch active enrollments (for effective class_id, tuition_discount and tuition_addition)
-        const studentIds = studentsToUpdate.map(s => s.id);
-        const { data: activeEnrollments } = await supabase
-          .from('enrollments')
-          .select('id, student_id, class_id, tuition_discount, tuition_addition')
-          .eq('school_id', user.school_id)
-          .eq('academic_year_id', activeYear.id)
-          .in('student_id', studentIds);
-
-        const activeEnrollMap = new Map(activeEnrollments?.map(e => [e.student_id, e]) || []);
         const metadataEntries: Array<{ studentId: string; amount: number; label: string | null; regime: 'standard' | 'complete' }> = [];
 
         for (const student of studentsToUpdate) {
