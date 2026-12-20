@@ -13,6 +13,7 @@ import { isAutonomousAccount, AUTONOMOUS_RESTRICTION_MESSAGE } from '../utils/au
 import { DoubleRegardSubmitModal } from './DoubleRegardSubmitModal';
 import { AuditLogger } from '../utils/auditLogger';
 import { getAcademicYearScope, emitFinanceDataUpdated } from '../utils/academicYearScope';
+import { canAccessAllCampuses } from '../utils/campusScope';
 import {
   fetchStaffYearRenewalState,
   evaluateStaffForAcademicYear,
@@ -424,8 +425,8 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
     (user.role as any) === 'SUPER_ADMIN'
   );
 
-  // Un administrateur d'annexe est rattaché à une annexe spécifique ET n'a pas les droits super-utilisateur
-  const isAnnexeAdmin = Boolean(user.campus_id && !isSuperUser);
+  // Un administrateur d'annexe est rattaché à une annexe non-principale ET n'a pas les droits globaux/Siège Social
+  const isAnnexeAdmin = Boolean(user.campus_id && !canAccessAllCampuses(user, campuses));
 
   const [selectedCampusFilter, setSelectedCampusFilter] = useState<string>(() => {
     if (isAnnexeAdmin && user.campus_id) return user.campus_id;

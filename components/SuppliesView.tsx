@@ -33,6 +33,7 @@ import {
   encodeDisciplineWithUnit, 
   STANDARD_SUPPLY_UNITS 
 } from '../utils/supplyUnits';
+import { resolveEffectiveCampusId, shouldIncludeUntaggedCampusRows } from '../utils/campusScope';
 import { AuditLogger } from '../utils/auditLogger';
 import { formatStudentName } from '../utils/formatters';
 import { AcademicSessionPill } from './AcademicSessionPill';
@@ -369,8 +370,12 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
             `)
             .eq('school_id', user.school_id);
             
-          if (currentCampusId) {
-            query = query.or(`campus_id.eq.${currentCampusId},campus_id.is.null`);
+          const effSupplyCampusId = resolveEffectiveCampusId(user, currentCampusId, campuses);
+          const allowUntaggedSales = shouldIncludeUntaggedCampusRows(effSupplyCampusId, campuses);
+          if (effSupplyCampusId) {
+            query = allowUntaggedSales
+              ? query.or(`campus_id.eq.${effSupplyCampusId},campus_id.is.null`)
+              : query.eq('campus_id', effSupplyCampusId);
           }
           
           query = query.order('created_at', { ascending: false });
@@ -390,7 +395,11 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 payments:supply_payments(*)
               `)
               .eq('school_id', user.school_id);
-            if (currentCampusId) fallback = fallback.or(`campus_id.eq.${currentCampusId},campus_id.is.null`);
+            if (effSupplyCampusId) {
+              fallback = allowUntaggedSales
+                ? fallback.or(`campus_id.eq.${effSupplyCampusId},campus_id.is.null`)
+                : fallback.eq('campus_id', effSupplyCampusId);
+            }
             fallback = fallback.order('created_at', { ascending: false });
             
             const fRes = await fallback;
@@ -401,6 +410,8 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
             supData = data;
           }
         } catch (e) {
+          const effSupplyCampusId = resolveEffectiveCampusId(user, currentCampusId, campuses);
+          const allowUntaggedSales = shouldIncludeUntaggedCampusRows(effSupplyCampusId, campuses);
           let fallback = supabase.from('school_supplies')
             .select(`
               *,
@@ -408,7 +419,11 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
               payments:supply_payments(*)
             `)
             .eq('school_id', user.school_id);
-          if (currentCampusId) fallback = fallback.or(`campus_id.eq.${currentCampusId},campus_id.is.null`);
+          if (effSupplyCampusId) {
+            fallback = allowUntaggedSales
+              ? fallback.or(`campus_id.eq.${effSupplyCampusId},campus_id.is.null`)
+              : fallback.eq('campus_id', effSupplyCampusId);
+          }
           fallback = fallback.order('created_at', { ascending: false });
           
           const fRes = await fallback;

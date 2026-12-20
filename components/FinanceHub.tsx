@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase, isValidUuid } from '../supabase';
+import { resolveEffectiveCampusId, shouldIncludeUntaggedCampusRows } from '../utils/campusScope';
 import { 
   PlusCircle, 
   UserSearch, 
@@ -284,7 +285,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const fetchFinanceData = useCallback(async (isSilent = false) => {
     if (!user?.school_id) return;
     const isMultiCampus = Boolean(campuses && campuses.length > 1);
-    const activeCampusId = isMultiCampus ? (user.campus_id || currentCampusId) : null;
+    const activeCampusId = isMultiCampus ? resolveEffectiveCampusId(user, currentCampusId, campuses) : null;
+    const includeUntaggedCampus = shouldIncludeUntaggedCampusRows(activeCampusId, campuses);
     try {
       if (!isSilent && !sessionStorage.getItem(financeCacheKey)) {
         setLoading(true);
@@ -316,7 +318,9 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         .select('id, amount, amount_htg_equivalent, currency, academic_year_id, expense_date, created_at')
         .eq('school_id', user.school_id);
       if (activeCampusId && isValidUuid(activeCampusId)) {
-        expensesQuery = expensesQuery.or(`campus_id.eq.${activeCampusId},campus_id.is.null`);
+        expensesQuery = includeUntaggedCampus
+          ? expensesQuery.or(`campus_id.eq.${activeCampusId},campus_id.is.null`)
+          : expensesQuery.eq('campus_id', activeCampusId);
       }
 
       let payrollQuery = supabase
@@ -787,7 +791,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       const totalExpensesUSD = expensesData?.filter(e => e.currency === 'USD').reduce((sum, e) => sum + Number(e.amount || 0), 0) || 0;
 
       const filteredSalaries = activeCampusId && isValidUuid(activeCampusId)
-        ? salaryData.filter((s: any) => !s.staff?.campus_id || s.staff?.campus_id === activeCampusId)
+        ? salaryData.filter((s: any) => s.staff?.campus_id === activeCampusId || (includeUntaggedCampus && !s.staff?.campus_id))
         : salaryData;
       const totalSalaries = filteredSalaries.reduce((sum: number, s: any) => sum + Number(s.net_salary || s.base_salary || 0), 0);
       const totalSalariesHTG = totalSalaries;

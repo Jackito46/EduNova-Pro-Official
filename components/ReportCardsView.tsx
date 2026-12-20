@@ -33,6 +33,7 @@ import { toast } from 'sonner';
 import { supabase } from '../supabase';
 import { useSchool } from '../contexts/SchoolContext';
 import { PrintPreviewModal } from './PrintPreviewModal';
+import { canAccessAllCampuses } from '../utils/campusScope';
 import { UserProfile, SchoolCampus } from '../types';
 import { useSecurity } from './SecurityGuard';
 import { addSecurityWatermark } from '../utils/pdfWatermark';
@@ -946,7 +947,7 @@ const ReportCardsView: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
 
         {/* Campus Switcher (only if multi-campus) */}
-        {hasMultipleCampuses && (user.role === 'SUPER_ADMIN' || user.role === 'DIRECTOR') && (
+        {hasMultipleCampuses && canAccessAllCampuses(user, campuses) && (
           <div className="relative min-w-[200px] w-full md:w-auto">
             <select
               className="w-full bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold pl-8 pr-8 py-2 rounded-lg border border-slate-200 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer appearance-none transition-all"

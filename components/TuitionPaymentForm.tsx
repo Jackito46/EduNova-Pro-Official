@@ -56,6 +56,7 @@ import { supabase, clearNetworkFailureWindow, isEffectivelyOffline, isBrowserStr
 import { useSchool } from '../contexts/SchoolContext';
 import { computeCertifiedStudentArrears } from '../utils/studentDebtAudit';
 import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
+import { resolveEffectiveCampusId } from '../utils/campusScope';
 import { AuditLogger } from '../utils/auditLogger';
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { UserProfile } from '../types';
@@ -857,7 +858,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       const normalize = (s: string) =>
         (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
       const q = normalize(studentSearch.trim());
-      const activeCampusFilter = user.campus_id || currentCampusId || null;
+      const activeCampusFilter = resolveEffectiveCampusId(user, currentCampusId, campuses);
 
       let matches = (cachedStudents?.data || []).filter((s: any) => {
         if (activeCampusFilter && s.campus_id && s.campus_id !== activeCampusFilter) return false;
@@ -898,7 +899,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             p_school_id: user.school_id,
             p_query: studentSearch,
             p_limit: 15,
-            p_campus_id: user.campus_id || currentCampusId || null
+            p_campus_id: resolveEffectiveCampusId(user, currentCampusId, campuses)
           })
           .abortSignal(controller.signal);
 
@@ -926,7 +927,8 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           };
         });
 
-        if (currentCampusId) { mappedData = (mappedData || []).filter((s: any) => s.campus_id === currentCampusId); }
+        const effectiveSearchCampus = resolveEffectiveCampusId(user, currentCampusId, campuses);
+        if (effectiveSearchCampus) { mappedData = (mappedData || []).filter((s: any) => s.campus_id === effectiveSearchCampus); }
         
         // Prise en charge directe de l'élève Augustin Djenny (ID: c3b12a55-d5d1-460b-8a7d-c8eed32a727c)
         const qLower = studentSearch.toLowerCase();

@@ -33,13 +33,15 @@ import { UserProfile, UserRole } from '../types';
 import { supabase } from '../supabase';
 import { useSchool } from '../contexts/SchoolContext';
 import { toast } from 'sonner';
+import { canSuperviseAllCampuses, isValidCampusUuid } from '../utils/campusScope';
+import { getAcademicYearScope, sortAcademicYearsChronologically } from '../utils/academicYearScope';
 
 interface MultiCampusDashboardViewProps {
   user: UserProfile;
 }
 
 export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> = ({ user }) => {
-  const { terminology, school, currentCampusId, setCurrentCampusId, campuses: contextCampuses } = useSchool();
+  const { terminology, school, currentCampusId, setCurrentCampusId, campuses: contextCampuses, academicYears, activeAcademicYear, selectedAcademicYear } = useSchool();
 
   if (!school?.has_multi_campus) {
     return (
@@ -52,7 +54,7 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
     );
   }
 
-  if (user.campus_id) {
+  if (!canSuperviseAllCampuses(user, contextCampuses)) {
     return (
       <div className="bg-amber-50 border border-amber-200 text-amber-800 p-6 rounded-2xl text-center my-6 shadow-sm">
         <p className="font-bold text-base">Accès réservé au Siège Social</p>
@@ -129,13 +131,40 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
         collectedInscription: 0
       };
 
-      // 2. Fetch Students
-      const { data: studentsData, error: studentsError } = await supabase
+      // 0. Resolve active/selected academic year for strict session isolation
+      const sortedYears = sortAcademicYearsChronologically(
+        academicYears && academicYears.length > 0
+          ? academicYears
+          : ((await supabase.from('academic_years').select('*').eq('school_id', user.school_id)).data || [])
+      );
+      const targetYear =
+        (selectedAcademicYear && sortedYears.find((y: any) => y.id === selectedAcademicYear.id)) ||
+        (activeAcademicYear && sortedYears.find((y: any) => y.id === activeAcademicYear.id)) ||
+        sortedYears.find((y: any) => y.is_active || y.status === 'ACTIVE') ||
+        sortedYears[sortedYears.length - 1] ||
+        null;
+      const yearScope = getAcademicYearScope(sortedYears, targetYear);
+
+      // 2. Fetch Students & Enrollments for active session
+      const { data: rawStudentsData, error: studentsError } = await supabase
         .from('students')
         .select('id, campus_id, status')
         .eq('school_id', user.school_id);
 
       if (studentsError) throw studentsError;
+
+      const { data: enrollmentsData } = targetYear
+        ? await supabase
+            .from('enrollments')
+            .select('student_id, academic_year_id')
+            .eq('school_id', user.school_id)
+            .eq('academic_year_id', targetYear.id)
+        : { data: [] as any[] };
+
+      const enrolledSet = new Set((enrollmentsData || []).map((e: any) => e.student_id));
+      const studentsData = targetYear && (!yearScope.isInitialOrSoleYear || enrolledSet.size > 0)
+        ? (rawStudentsData || []).filter((s: any) => enrolledSet.has(s.id))
+        : (rawStudentsData || []);
 
       // 3. Fetch Classes
       const { data: classesData, error: classesError } = await supabase
@@ -145,20 +174,32 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
 
       if (classesError) throw classesError;
 
-      // 4. Fetch Payments
-      const { data: paymentsData, error: paymentsError } = await supabase
+      // 4. Fetch Payments scoped to active session
+      let paymentsQuery = supabase
         .from('payments')
-        .select('id, campus_id, amount, currency, fee_type, nature, type, created_at, student:students(first_name, last_name)')
+        .select('id, campus_id, amount, currency, fee_type, nature, type, academic_year_id, created_at, student:students(first_name, last_name)')
         .eq('school_id', user.school_id)
         .order('created_at', { ascending: false });
+      if (targetYear) {
+        paymentsQuery = yearScope.allowUntaggedLegacy
+          ? paymentsQuery.or(`academic_year_id.eq.${targetYear.id},academic_year_id.is.null`)
+          : paymentsQuery.eq('academic_year_id', targetYear.id);
+      }
+      const { data: paymentsData, error: paymentsError } = await paymentsQuery;
 
       if (paymentsError) throw paymentsError;
 
-      // 5. Fetch Expenses
-      const { data: expensesData, error: expensesError } = await supabase
+      // 5. Fetch Expenses scoped to active session
+      let expensesQuery = supabase
         .from('expenses')
-        .select('id, campus_id, amount')
+        .select('id, campus_id, amount, academic_year_id')
         .eq('school_id', user.school_id);
+      if (targetYear) {
+        expensesQuery = yearScope.allowUntaggedLegacy
+          ? expensesQuery.or(`academic_year_id.eq.${targetYear.id},academic_year_id.is.null`)
+          : expensesQuery.eq('academic_year_id', targetYear.id);
+      }
+      const { data: expensesData, error: expensesError } = await expensesQuery;
 
       if (expensesError) throw expensesError;
 
@@ -289,7 +330,7 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
 
   useEffect(() => {
     fetchMultiCampusData();
-  }, [user.school_id, currentCampusId]);
+  }, [user.school_id, currentCampusId, selectedAcademicYear?.id, activeAcademicYear?.id]);
 
   // Selected campus helper
   const selectedCampus = campuses.find(c => c.id === currentCampusId);
@@ -388,7 +429,7 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
                 {selectedCampus ? (
                   <>Vue active : <span className="font-bold text-indigo-600 dark:text-indigo-400">{selectedCampus.name}</span></>
                 ) : (
-                  "Consolidation et pilotage analytique en temps réel des 6 annexes"
+                  `Consolidation et pilotage analytique en temps réel des ${campuses.length} annexes`
                 )}
               </p>
             </div>
@@ -405,7 +446,7 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                🌐 Toutes ({campuses.length || 6})
+                🌐 Toutes ({campuses.length})
               </button>
               {campuses.map(campus => (
                 <button
@@ -426,7 +467,7 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
             <div className="flex items-center gap-2 px-3.5 py-1.5 bg-emerald-500/10 border border-emerald-500/20 backdrop-blur-md rounded-xl sm:rounded-2xl shrink-0">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-sm shadow-emerald-500/50"></span>
               <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                {selectedCampus ? `Annexe ${selectedCampus.name}` : `${campuses?.length || 6} Synchronisées`}
+                {selectedCampus ? `Annexe ${selectedCampus.name}` : `${campuses.length} Synchronisées`}
               </span>
             </div>
           </div>
@@ -644,8 +685,8 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
                     return (
                       <div
                         key={campus.id}
-                        onClick={() => setCurrentCampusId(isSelected ? null : campus.id)}
-                        className={`rounded-2xl p-5 border transition-all cursor-pointer flex flex-col justify-between ${
+                        onClick={() => isValidCampusUuid(campus.id) && setCurrentCampusId(isSelected ? null : campus.id)}
+                        className={`rounded-2xl p-5 border transition-all ${isValidCampusUuid(campus.id) ? 'cursor-pointer' : 'cursor-default'} flex flex-col justify-between ${
                           isSelected
                             ? 'bg-indigo-50/80 border-indigo-300 shadow-md ring-2 ring-indigo-500/20'
                             : 'bg-white border-slate-200/70 hover:border-slate-300 hover:shadow-xs'
@@ -832,8 +873,8 @@ export const MultiCampusDashboardView: React.FC<MultiCampusDashboardViewProps> =
                     return (
                       <div
                         key={campus.id}
-                        onClick={() => setCurrentCampusId(isSelected ? null : campus.id)}
-                        className={`rounded-2xl p-5 border transition-all cursor-pointer flex flex-col justify-between ${
+                        onClick={() => isValidCampusUuid(campus.id) && setCurrentCampusId(isSelected ? null : campus.id)}
+                        className={`rounded-2xl p-5 border transition-all ${isValidCampusUuid(campus.id) ? 'cursor-pointer' : 'cursor-default'} flex flex-col justify-between ${
                           isSelected
                             ? 'bg-indigo-50/80 border-indigo-300 shadow-md ring-2 ring-indigo-500/20'
                             : 'bg-white border-slate-200/70 hover:border-slate-300 hover:shadow-xs'

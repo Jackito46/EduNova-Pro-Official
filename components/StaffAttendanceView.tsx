@@ -17,6 +17,7 @@ import { StaffSelectorPill } from './StaffSelectorPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { SubjectSelectorPill } from './SubjectSelectorPill';
 import { getAcademicYearScope, getAcademicYearActivatedAt, invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
+import { canAccessAllCampuses, resolveEffectiveCampusId } from '../utils/campusScope';
 
 interface StaffAttendanceViewProps {
   user: UserProfile;
@@ -127,8 +128,9 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
         .select('*, staff(*)')
         .eq('school_id', user.school_id);
 
-      if (currentCampusId) {
-        assignmentsQuery = assignmentsQuery.eq('staff.campus_id', currentCampusId);
+      const activeCampusId = resolveEffectiveCampusId(user, currentCampusId, campuses);
+      if (activeCampusId) {
+        assignmentsQuery = assignmentsQuery.eq('staff.campus_id', activeCampusId);
       }
 
       const { data: allAssignData } = await assignmentsQuery;
@@ -1137,7 +1139,7 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
                 {/* Multi-Campus / Annexe Badge or Switcher */}
                 {campuses && campuses.length > 0 && (
                   <div className="min-w-0 max-w-full">
-                    {user.campus_id ? (
+                    {!canAccessAllCampuses(user, campuses) && user.campus_id ? (
                       <div className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md px-2.5 py-1 rounded-xl border border-white/15 text-[11px] text-indigo-200">
                         <Building2 size={13} className="text-indigo-300 shrink-0" />
                         <span className="font-bold text-white truncate">

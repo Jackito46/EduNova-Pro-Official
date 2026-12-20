@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { resolveEffectiveCampusId, shouldIncludeUntaggedCampusRows } from '../utils/campusScope';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, 
   AreaChart, Area, Cell, PieChart, Pie, Legend
@@ -445,7 +446,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         p_school_id: user.school_id,
         p_query: query,
         p_limit: 15,
-        p_campus_id: user.campus_id || currentCampusId || null
+        p_campus_id: resolveEffectiveCampusId(user, currentCampusId, campuses)
       });
 
       if (error) throw error;
@@ -461,7 +462,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     } finally {
       setIsSearching(false);
     }
-  }, [user.school_id, user.campus_id, currentCampusId]);
+  }, [user, currentCampusId, campuses]);
 
   useEffect(() => {
     const timer = setTimeout(() => handleSearch(globalSearch), 300);
@@ -1175,12 +1176,17 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       let catalogQuery = supabase.from('supply_catalog').select('id, name, stock_quantity, low_stock_threshold, sell_price, cost_price').eq('school_id', user.school_id);
       
       const isMultiCampus = Boolean(campuses && campuses.length > 1);
-      const activeCampusId = isMultiCampus ? (user.campus_id || currentCampusId) : null;
+      const activeCampusId = isMultiCampus ? resolveEffectiveCampusId(user, currentCampusId, campuses) : null;
+      const includeUntaggedCampus = shouldIncludeUntaggedCampusRows(activeCampusId, campuses);
       if (activeCampusId && isValidUuid(activeCampusId)) {
         studentsQuery = studentsQuery.eq('campus_id', activeCampusId);
         paymentsQuery = paymentsQuery.eq('campus_id', activeCampusId);
-        staffQuery = staffQuery.or(`campus_id.eq.${activeCampusId},campus_id.is.null`);
-        expensesQuery = expensesQuery.or(`campus_id.eq.${activeCampusId},campus_id.is.null`);
+        staffQuery = includeUntaggedCampus
+          ? staffQuery.or(`campus_id.eq.${activeCampusId},campus_id.is.null`)
+          : staffQuery.eq('campus_id', activeCampusId);
+        expensesQuery = includeUntaggedCampus
+          ? expensesQuery.or(`campus_id.eq.${activeCampusId},campus_id.is.null`)
+          : expensesQuery.eq('campus_id', activeCampusId);
         classesQuery = classesQuery.eq('campus_id', activeCampusId);
         suppliesQuery = suppliesQuery.eq('campus_id', activeCampusId);
       }

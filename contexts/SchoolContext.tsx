@@ -3,6 +3,12 @@ import { School, SchoolType, SchoolCampus, UserProfile, AcademicYear, UserRole }
 import { supabase, isBrowserStrictlyOffline } from '../supabase';
 import { getTerminology, Terminology } from '../lib/terminology';
 import { invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
+import {
+  canAccessAllCampuses as checkCanAccessAllCampuses,
+  findMainCampus,
+  isValidCampusUuid,
+  sortCampusesMainFirst,
+} from '../utils/campusScope';
 
 interface SchoolContextType {
   school: School | null;
@@ -13,6 +19,8 @@ interface SchoolContextType {
   currentCampusId: string | null;
   setCurrentCampusId: (id: string | null) => void;
   refreshCampuses: () => Promise<void>;
+  canAccessAllCampuses: boolean;
+  mainCampusId: string | null;
   activeAcademicYear: AcademicYear | null;
   academicYears: AcademicYear[];
   selectedAcademicYearId: string;
@@ -112,12 +120,19 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
   });
   const [loading, setLoading] = useState(() => !school);
 
-  // Strictly enforce user's campus for non-super-user annexe admins
+  const canAccessAll = useMemo(
+    () => checkCanAccessAllCampuses(user, campuses),
+    [user?.id, user?.role, user?.campus_id, user?.is_super_admin, campuses]
+  );
+
+  const mainCampusId = useMemo(() => findMainCampus(campuses)?.id || null, [campuses]);
+
+  // Strictly enforce user's campus for local non-main annexe users
   useEffect(() => {
-    if (user && user.campus_id && !isSuperUser) {
+    if (user && user.campus_id && !canAccessAll) {
       setCurrentCampusIdState(user.campus_id);
     }
-  }, [user?.campus_id, isSuperUser]);
+  }, [user?.campus_id, canAccessAll]);
 
   // Immediately re-hydrate all school-scoped state when switching schools (prevents cross-tenant state bleed)
   useEffect(() => {
@@ -136,10 +151,12 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     } catch {
       setSchool(null);
     }
+    let nextCampuses: SchoolCampus[] = [];
     try {
       const cachedCampuses = localStorage.getItem(`edunova_cached_campuses_${schoolId}`);
       const parsedCampuses = cachedCampuses ? JSON.parse(cachedCampuses) : [];
-      setCampuses(Array.isArray(parsedCampuses) ? parsedCampuses : []);
+      nextCampuses = Array.isArray(parsedCampuses) ? parsedCampuses : [];
+      setCampuses(nextCampuses);
     } catch {
       setCampuses([]);
     }
@@ -166,23 +183,25 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     } catch {
       setSelectedAcademicYearIdState(nextActiveId || '');
     }
+    const canAllForSchool = checkCanAccessAllCampuses(user, nextCampuses);
     try {
-      if (user && user.campus_id && !isSuperUser) {
+      if (user && user.campus_id && !canAllForSchool) {
         setCurrentCampusIdState(user.campus_id);
       } else {
         const savedCampus = localStorage.getItem(`edunova_current_campus_id_${schoolId}`);
         if (savedCampus === 'GLOBAL') setCurrentCampusIdState(null);
-        else setCurrentCampusIdState(savedCampus || null);
+        else if (savedCampus && isValidCampusUuid(savedCampus) && (nextCampuses.length === 0 || nextCampuses.some(c => c.id === savedCampus))) {
+          setCurrentCampusIdState(savedCampus);
+        } else {
+          setCurrentCampusIdState(null);
+        }
       }
     } catch {
-      setCurrentCampusIdState(user?.campus_id && !isSuperUser ? user.campus_id : null);
+      setCurrentCampusIdState(user?.campus_id && !canAllForSchool ? user.campus_id : null);
     }
-  }, [schoolId, user?.id, user?.campus_id, isSuperUser]);
+  }, [schoolId, user?.id, user?.campus_id, user?.role, isSuperUser]);
 
-  const isValidUuid = (id: any): boolean => {
-    if (typeof id !== 'string') return false;
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-  };
+  const isValidUuid = isValidCampusUuid;
 
   const withQuickRace = <T,>(promise: PromiseLike<T>, ms = 4500): Promise<T> => {
     let tid: ReturnType<typeof setTimeout>;
@@ -299,53 +318,52 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
 
       if (error) throw error;
       
-      let sortedCampuses = [...(data || [])];
-      // Put "Siège Social" first in the list
-      sortedCampuses.sort((a: SchoolCampus, b: SchoolCampus) => {
-        const isASiege = a.name.toLowerCase().includes('siège social') || a.name.toLowerCase().includes('siege social') || a.id === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490';
-        const isBSiege = b.name.toLowerCase().includes('siège social') || b.name.toLowerCase().includes('siege social') || b.id === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490';
-        if (isASiege && !isBSiege) return -1;
-        if (!isASiege && isBSiege) return 1;
-        return a.name.localeCompare(b.name);
-      });
+      const sortedCampuses = sortCampusesMainFirst(data || []);
 
       setCampuses(sortedCampuses);
       try {
         localStorage.setItem(cacheKey, JSON.stringify(sortedCampuses));
       } catch (e) {}
-      
-      const isGlobalAdmin = (user?.role === 'SUPER_ADMIN' || user?.role === 'SCHOOL_ADMIN' || user?.role === 'DIRECTOR') && !user?.campus_id;
-      
-      if (sortedCampuses && sortedCampuses.length > 0) {
-        const campusStorageKey = schoolId ? `edunova_current_campus_id_${schoolId}` : 'edunova_current_campus_id';
-        const savedPreference = localStorage.getItem(campusStorageKey);
-        const isValidSaved = savedPreference ? (savedPreference === 'GLOBAL' || sortedCampuses.some((c: SchoolCampus) => c.id === savedPreference)) : false;
-        
-        const siegeSocial = sortedCampuses.find((c: SchoolCampus) => 
-          c.name.toLowerCase().includes('siège social') || 
-          c.name.toLowerCase().includes('siege social') ||
-          c.id === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490'
-        );
-        const targetDefaultId = siegeSocial ? siegeSocial.id : sortedCampuses[0].id;
 
-        if (user?.campus_id) {
+      const canAccessAllNow = checkCanAccessAllCampuses(user, sortedCampuses);
+      const storageKey = schoolId ? `edunova_current_campus_id_${schoolId}` : 'edunova_current_campus_id';
+
+      const applyCampusPreference = (nextId: string | null) => {
+        setCurrentCampusIdState(nextId);
+        try {
+          localStorage.setItem(storageKey, nextId || 'GLOBAL');
+        } catch {}
+      };
+
+      if (sortedCampuses.length > 0) {
+        const savedPreference = localStorage.getItem(storageKey);
+        const isValidSaved = savedPreference
+          ? savedPreference === 'GLOBAL' || sortedCampuses.some((c: SchoolCampus) => c.id === savedPreference)
+          : false;
+
+        const mainCampus = findMainCampus(sortedCampuses);
+        const targetDefaultId = mainCampus ? mainCampus.id : sortedCampuses[0].id;
+
+        if (user?.campus_id && !canAccessAllNow) {
+          // Local non-main annexe user: strictly locked to their own annexe
           if (currentCampusId !== user.campus_id) {
-            handleSetCampusId(user.campus_id);
+            applyCampusPreference(user.campus_id);
           }
-        } else if (!isGlobalAdmin) {
-          // Enforce the user's primary campus if they are not a global admin
+        } else if (!canAccessAllNow) {
+          // Non-executive user without campus_id: default safely to main/first campus
           if (currentCampusId !== targetDefaultId) {
-            handleSetCampusId(targetDefaultId);
+            applyCampusPreference(targetDefaultId);
           }
         } else {
-          // Global admin! Position in first available campus if none selected
-          if (!currentCampusId && !isValidSaved) {
-            handleSetCampusId(targetDefaultId);
-          } else if (currentCampusId) {
-            const exists = sortedCampuses.some((c: SchoolCampus) => c.id === currentCampusId);
-            if (!exists) {
-              handleSetCampusId(targetDefaultId);
-            }
+          // Authorized global / main-campus admin (or Super Admin): honor GLOBAL or any valid campus
+          if (savedPreference === 'GLOBAL') {
+            if (currentCampusId !== null) setCurrentCampusIdState(null);
+          } else if (savedPreference && isValidSaved) {
+            if (currentCampusId !== savedPreference) setCurrentCampusIdState(savedPreference);
+          } else if (currentCampusId && !sortedCampuses.some((c: SchoolCampus) => c.id === currentCampusId)) {
+            applyCampusPreference(null);
+          } else if (!currentCampusId && !isValidSaved) {
+            applyCampusPreference(null);
           }
         }
       }
@@ -366,18 +384,18 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
   };
 
   const handleSetCampusId = (id: string | null) => {
-    if (user?.campus_id && !isSuperUser) {
+    const canAllNow = checkCanAccessAllCampuses(user, campuses);
+    if (user?.campus_id && !canAllNow) {
       setCurrentCampusIdState(user.campus_id);
       return;
     }
-    setCurrentCampusIdState(id);
+    const sanitizedId = id && isValidCampusUuid(id)
+      ? (campuses.length === 0 || campuses.some(c => c.id === id) ? id : null)
+      : null;
+    setCurrentCampusIdState(sanitizedId);
     try {
       const storageKey = schoolId ? `edunova_current_campus_id_${schoolId}` : 'edunova_current_campus_id';
-      if (id) {
-        localStorage.setItem(storageKey, id);
-      } else {
-        localStorage.setItem(storageKey, 'GLOBAL');
-      }
+      localStorage.setItem(storageKey, sanitizedId || 'GLOBAL');
     } catch (e) {
       console.error(e);
     }
@@ -630,6 +648,8 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     currentCampusId,
     setCurrentCampusId: handleSetCampusId,
     refreshCampuses: fetchCampuses,
+    canAccessAllCampuses: canAccessAll,
+    mainCampusId,
     activeAcademicYear,
     academicYears,
     selectedAcademicYearId: selectedAcademicYearId || activeAcademicYear?.id || '',
@@ -645,6 +665,8 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     loading, 
     campuses, 
     currentCampusId, 
+    canAccessAll,
+    mainCampusId,
     activeAcademicYear,
     academicYears,
     selectedAcademicYearId,

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { canSuperviseAllCampuses, isMainCampus } from '../utils/campusScope';
 import { 
   LayoutDashboard, 
   Users, 
@@ -157,7 +158,7 @@ interface SidebarProps {
 }
 
 const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
-  const { school, terminology, campuses, currentCampusId, setCurrentCampusId, isModuleEnabled } = useSchool();
+  const { school, terminology, campuses, currentCampusId, setCurrentCampusId, isModuleEnabled, canAccessAllCampuses } = useSchool();
   const location = useLocation();
   const isFinanceEnabled = isModuleEnabled('finance');
   const isExamsEnabled = isModuleEnabled('exams');
@@ -165,6 +166,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
   const isDisciplineEnabled = isModuleEnabled('discipline');
   const isInventoryEnabled = isModuleEnabled('inventory');
   const isSuperAdmin = Boolean(user?.is_super_admin || (user?.role as any) === UserRole.SUPER_ADMIN || (user?.role as any) === 'SUPER_ADMIN');
+  const canOpenMultiCampusSupervision = canSuperviseAllCampuses(user, campuses);
   const isParent = Boolean(user?.role === UserRole.PARENT || (user?.role as any) === 'PARENT' || (user?.role as any) === 'parent');
   const canAccessShortcuts = Boolean(
     !isParent && (
@@ -380,7 +382,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
                       if (school?.has_multi_campus && campuses && campuses.length > 1) {
                         const activeCampus = campuses.find(c => c.id === currentCampusId);
                         if (activeCampus) {
-                          const isSiege = activeCampus.name.toLowerCase().includes('siège') || activeCampus.id === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490';
+                          const isSiege = isMainCampus(activeCampus);
                           return (
                             <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-extrabold tracking-wide uppercase ${
                               isSiege 
@@ -440,7 +442,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
         </div>
 
         {/* CAMPUS SELECTOR AREA */}
-        {school?.has_multi_campus && hasAccess([UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR]) && (!user.campus_id || user.is_super_admin || user.role === UserRole.SUPER_ADMIN) && campuses && campuses.length > 1 && (
+        {school?.has_multi_campus && hasAccess([UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR]) && canAccessAllCampuses && campuses && campuses.length > 1 && (
           <div className={`px-3 py-2 border-b border-slate-200/80 bg-slate-50/70 transition-all ${
             isNarrow ? 'flex justify-center py-2 px-1' : ''
           }`}>
@@ -586,7 +588,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
               {openMenus.rapports && (
                 <div className="space-y-0.5 animate-in slide-in-from-top-2 duration-200 border-l-2 border-slate-200/80 ml-2.5 pl-1">
                   {renderNavLink({ name: 'Rapports & Bilans', path: '/rapports' }, true, Files)}
-                  {school?.has_multi_campus && !user.campus_id && (
+                  {school?.has_multi_campus && canOpenMultiCampusSupervision && (
                     renderNavLink({ name: 'Supervision Multi-Annexes', path: '/supervision-annexes' }, true, Building2)
                   )}
                 </div>

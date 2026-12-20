@@ -63,6 +63,7 @@ import { useSecurity } from "./SecurityGuard";
 import { addSecurityWatermark } from "../utils/pdfWatermark";
 import { appendSecuritySheet } from "../utils/excelWatermark";
 import { formatStudentName } from "../utils/formatters";
+import { canAccessAllCampuses } from "../utils/campusScope";
 
 // Helper pour déterminer le niveau d'une classe et le programme de matières adapté
 const getClassLevelKey = (classObj: any): "MATERNELLE" | "FONDAMENTALE" | "SECONDAIRE" | "UNIVERSITE" => {
@@ -1681,7 +1682,7 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
           {/* Campus Switcher (if multi-campus) - Harmonisé en style Pilule */}
-          {campuses && campuses.length > 0 && !user.campus_id && (user.role === 'SUPER_ADMIN' || user.role === 'DIRECTOR') && (
+          {campuses && campuses.length > 1 && canAccessAllCampuses(user, campuses) && (
             <div className="relative min-w-[170px] sm:min-w-[190px]">
               <select
                 aria-label="Sélectionner le campus ou l'annexe"

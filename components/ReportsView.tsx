@@ -24,6 +24,7 @@ import { DatePickerPill } from './DatePickerPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
 import { getAcademicYearScope, getStudentYearDiscount, emitFinanceDataUpdated, sortAcademicYearsChronologically } from '../utils/academicYearScope';
+import { canSuperviseAllCampuses, isValidCampusUuid } from '../utils/campusScope';
 
 interface ReportsViewProps {
   user: UserProfile;
@@ -102,10 +103,22 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
 
   // Multi-campus & Multi-tenant state
   const hasMultiCampus = Boolean(school?.has_multi_campus && campuses && campuses.length > 1);
-  const [selectedCampusFilter, setSelectedCampusFilter] = useState<string>(user.campus_id || currentCampusId || 'ALL');
+  const canSwitchCampus = canSuperviseAllCampuses(user, campuses);
+  const lockedCampusId = !canSwitchCampus ? (user.campus_id || null) : null;
+  const [selectedCampusFilter, setSelectedCampusFilter] = useState<string>(lockedCampusId || currentCampusId || 'ALL');
+
+  useEffect(() => {
+    if (lockedCampusId) {
+      setSelectedCampusFilter(lockedCampusId);
+    } else if (canSwitchCampus) {
+      setSelectedCampusFilter(currentCampusId || 'ALL');
+    }
+  }, [lockedCampusId, canSwitchCampus, currentCampusId]);
 
   // Effective campus ID used for DB filtering
-  const effectiveCampusId = user.campus_id ? user.campus_id : (!selectedCampusFilter || selectedCampusFilter.toUpperCase() === 'ALL' ? null : selectedCampusFilter);
+  const effectiveCampusId = !canSwitchCampus && user.campus_id
+    ? user.campus_id
+    : (!selectedCampusFilter || selectedCampusFilter.toUpperCase() === 'ALL' || !isValidCampusUuid(selectedCampusFilter) ? null : selectedCampusFilter);
 
   // Options mémoïsées pour les menus déroulants harmonisés (SelectPill)
   const campusOptions: SelectOption[] = useMemo(() => {
@@ -576,6 +589,12 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
   const canCancelTransaction = user?.is_super_admin || ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DIRECTOR', 'COMPTABLE', 'DIRECTEUR', 'SECRETARY', 'SECRETAIRE'].includes(user?.role || '');
 
   const openCancelModal = async (payment: any) => {
+    // Guard: local non-main annexe users cannot cancel payments from another annexe
+    if (!canSwitchCampus && user.campus_id && payment?.campus_id && payment.campus_id !== user.campus_id) {
+      toast.error("Action refusée : cette transaction appartient à une autre annexe.");
+      return;
+    }
+
     // Find transaction date in local time
     const txDate = payment?.created_at ? getLocalDayString(new Date(payment.created_at)) : startDate;
     const txCampusId = payment?.campus_id || effectiveCampusId || null;
@@ -1382,7 +1401,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
             </div>
 
             {/* LIGNE 2 : FILTRES SPÉCIFIQUES & BOUTON D'ACTION ACTUALISER */}
-            <div className={`pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${hasMultiCampus && !user.campus_id ? 'lg:grid-cols-3 xl:grid-cols-6' : 'lg:grid-cols-5'} gap-3.5 items-end`}>
+            <div className={`pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${hasMultiCampus && canSwitchCampus ? 'lg:grid-cols-3 xl:grid-cols-6' : 'lg:grid-cols-5'} gap-3.5 items-end`}>
               
               {/* Filtre Session Académique */}
               <div className="space-y-1.5 min-w-0">
@@ -1459,7 +1478,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
               </div>
 
               {/* Multi-Campus / Annexe Filter (If multi-campus school) */}
-              {hasMultiCampus && !user.campus_id && (
+              {hasMultiCampus && canSwitchCampus && (
                 <div className="space-y-1.5 min-w-0">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 truncate">
                     <Building2 size={13} className="text-blue-600 shrink-0" />
@@ -1481,7 +1500,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
               )}
 
               {/* Bouton Actualiser le Bilan (Intégré avec ergonomie fluide) */}
-              <div className={`space-y-1.5 min-w-0 ${!hasMultiCampus || user.campus_id ? 'sm:col-span-2 md:col-span-2 lg:col-span-1' : 'sm:col-span-1 md:col-span-1 lg:col-span-1'}`}>
+              <div className={`space-y-1.5 min-w-0 ${!hasMultiCampus || !canSwitchCampus ? 'sm:col-span-2 md:col-span-2 lg:col-span-1' : 'sm:col-span-1 md:col-span-1 lg:col-span-1'}`}>
                 <div className="flex items-center justify-between gap-1.5">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 truncate">
                     <RefreshCcw size={12} className={`text-indigo-600 shrink-0 ${loading ? 'animate-spin' : ''}`} />
@@ -2529,7 +2548,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                 </div>
 
                 {/* Multi-Campus selector for Students tab if global user */}
-                {hasMultiCampus && !user.campus_id && (
+                {hasMultiCampus && canSwitchCampus && (
                   <div className="min-w-[180px] flex-1 sm:flex-initial">
                     <SelectPill
                       options={campusOptions}

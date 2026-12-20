@@ -33,19 +33,32 @@ import {
   getStudentYearDiscount,
   sortAcademicYearsChronologically
 } from '../utils/academicYearScope';
+import {
+  canSuperviseAllCampuses,
+  resolveEffectiveCampusId,
+} from '../utils/campusScope';
 
 const ReductionReportView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear } = useSchool();
   const { ipAddress } = useSecurity();
   const hasMultipleCampuses = Array.isArray(campuses) && campuses.length > 1;
+  const canSwitchCampus = canSuperviseAllCampuses(user, campuses);
+  const lockedCampusId = !canSwitchCampus ? (user.campus_id || null) : null;
 
   const [loading, setLoading] = useState(true);
   const [students, setStudents] = useState<any[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string>('ALL');
   const [selectedCampusFilter, setSelectedCampusFilter] = useState<string>(
-    user?.campus_id || currentCampusId || 'ALL'
+    lockedCampusId || currentCampusId || 'ALL'
   );
+  useEffect(() => {
+    if (lockedCampusId) {
+      setSelectedCampusFilter(lockedCampusId);
+    } else if (canSwitchCampus) {
+      setSelectedCampusFilter(currentCampusId || 'ALL');
+    }
+  }, [lockedCampusId, canSwitchCampus, currentCampusId]);
   const [searchTerm, setSearchTerm] = useState('');
   const [activeYear, setActiveYear] = useState<any>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -84,7 +97,9 @@ const ReductionReportView: React.FC<{ user: UserProfile }> = ({ user }) => {
         .eq('school_id', user.school_id)
         .order('name');
         
-      const activeCampus = user.campus_id || (selectedCampusFilter !== 'ALL' ? selectedCampusFilter : null);
+      const activeCampus = canSwitchCampus
+        ? (selectedCampusFilter !== 'ALL' ? selectedCampusFilter : null)
+        : (user.campus_id || null);
       if (activeCampus) {
         classesQuery = classesQuery.eq('campus_id', activeCampus);
       }
@@ -411,7 +426,7 @@ const ReductionReportView: React.FC<{ user: UserProfile }> = ({ user }) => {
             </div>
 
             {/* Campus Filter Dropdown (ONLY if multi-campus or multi-tenant annexes) - Style Pilule Harmonisé */}
-            {hasMultipleCampuses && !user.campus_id && (
+            {hasMultipleCampuses && canSwitchCampus && (
               <div className="w-full sm:w-auto min-w-[180px]">
                 <SelectPill
                   value={selectedCampusFilter}

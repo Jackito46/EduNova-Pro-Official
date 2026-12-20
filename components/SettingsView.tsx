@@ -104,6 +104,7 @@ import { PaymentMethodManager } from './PaymentMethodManager';
 import { MonCashGatewaySettings } from './MonCashGatewaySettings';
 import { ApiCredentialsVault } from './ApiCredentialsVault';
 import { KobaraSettingsTab } from './KobaraSettingsTab';
+import { canAccessAllCampuses as checkCanAccessAllCampuses } from '../utils/campusScope';
 
 type SettingsTab = 'school' | 'campuses' | 'academic' | 'finance' | 'payment_methods' | 'kobara' | 'gateways' | 'security' | 'diagnostic';
 
@@ -114,8 +115,7 @@ interface SettingsViewProps {
 const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
   const { terminology, campuses, refreshCampuses, school, refreshSchool } = useSchool();
   const userCampus = user.campus_id ? campuses.find(c => c.id === user.campus_id) : null;
-  const userBelongsToSiege = userCampus ? (userCampus.name.toLowerCase().includes('siège') || userCampus.name.toLowerCase().includes('siege')) : false;
-  const canManageAllCampuses = !user.campus_id || userBelongsToSiege;
+  const canManageAllCampuses = checkCanAccessAllCampuses(user, campuses);
   const isSuperAdmin = Boolean(user.is_super_admin || (user.role as any) === UserRole.SUPER_ADMIN || (user.role as any) === 'SUPER_ADMIN');
 
   // Détection du poste de développement (l'export/synchronisation GitHub est strictement réservé au poste de dev)

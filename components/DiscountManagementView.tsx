@@ -38,6 +38,12 @@ import { useSchool } from '../contexts/SchoolContext';
 import { supabase } from '../supabase';
 import { UserProfile } from '../types';
 import { AuditLogger } from '../utils/auditLogger';
+import {
+  canAccessAllCampuses as checkCanAccessAllCampuses,
+  isSchoolExecutiveRole,
+  resolveEffectiveCampusId,
+  shouldIncludeUntaggedCampusRows,
+} from '../utils/campusScope';
 import { isPaymentCompleted } from '../src/utils/payment';
 import { formatStudentName } from '../utils/formatters';
 import Modal from './Modal';
@@ -199,12 +205,24 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const { school, terminology, currentCampusId, campuses, activeAcademicYear, selectedAcademicYear } = useSchool();
   const { ipAddress } = useSecurity();
   const hasMultipleCampuses = Array.isArray(campuses) && campuses.length > 1;
+  const canSwitchCampus = checkCanAccessAllCampuses(user, campuses);
+  const lockedCampusId = !canSwitchCampus ? (user.campus_id || null) : null;
 
   const [activeTab, setActiveTab] = useState<ViewTab>('form');
   const [targetType, setTargetType] = useState<TargetType>('student');
   const [selectedCampusFilterId, setSelectedCampusFilterId] = useState<string>(
-    user.campus_id || currentCampusId || 'all'
+    lockedCampusId || currentCampusId || 'all'
   );
+
+  useEffect(() => {
+    if (lockedCampusId) {
+      setSelectedCampusFilterId(lockedCampusId);
+      setRegisterCampusFilter(lockedCampusId);
+    } else if (canSwitchCampus) {
+      setSelectedCampusFilterId(currentCampusId || 'all');
+      setRegisterCampusFilter(currentCampusId || 'all');
+    }
+  }, [lockedCampusId, canSwitchCampus, currentCampusId]);
 
   const [classes, setClasses] = useState<any[]>([]);
   const [selectedClassId, setSelectedClassId] = useState('');
@@ -261,7 +279,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         .eq('school_id', user.school_id)
         .order('name');
       
-      const activeCampusId = user.campus_id || (selectedCampusFilterId !== 'all' ? selectedCampusFilterId : null);
+      const activeCampusId = resolveEffectiveCampusId(user, selectedCampusFilterId, campuses);
       if (activeCampusId) {
         clsQuery = clsQuery.eq('campus_id', activeCampusId);
       }
@@ -281,7 +299,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         setSearchResults([]);
         return;
       }
-      const searchCampusId = user.campus_id || (selectedCampusFilterId !== 'all' ? selectedCampusFilterId : null);
+      const searchCampusId = resolveEffectiveCampusId(user, selectedCampusFilterId, campuses);
       const { data, error } = await supabase.rpc('search_students_accent_insensitive', {
         p_school_id: user.school_id,
         p_query: searchTerm,
@@ -496,7 +514,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       const latestSettings = schoolRow?.global_settings || schoolSettings || (school as any)?.global_settings;
       if (schoolRow?.global_settings) setSchoolSettings(schoolRow.global_settings);
 
-      const activeCampusId = user.campus_id || (registerCampusFilter !== 'all' ? registerCampusFilter : null);
+      const activeCampusId = resolveEffectiveCampusId(user, registerCampusFilter, campuses);
 
       if (targetScope.isInitialOrSoleYear || !targetYear) {
         let query = supabase
@@ -848,7 +866,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         });
       } else {
         // Bulk Reevaluation (strictly scoped by school, campus, and active academic year enrollments)
-        const activeCampusId = user.campus_id || (selectedCampusFilterId !== 'all' ? selectedCampusFilterId : null);
+        const activeCampusId = resolveEffectiveCampusId(user, selectedCampusFilterId, campuses);
         const isSpecificClass = targetType === 'class' && selectedClassId && selectedClassId.toLowerCase() !== 'all';
 
         let studentsToUpdate: any[] = [];
@@ -1126,13 +1144,15 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       
       const classMatch = registerClassFilter === 'all' || st.class_id === registerClassFilter;
 
-      const campusMatch = user.campus_id 
-        ? (st.campus_id === user.campus_id || !st.campus_id)
-        : (registerCampusFilter === 'all' || st.campus_id === registerCampusFilter || (!st.campus_id && registerCampusFilter === campuses?.[0]?.id));
+      const effectiveRegCampus = resolveEffectiveCampusId(user, registerCampusFilter, campuses);
+      const allowUntagged = shouldIncludeUntaggedCampusRows(effectiveRegCampus, campuses);
+      const campusMatch = !effectiveRegCampus
+        ? true
+        : (st.campus_id === effectiveRegCampus || (allowUntagged && !st.campus_id));
 
       return nameMatch && classMatch && campusMatch;
     });
-  }, [discountedStudents, registerSearchTerm, registerClassFilter, registerCampusFilter, user.campus_id, campuses]);
+  }, [discountedStudents, registerSearchTerm, registerClassFilter, registerCampusFilter, user, campuses]);
 
   // Stat de synthèse du registre
   const totalRegisterDiscountHTG = useMemo(() => {
@@ -1240,7 +1260,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               <span>{school?.name || 'Établissement'}</span>
             </span>
             {hasMultipleCampuses && (
-              !user.campus_id && (user.role === 'SUPER_ADMIN' || user.role === 'DIRECTOR') ? (
+              canSwitchCampus && isSchoolExecutiveRole(user) ? (
                 <div className="relative min-w-[160px]">
                   <SelectPill
                     value={selectedCampusFilterId}
@@ -1262,7 +1282,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-slate-100 text-slate-700 font-bold text-xs rounded-md border border-slate-200">
                   <Building2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span>{getCampusName(user.campus_id || selectedCampusFilterId)}</span>
+                  <span>{getCampusName(lockedCampusId || selectedCampusFilterId)}</span>
                 </span>
               )
             )}
@@ -1371,7 +1391,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </div>
 
                   {/* Multi-Campus Selector inside Form (if applicable) - Harmonisé Style Pilule */}
-                  {!user.campus_id && hasMultipleCampuses && (
+                  {canSwitchCampus && hasMultipleCampuses && (
                     <SelectPill
                       value={selectedCampusFilterId}
                       onChange={(val) => {
@@ -1991,7 +2011,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* Campus Filter (ONLY if multi-campus) - Style Pilule Harmonisé */}
-              {!user.campus_id && hasMultipleCampuses && (
+              {canSwitchCampus && hasMultipleCampuses && (
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
                     <Building2 size={11} className="text-indigo-500" />
@@ -2232,7 +2252,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* Campus Filter (ONLY if multi-campus) - Style Pilule Harmonisé */}
-              {!user.campus_id && hasMultipleCampuses ? (
+              {canSwitchCampus && hasMultipleCampuses ? (
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
                     <Building2 size={11} className="text-indigo-500" />

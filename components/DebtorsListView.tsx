@@ -11,6 +11,7 @@ import { UserProfile } from '../types';
 import { toast } from 'sonner';
 import { formatStudentName } from '../utils/formatters';
 import { getAcademicYearScope, getStudentYearDiscount, sortAcademicYearsChronologically } from '../utils/academicYearScope';
+import { resolveEffectiveCampusId } from '../utils/campusScope';
 
 interface Debtor {
   id: string;
@@ -25,7 +26,7 @@ interface Debtor {
 }
 
 const DebtorsListView: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { terminology, currentCampusId, school } = useSchool();
+  const { terminology, currentCampusId, campuses, school } = useSchool();
   const [debtors, setDebtors] = useState<Debtor[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -62,8 +63,9 @@ const DebtorsListView: React.FC<{ user: UserProfile }> = ({ user }) => {
         .select('*, class:classes!inner(id, name, campus_id)')
         .eq('school_id', user.school_id);
         
-      if (currentCampusId) {
-        studentsQuery = studentsQuery.eq('class.campus_id', currentCampusId);
+      const activeCampusId = resolveEffectiveCampusId(user, currentCampusId, campuses);
+      if (activeCampusId) {
+        studentsQuery = studentsQuery.eq('class.campus_id', activeCampusId);
       }
       
       const { data: students } = await studentsQuery;

@@ -38,6 +38,7 @@ import {
   Database
 } from 'lucide-react';
 import { useSchool } from '../contexts/SchoolContext';
+import { canAccessAllCampuses, findMainCampus } from '../utils/campusScope';
 import { SelectPill, SelectOption } from './SelectPill';
 import { DatePickerPill } from './DatePickerPill';
 
@@ -90,9 +91,8 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const isUniversity = schoolType === SchoolType.UNIVERSITY;
   const isClassic = schoolType === SchoolType.CLASSIC;
 
-  const userBelongsToSiege = user.email === 'vilinfo2014@gmail.com' || (user.campus_id === null || user.campus_id === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490');
   const hasMultiCampusActive = Boolean(school?.has_multi_campus && campuses && campuses.length > 1);
-  const canManageAllCampuses = hasMultiCampusActive && (!user.campus_id || userBelongsToSiege);
+  const canManageAllCampuses = hasMultiCampusActive && canAccessAllCampuses(user, campuses);
 
   // Traduction contextuelle de l'action
   const translateAction = (action: string) => {
@@ -363,7 +363,8 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
       // 2. Filtre Annexe sélectionnée
       if (selectedCampusFilter !== 'ALL') {
         if (selectedCampusFilter === 'SIEGE') {
-          const isSiege = !log.profiles?.campus_id || log.profiles?.campus_id === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490';
+          const mainCampus = findMainCampus(campuses);
+          const isSiege = !log.profiles?.campus_id || Boolean(mainCampus && log.profiles?.campus_id === mainCampus.id);
           if (!isSiege) return false;
         } else {
           if (log.profiles?.campus_id !== selectedCampusFilter) return false;
@@ -505,7 +506,8 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
     const headers = ["Date & Heure", "Utilisateur", "Email", "Rôle", "Annexe", "Action", "Entité", "Description", "ID Entité"];
     const rows = filteredLogs.map(l => {
       const logCampusId = l.profiles?.campus_id;
-      const isSiege = !logCampusId || logCampusId === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490';
+      const mainCampus = findMainCampus(campuses);
+      const isSiege = !logCampusId || Boolean(mainCampus && logCampusId === mainCampus.id);
       const campusName = isSiege ? "Siège Social" : (campuses.find(c => c.id === logCampusId)?.name || 'Inconnue');
 
       return [
@@ -1081,7 +1083,8 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               ) : (
                 paginatedLogs.map((log) => {
                   const logCampusId = log.profiles?.campus_id;
-                  const isSiegeLog = !logCampusId || logCampusId === '3dd425c2-2e23-4e3c-a02a-c67ed85ca490';
+                  const mainCampus = findMainCampus(campuses);
+                  const isSiegeLog = !logCampusId || Boolean(mainCampus && logCampusId === mainCampus.id);
                   const campusName = isSiegeLog 
                     ? "Siège Central" 
                     : (campuses.find(c => c.id === logCampusId)?.name || 'Annexe');
