@@ -7,12 +7,17 @@ const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || ''; // If this is ser
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
+const DEMO_PASSWORD = (process.env.DEMO_SEED_PASSWORD || '').trim();
+
 async function run() {
+  if (!DEMO_PASSWORD || DEMO_PASSWORD.length < 10) {
+    throw new Error('DEMO_SEED_PASSWORD environment variable (min 10 chars) is required to run this seed script.');
+  }
   // 1. Create User
   console.log("Creating user demo@edunovapro.ht...");
   const { data: authData, error: authError } = await supabase.auth.signUp({
     email: 'demo@edunovapro.ht',
-    password: 'DemoPassword2026!',
+    password: DEMO_PASSWORD,
     options: {
       data: {
         full_name: 'Directeur EduNova'
@@ -25,7 +30,7 @@ async function run() {
          console.log("User already exists. Logging in...");
          await supabase.auth.signInWithPassword({
             email: 'demo@edunovapro.ht',
-            password: 'DemoPassword2026!'
+            password: DEMO_PASSWORD
          });
     } else {
         console.error("Auth error:", authError);
@@ -40,7 +45,7 @@ async function run() {
       // login
       const { data: loginData, error: loginError } = await supabase.auth.signInWithPassword({
           email: 'demo@edunovapro.ht',
-          password: 'DemoPassword2026!'
+          password: DEMO_PASSWORD
       });
       if (loginError) {
           console.error("Login error (email confirmation might be required):", loginError);
@@ -82,7 +87,7 @@ async function run() {
         -- Actually we can insert directly:
         v_user_id := gen_random_uuid();
         INSERT INTO auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, confirmation_token, email_change, email_change_token_new, recovery_token)
-        VALUES ('00000000-0000-0000-0000-000000000000', v_user_id, 'authenticated', 'authenticated', 'demo@edunovapro.ht', crypt('DemoPassword2026!', gen_salt('bf')), now(), '{"provider":"email","providers":["email"]}', '{"full_name":"Directeur EduNova"}', now(), now(), '', '', '', '');
+        VALUES ('00000000-0000-0000-0000-000000000000', v_user_id, 'authenticated', 'authenticated', 'demo@edunovapro.ht', crypt('${DEMO_PASSWORD.replace(/'/g, "''")}', gen_salt('bf')), now(), '{"provider":"email","providers":["email"]}', '{"full_name":"Directeur EduNova"}', now(), now(), '', '', '', '');
       END IF;
 
       -- Profile
@@ -190,7 +195,7 @@ async function run() {
   } else {
       console.log("Amazing Demo Account created successfully!");
       console.log("Email: demo@edunovapro.ht");
-      console.log("Password: DemoPassword2026!");
+      console.log("Password: [from DEMO_SEED_PASSWORD env var]");
   }
 
 }

@@ -208,8 +208,16 @@ export async function exportProjectToGitHub(
       finalBuffer = fileBuffer;
     } else {
       let textContent = fileBuffer.toString('utf-8');
-      // Protect any accidental token pattern from GitHub Secret Scanning
-      textContent = textContent.replace(/ghp_[a-zA-Z0-9]{20,}/g, 'ghp_TOKEN_PROTECTED');
+      // Protect any accidental secret/token pattern from being pushed to GitHub
+      textContent = textContent
+        .replace(/gh[po]_[a-zA-Z0-9]{20,}/g, '[REDACTED_GITHUB_TOKEN]')
+        .replace(/tk_live_[a-zA-Z0-9_-]{16,}/g, '[REDACTED_TRANZAK_LIVE_KEY]')
+        .replace(/tk_test_[a-zA-Z0-9_-]{16,}/g, '[REDACTED_TRANZAK_TEST_KEY]')
+        .replace(/whsec_[a-zA-Z0-9_-]{16,}/g, '[REDACTED_WEBHOOK_SECRET]')
+        .replace(/kbr_sk_[a-zA-Z0-9_-]{16,}/g, '[REDACTED_KOBARA_SECRET]')
+        .replace(/sb_secret_[a-zA-Z0-9_-]{16,}/g, '[REDACTED_SUPABASE_SECRET]')
+        .replace(/AIza[0-9A-Za-z_-]{30,}/g, '[REDACTED_GOOGLE_API_KEY]')
+        .replace(/\bsk-(?:live-|test-|proj-)?[a-zA-Z0-9_-]{24,}/g, '[REDACTED_API_KEY]');
       finalBuffer = Buffer.from(textContent, 'utf-8');
     }
 

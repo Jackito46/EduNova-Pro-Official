@@ -109,10 +109,15 @@ const SettlementSlip: React.FC<SettlementSlipProps> = ({ staff, schoolName, curr
     const windowPrint = window.open('', '', 'width=900,height=900');
     if (!windowPrint) return;
 
+    const safeStaffTitle = formatStudentName(staff.last_name, staff.first_name).fullName
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
     windowPrint.document.write(`
       <html>
         <head>
-          <title>Solde de Tout Compte - {formatStudentName(staff.last_name, staff.first_name).fullName}</title>
+          <title>Solde de Tout Compte - ${safeStaffTitle}</title>
           <style>
             @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
             body { font-family: 'Inter', sans-serif; padding: 20px; color: #000; line-height: 1.5; background: #fff; }

@@ -1320,155 +1320,176 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   return (
     <div className="max-w-7xl mx-auto space-y-3.5 sm:space-y-4 lg:space-y-4.5 animate-in fade-in duration-500 pb-8">
       
-      {/* HEADER HUB TITLE BANNER (HARMONISÉ AVEC LE STYLE CONSOLE SUPER ADMINISTRATEUR) */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 sm:p-6 lg:p-7 rounded-2xl sm:rounded-[2rem] shadow-xl border border-slate-800 relative overflow-hidden">
-        {/* Decorative glow overlays */}
-        <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute right-1/3 -top-10 w-48 h-48 bg-teal-500/10 rounded-full blur-2xl pointer-events-none" />
+      {/* HEADER HUB — DIRECTION DE L'ÉCONOMAT (MODERNE & RESPONSIVE) */}
+      <header className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950/95 text-white border border-slate-800/90 shadow-lg">
+        {/* Subtle ambient light (non-distracting) */}
+        <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-indigo-500/12 blur-3xl" />
+        <div className="pointer-events-none absolute -left-16 -bottom-24 h-56 w-56 rounded-full bg-emerald-500/8 blur-3xl" />
 
-        <div className="relative z-10 space-y-4 sm:space-y-4.5">
-          {/* LIGNE 1 : Identité, Titre & Badges Métriques en Temps Réel */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4">
-            <div className="space-y-2 min-w-0 flex-1">
-              {/* Badges Eyebrow */}
-              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-                <span className="px-2.5 sm:px-3 py-1 bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 text-[10px] font-black uppercase tracking-widest rounded-full backdrop-blur-md flex items-center gap-1.5 shadow-2xs">
-                  <Building2 size={12} className="text-emerald-400 shrink-0" />
-                  <span className="truncate max-w-[200px] sm:max-w-xs">{school?.name || 'Établissement Connecté'}</span>
-                </span>
-                <span className="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-black uppercase tracking-wider rounded-full flex items-center gap-1.5 shadow-2xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                  <span>UNITÉ DE PILOTAGE FINANCIER</span>
-                </span>
+        <div className="relative z-10 p-4 sm:p-5 lg:p-6 space-y-4 lg:space-y-5">
+          {/* ZONE 1 : Identité, Titre & Sélecteur de Session */}
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+            <div className="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
+              <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-xl bg-white/[0.07] border border-white/10 flex items-center justify-center shrink-0">
+                <Landmark size={22} className="text-indigo-300 shrink-0" />
               </div>
-
-              {/* Titre & Description */}
-              <div>
-                <h1 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-white flex items-center gap-2.5 sm:gap-3">
-                  <div className="p-2 sm:p-2.5 bg-indigo-500/20 border border-indigo-400/30 rounded-xl sm:rounded-2xl text-indigo-400 flex items-center justify-center shrink-0 shadow-inner">
-                    <Landmark size={24} className="text-indigo-300 shrink-0" />
-                  </div>
-                  <span className="whitespace-nowrap sm:whitespace-normal">Direction de l'Économat</span>
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold tracking-wide text-slate-400">
+                  <span className="truncate max-w-[220px] sm:max-w-xs text-slate-300">
+                    {school?.name || 'Établissement Connecté'}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span>Pilotage financier</span>
+                </div>
+                <h1 className="text-xl sm:text-2xl lg:text-[1.7rem] font-extrabold tracking-tight text-white leading-tight lg:whitespace-nowrap">
+                  Direction de l'Économat
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-300 font-medium mt-1 max-w-2xl leading-relaxed">
-                  Plateforme centrale de recouvrement, contrôle de caisse quotidien et audit financier académique.
+                <p className="text-xs sm:text-[13px] text-slate-400 leading-relaxed max-w-2xl">
+                  Recouvrement, contrôle de caisse quotidien et audit financier académique.
                 </p>
               </div>
             </div>
 
-            {/* Live Metric Badges + Session Selector (En haut à droite sur desktop, fluide sous le titre sur tablette/mobile) */}
-            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs font-bold text-slate-300 shrink-0">
+            {/* Session selector + Compact tabular metrics */}
+            <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-end xl:items-center gap-2.5 sm:gap-3 shrink-0">
               {(localAcademicYears.length > 0 || academicYears.length > 0) && (
-                <AcademicSessionPill
-                  academicYears={localAcademicYears.length > 0 ? localAcademicYears : academicYears}
-                  selectedYearId={selectedAcademicYearId || targetContextYear?.id || ''}
-                  onSelectYear={(yId) => setSelectedAcademicYearId(yId)}
-                  size="sm"
-                  dropdownAlign="right"
-                />
+                <div className="shrink-0 self-start sm:self-auto lg:self-end xl:self-auto">
+                  <AcademicSessionPill
+                    academicYears={localAcademicYears.length > 0 ? localAcademicYears : academicYears}
+                    selectedYearId={selectedAcademicYearId || targetContextYear?.id || ''}
+                    onSelectYear={(yId) => setSelectedAcademicYearId(yId)}
+                    size="sm"
+                    dropdownAlign="right"
+                  />
+                </div>
               )}
-              <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700/60 text-[11px] sm:text-xs shadow-2xs backdrop-blur-md">
-                <Receipt size={13} className="text-indigo-400 shrink-0" />
-                <span><strong className="text-white font-black">{todayTransactions}</strong> Tx Aujourd'hui</span>
-              </div>
-              <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700/60 text-[11px] sm:text-xs shadow-2xs backdrop-blur-md">
-                <TrendingUp size={13} className="text-emerald-400 shrink-0" />
-                <span><strong className="text-white font-black">{activeCollectionRate.toFixed(1)}%</strong> Recouvrement</span>
-              </div>
-              <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700/60 text-[11px] sm:text-xs shadow-2xs backdrop-blur-md">
-                <Coins size={13} className="text-amber-400 shrink-0" />
-                <span><strong className="text-white font-black">1 USD = {exchangeRate || 132.5}</strong> HTG</span>
+
+              {/* Unboxed metric strip with hairline dividers */}
+              <div className="grid grid-cols-3 sm:flex sm:items-center divide-x divide-white/10 rounded-xl bg-white/[0.04] border border-white/[0.08] px-1 py-2 sm:py-1.5 sm:px-1.5">
+                <div className="px-2 sm:px-3 text-center sm:text-left min-w-0">
+                  <div className="text-xs sm:text-[13px] font-bold text-white tabular-nums whitespace-nowrap">
+                    {todayTransactions}
+                  </div>
+                  <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap truncate">
+                    Tx du jour
+                  </div>
+                </div>
+                <div className="px-2 sm:px-3 text-center sm:text-left min-w-0">
+                  <div className="text-xs sm:text-[13px] font-bold text-emerald-400 tabular-nums whitespace-nowrap">
+                    {activeCollectionRate.toFixed(1)}%
+                  </div>
+                  <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap truncate">
+                    Recouvrement
+                  </div>
+                </div>
+                <div className="px-2 sm:px-3 text-center sm:text-left min-w-0">
+                  <div className="text-xs sm:text-[13px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                    {exchangeRate || 132.5} <span className="text-[10px] font-semibold text-amber-200/80">HTG</span>
+                  </div>
+                  <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap truncate">
+                    Taux 1 USD
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* LIGNE 2 : Barre d'Actions Dynamique Pleine Largeur (Séparateur subtil et alignement ergonomique) */}
-          <div className="pt-3 sm:pt-3.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 sm:gap-2.5 w-full">
-            {/* Groupe Actions Opérationnelles (Encaisser & Clôture) */}
-            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-              {/* Action 1: Encaisser (Action primaire mise en avant - Vert Émeraude Vibrant haute visibilité) */}
+          {/* ZONE 2 : Barre d'actions hiérarchisée et 100% responsive */}
+          <div className="pt-3.5 sm:pt-4 border-t border-white/[0.08] flex flex-col xl:flex-row xl:items-center gap-2.5 sm:gap-3">
+            {/* Actions principales (Encaisser + Rafraîchir sur mobile) */}
+            <div className="flex items-center gap-2 sm:gap-2.5 w-full xl:w-auto">
               <button
                 type="button"
                 onClick={() => navigate('/economat/frais')}
-                className="h-10 sm:h-10.5 px-3.5 sm:px-4 bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 hover:from-emerald-400 hover:to-emerald-500 text-white font-black text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xl shadow-emerald-950/60 hover:shadow-emerald-500/25 transition-all flex items-center justify-center gap-2 active:scale-95 border border-emerald-400/40 whitespace-nowrap cursor-pointer shrink-0 flex-1 sm:flex-initial"
+                className="flex-1 sm:flex-initial h-11 sm:h-10 px-4 sm:px-5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-[13px] rounded-xl shadow-md shadow-emerald-950/50 transition-all duration-150 inline-flex items-center justify-center gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                 title={`Encaisser un versement de ${terminology.tuition} ou autre frais`}
               >
-                <div className="w-5.5 h-5.5 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
-                  <PlusCircle size={15} className="shrink-0 text-white" strokeWidth={2.5} />
-                </div>
-                <span className="font-black tracking-tight">Encaisser</span>
+                <PlusCircle size={16} className="shrink-0" strokeWidth={2.3} />
+                <span>Encaisser</span>
               </button>
 
-              {/* Action 2: Clôture Caisse (Bouton contrasté fond sombre + bordure et icône émeraude) */}
               <button
                 type="button"
                 onClick={() => setIsClosureModalOpen(true)}
-                className="h-10 sm:h-10.5 px-3 sm:px-3.5 bg-slate-800/90 hover:bg-slate-700/90 text-white hover:text-emerald-300 font-bold text-xs rounded-xl sm:rounded-2xl transition-all shadow-md shadow-slate-950/40 flex items-center justify-center gap-2 active:scale-95 border border-slate-700 hover:border-emerald-400/40 whitespace-nowrap cursor-pointer shrink-0 backdrop-blur-md flex-1 sm:flex-initial"
+                className="hidden sm:inline-flex h-10 px-3.5 bg-white/[0.07] hover:bg-white/[0.13] text-slate-100 font-semibold text-xs sm:text-[13px] rounded-xl border border-white/[0.12] hover:border-emerald-400/40 transition-all duration-150 items-center justify-center gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/50"
                 title="Rapport officiel de clôture et audit de caisse journalière"
               >
-                <div className="w-5.5 h-5.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0 text-emerald-400">
-                  <ShieldCheck size={14} className="shrink-0 text-emerald-400" />
-                </div>
-                <span className="text-slate-100 tracking-tight">Clôture Caisse</span>
-              </button>
-            </div>
-
-            {/* Groupe Outils de Contrôle & Diagnostic */}
-            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-start sm:justify-end">
-              {/* Action 3: Diagnostic Passerelles API */}
-              <button
-                type="button"
-                onClick={() => setIsGatewayDiagnosticOpen(true)}
-                className="h-10 sm:h-10.5 px-3 sm:px-3.5 bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 hover:text-white font-bold text-xs rounded-xl sm:rounded-2xl transition-all shadow-md shadow-purple-950/40 flex items-center justify-center gap-2 active:scale-95 border border-purple-400/40 whitespace-nowrap cursor-pointer shrink-0 backdrop-blur-md"
-                title="Diagnostic en temps réel des clés API Tranzak, Kobara & MonCash sans impacter les soldes des élèves"
-              >
-                <div className="w-5.5 h-5.5 rounded-lg bg-purple-400/20 border border-purple-400/30 flex items-center justify-center shrink-0 text-purple-300">
-                  <Radio size={14} className="shrink-0 text-purple-300" />
-                </div>
-                <span className="text-purple-100 tracking-tight">Passerelles & API</span>
+                <ShieldCheck size={15} className="shrink-0 text-emerald-400" />
+                <span>Clôture caisse</span>
               </button>
 
-              {/* Action 4: Réévaluer Objectif */}
-              <button
-                type="button"
-                onClick={() => setIsReevaluationModalOpen(true)}
-                className="h-10 sm:h-10.5 px-3 sm:px-3.5 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 hover:text-white font-bold text-xs rounded-xl sm:rounded-2xl transition-all shadow-md shadow-indigo-950/40 flex items-center justify-center gap-2 active:scale-95 border border-indigo-400/40 whitespace-nowrap cursor-pointer shrink-0 backdrop-blur-md"
-                title={`Recalculer l'objectif net après déduction des bourses et réductions de ${terminology.tuition}`}
-              >
-                <div className="w-5.5 h-5.5 rounded-lg bg-indigo-400/20 border border-indigo-400/30 flex items-center justify-center shrink-0 text-indigo-300">
-                  <Calculator size={14} className="shrink-0 text-indigo-300" />
-                </div>
-                <span className="text-indigo-100 tracking-tight">Réévaluer</span>
-              </button>
-
-              {/* Action 5: Diagnostic Barème & Devises */}
-              <button
-                type="button"
-                onClick={() => navigate('/economat/diagnostic')}
-                className="h-10 sm:h-10.5 px-3 sm:px-3.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 hover:text-white font-bold text-xs rounded-xl sm:rounded-2xl transition-all shadow-md shadow-cyan-950/40 flex items-center justify-center gap-2 active:scale-95 border border-cyan-400/40 whitespace-nowrap cursor-pointer shrink-0 backdrop-blur-md"
-                title="Diagnostic Barème & Devises — Audit consolidé de l'établissement"
-              >
-                <div className="w-5.5 h-5.5 rounded-lg bg-cyan-400/20 border border-cyan-400/30 flex items-center justify-center shrink-0 text-cyan-300">
-                  <Activity size={14} className="shrink-0 text-cyan-300" />
-                </div>
-                <span className="text-cyan-100 tracking-tight">Barème & Devises</span>
-              </button>
-
-              {/* Action 6: Rafraîchir instantané */}
+              {/* Refresh compact right beside Encaisser on mobile only */}
               <button
                 type="button"
                 onClick={() => fetchFinanceData(false)}
                 disabled={isRefreshing || loading}
-                className="h-10 sm:h-10.5 w-10 sm:w-10.5 p-0 bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white font-medium text-xs rounded-xl sm:rounded-2xl transition-all border border-slate-700/80 hover:border-slate-600 flex items-center justify-center active:scale-95 cursor-pointer shrink-0 shadow-md backdrop-blur-md"
+                className="sm:hidden h-11 w-11 bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 rounded-xl border border-white/[0.1] inline-flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0 disabled:opacity-60"
                 title="Rafraîchir les données financières en temps réel"
                 aria-label="Rafraîchir"
               >
-                <RefreshCcw size={15} className={`shrink-0 ${(isRefreshing || loading) ? 'animate-spin text-indigo-400' : 'text-slate-300'}`} />
+                <RefreshCcw size={16} className={`shrink-0 ${(isRefreshing || loading) ? 'animate-spin text-indigo-300' : ''}`} />
+              </button>
+            </div>
+
+            {/* Subtle vertical divider on xl desktop */}
+            <div aria-hidden="true" className="hidden xl:block h-6 w-px bg-white/10 shrink-0" />
+
+            {/* Outils secondaires (grille 2×2 symétrique sur mobile, rangée fluide sur tablette/desktop) */}
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 xl:flex-1 xl:justify-end">
+              <button
+                type="button"
+                onClick={() => setIsClosureModalOpen(true)}
+                className="sm:hidden h-10 px-3 bg-white/[0.06] hover:bg-white/[0.12] text-slate-100 font-semibold text-xs rounded-xl border border-white/[0.1] transition-all inline-flex items-center justify-center gap-1.5 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                title="Rapport officiel de clôture et audit de caisse journalière"
+              >
+                <ShieldCheck size={14} className="shrink-0 text-emerald-400" />
+                <span className="truncate">Clôture caisse</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsGatewayDiagnosticOpen(true)}
+                className="h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-purple-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/50"
+                title="Diagnostic en temps réel des clés API Tranzak, Kobara & MonCash sans impacter les soldes des élèves"
+              >
+                <Radio size={14} className="shrink-0 text-purple-300" />
+                <span className="truncate">Passerelles & API</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsReevaluationModalOpen(true)}
+                className="h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-indigo-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50"
+                title={`Recalculer l'objectif net après déduction des bourses et réductions de ${terminology.tuition}`}
+              >
+                <Calculator size={14} className="shrink-0 text-indigo-300" />
+                <span className="truncate">Réévaluer</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate('/economat/diagnostic')}
+                className="h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-cyan-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
+                title="Diagnostic Barème & Devises — Audit consolidé de l'établissement"
+              >
+                <Activity size={14} className="shrink-0 text-cyan-300" />
+                <span className="truncate">Barème & Devises</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fetchFinanceData(false)}
+                disabled={isRefreshing || loading}
+                className="hidden sm:inline-flex h-10 w-10 bg-white/[0.05] hover:bg-white/[0.11] text-slate-300 hover:text-white rounded-xl border border-white/[0.09] hover:border-white/20 items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
+                title="Rafraîchir les données financières en temps réel"
+                aria-label="Rafraîchir"
+              >
+                <RefreshCcw size={15} className={`shrink-0 ${(isRefreshing || loading) ? 'animate-spin text-indigo-300' : ''}`} />
               </button>
             </div>
           </div>
         </div>
-      </div>
+      </header>
       {otherSessionNotice && canViewSensitiveStats && (
         <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-start sm:items-center gap-2.5 text-xs text-amber-950">

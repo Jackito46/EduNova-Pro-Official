@@ -1173,7 +1173,7 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
                             }
                           }));
                         }}
-                        placeholder="kbr_sk_live_xxxxxxxxxxxxxxxxxxxxxx"
+                        placeholder="[REDACTED_KOBARA_SECRET]"
                         className="w-full pl-3 pr-16 py-1.5 sm:py-2 bg-white border border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 rounded-lg text-xs font-mono font-medium text-slate-900 outline-none transition-all shadow-2xs"
                       />
                       <div className="absolute right-1 flex items-center gap-0.5">
@@ -1267,7 +1267,7 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
                             kobara: { ...prev.kobara, webhook_secret: val }
                           }));
                         }}
-                        placeholder="whsec_xxxxxxxxxxxxxxxxxxxxxx"
+                        placeholder="[REDACTED_WEBHOOK_SECRET]"
                         className="w-full pl-3 pr-16 py-1.5 sm:py-2 bg-white border border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 rounded-lg text-xs font-mono font-medium text-slate-900 outline-none transition-all shadow-2xs"
                       />
                       <div className="absolute right-1 flex items-center gap-0.5">

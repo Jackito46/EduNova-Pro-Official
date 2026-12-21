@@ -62,10 +62,10 @@ Sur l'interface Coolify de votre serveur (ex: `coolify.collegeisaacnewton.com`) 
 # =======================================================
 # PASSERELLE DE PAIEMENT TRANZAK (MONCASH & NATCASH)
 # =======================================================
-TRANZAK_API_KEY=tk_live_votre_nouvelle_cle_tranzak_ici
-TRANZAK_WEBHOOK_SECRET=whsec_votre_nouveau_secret_webhook_ici
+TRANZAK_API_KEY=[REDACTED_TRANZAK_LIVE_KEY]
+TRANZAK_WEBHOOK_SECRET=[REDACTED_WEBHOOK_SECRET]
 TRANZAK_MODE=live
-TRANZAK_TEST_KEY=tk_test_votre_cle_test_sandbox_ici
+TRANZAK_TEST_KEY=[REDACTED_TRANZAK_TEST_KEY]
 
 # =======================================================
 # SÉCURITÉ DU COFFRE-FORT DE CHIFFREMENT (AES-256-GCM)
@@ -119,10 +119,10 @@ SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOi...votre_cle_service_role
 GEMINI_API_KEY=AIzaSy...votre_cle_gemini
 
 # Passerelle Tranzak
-TRANZAK_API_KEY=tk_live_votre_nouvelle_cle_tranzak
-TRANZAK_WEBHOOK_SECRET=whsec_votre_nouveau_secret_webhook
+TRANZAK_API_KEY=[REDACTED_TRANZAK_LIVE_KEY]
+TRANZAK_WEBHOOK_SECRET=[REDACTED_WEBHOOK_SECRET]
 TRANZAK_MODE=live
-TRANZAK_TEST_KEY=tk_test_votre_cle_sandbox
+TRANZAK_TEST_KEY=[REDACTED_TRANZAK_TEST_KEY]
 ```
 
 ### 2. Extrait du `docker-compose.yml`

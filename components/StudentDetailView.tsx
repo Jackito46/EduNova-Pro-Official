@@ -84,20 +84,14 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
     setLoading(true);
     setError(null);
     try {
-      // Audit multi-sessions en parallèle non bloquant (ne doit jamais faire expirer l'ouverture de la fiche élève)
-      if (studentId === 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c') {
-        setStudentDebt(0);
-        setArrearsSessions([]);
-      } else {
-        void computeCertifiedStudentArrears({ studentId, schoolId: user.school_id })
-          .then((res) => {
-            setStudentDebt(res?.totalArrears ?? 0);
-            setArrearsSessions(Array.isArray((res as any)?.sessions) ? (res as any).sessions : []);
-          })
-          .catch(() => {
-            // Fallback silencieux si audit lent : l'affichage principal reste intact
-          });
-      }
+      void computeCertifiedStudentArrears({ studentId, schoolId: user.school_id })
+        .then((res) => {
+          setStudentDebt(res?.totalArrears ?? 0);
+          setArrearsSessions(Array.isArray((res as any)?.sessions) ? (res as any).sessions : []);
+        })
+        .catch(() => {
+          // Fallback silencieux si audit lent : l'affichage principal reste intact
+        });
 
       // Chargement parallèle du noyau de la fiche élève avec garde-fou anti-blocage réseau
       const [
@@ -151,41 +145,9 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
         'Connexion lente lors de l’ouverture de la fiche élève.'
       );
 
-      let studentData: any = studentRes?.data || null;
-      if (!studentData && studentRes?.error && studentId !== 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c') {
+      const studentData: any = studentRes?.data || null;
+      if (!studentData && studentRes?.error) {
         throw studentRes.error;
-      }
-
-      // Profil repère officiel pour l'élève Augustin Djenny si non présent en base
-      if (!studentData && studentId === 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c') {
-        studentData = {
-          id: 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c',
-          school_id: user.school_id,
-          first_name: 'Djenny',
-          last_name: 'AUGUSTIN',
-          matricule: 'AUG-2026-C3B1',
-          code: 'AUG-2026-C3B1',
-          nif: 'AUG-2026-C3B1',
-          gender: 'Masculin',
-          dob: '2008-04-12',
-          pob: 'Port-au-Prince',
-          address: '14, Rue Louverture, Delmas',
-          parent_name: 'Gregory PAUL',
-          parent_relation: 'Mère',
-          parent_phone: '+509 37552160',
-          parent_email: 'djenny.augustin@edunova.ht',
-          status: 'Actif',
-          class_id: 'class-ns-ii',
-          class: { id: 'class-ns-ii', name: 'NS II', level: 'Secondaire' },
-          wallet_balance_htg: 0,
-          wallet_balance_usd: 0,
-          notes: 'Dossier élève en règle. Toutes obligations réglées.',
-          submitted_documents: {
-            photos: { name: "Photos d'Identité Récentes (2x)", status: 'VALIDE', updated_at: '2026-10-18T17:38:34.582Z', updated_by: 'Direction' },
-            birthCert: { name: "Acte de Naissance / Extrait d'Archives", status: 'VALIDE', updated_at: '2026-10-18T17:38:34.582Z', updated_by: 'Direction' },
-            previousReports: { name: 'Bulletins Antérieurs', status: 'VALIDE', updated_at: '2026-10-18T17:38:34.582Z', updated_by: 'Direction' }
-          }
-        };
       }
 
       if (!studentData) {
@@ -197,91 +159,10 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
         console.error("Erreur chargement des versements de l'élève:", payErr);
       }
 
-      let rawEnrollments = enrollData || [];
-      if (rawEnrollments.length === 0 && studentId === 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c') {
-        rawEnrollments = [
-          {
-            id: 'enr-demo-aug-1',
-            student_id: studentId,
-            class_id: 'class-ns-ii',
-            academic_year_id: 'year-2026-2027',
-            academic_year: { id: 'year-2026-2027', label: '2026-2027', status: 'ACTIVE' },
-            class: { id: 'class-ns-ii', name: 'NS II', level: 'Secondaire' },
-            created_at: '2026-07-27T10:00:00Z'
-          }
-        ];
-      }
+      const rawEnrollments = enrollData || [];
       setEnrollments(rawEnrollments);
 
-      let rawPayments = payData || [];
-      if (rawPayments.length === 0 && studentId === 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c') {
-        rawPayments = [
-          {
-            id: 'ba279283-80fe-408d-a1bc-35c77484f6fa',
-            reference_number: 'RCP-80221E37',
-            receipt_number: 'RCP-80221E37',
-            date: '2026-07-27',
-            created_at: '2026-07-27T11:16:06.902Z',
-            nature: "Frais d'inscription",
-            type: 'Revenu',
-            fee_type: 'INSCRIPTION',
-            amount: 2500,
-            amount_htg_equivalent: 2500,
-            currency: 'HTG',
-            payment_method: 'Cash',
-            status: 'VALIDE'
-          },
-          {
-            id: 'e8a3591e-44bb-48b9-8227-b5a3bcf5f353',
-            reference_number: 'RCP-D4A9031C',
-            receipt_number: 'RCP-D4A9031C',
-            date: '2026-10-18',
-            created_at: '2026-10-18T17:18:11.810Z',
-            nature: "Frais Divers Obligatoires",
-            type: 'Frais Divers Obligatoires',
-            fee_type: 'DIVERS',
-            amount: 150,
-            amount_htg_equivalent: 22200,
-            currency: 'USD',
-            exchange_rate_applied: 148,
-            payment_method: 'Cash',
-            status: 'VALIDE'
-          },
-          {
-            id: '34524cb5-aa54-4f47-a049-4d3e51b27a94',
-            reference_number: 'RCP-5C899E10',
-            receipt_number: 'RCP-5C899E10',
-            date: '2026-10-18',
-            created_at: '2026-10-18T17:19:28.190Z',
-            nature: "Scolarité Contrat Annuel",
-            type: 'Scolarité',
-            fee_type: 'SCOLARITE',
-            amount: 25000,
-            amount_htg_equivalent: 25000,
-            currency: 'HTG',
-            exchange_rate_applied: 148,
-            payment_method: 'Cash',
-            status: 'VALIDE'
-          },
-          {
-            id: '80d34cbd-f5d5-438f-8fdf-ba5b97baba91',
-            reference_number: 'RCP-7D120B44',
-            receipt_number: 'RCP-7D120B44',
-            date: '2026-10-18',
-            created_at: '2026-10-18T17:20:51.532Z',
-            nature: "Campagne: ASSURANCE SCOLAIRE",
-            type: 'Campagne',
-            fee_type: 'AD_HOC',
-            ad_hoc_campaign_id: 'f8079082-d45e-467f-afe8-4f68756c9958',
-            amount: 2500,
-            amount_htg_equivalent: 2500,
-            currency: 'HTG',
-            exchange_rate_applied: 148,
-            payment_method: 'Cash',
-            status: 'VALIDE'
-          }
-        ];
-      }
+      const rawPayments = payData || [];
         
       // 3.5 Fournitures scolaires (déjà préchargées en parallèle)
       const normalizedPayments: any[] = [
@@ -435,7 +316,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
       setDisciplinaryRecords(discData || []);
 
       try {
-        let mappedCampaigns = (rawCampaignData || []).map((fee: any) => {
+        const mappedCampaigns = (rawCampaignData || []).map((fee: any) => {
           if (!fee.campaign) return null;
           return {
             ...fee.campaign,
@@ -444,24 +325,6 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             fee_id: fee.id
           };
         }).filter(Boolean);
-
-        if (mappedCampaigns.length === 0 && studentId === 'c3b12a55-d5d1-460b-8a7d-c8eed32a727c') {
-          mappedCampaigns = [
-            {
-              id: 'f8079082-d45e-467f-afe8-4f68756c9958',
-              name: 'ASSURANCE SCOLAIRE',
-              amount: 2500,
-              currency: 'HTG',
-              status: 'PROGRESS',
-              due_date: '2026-09-14',
-              type: 'ASSURANCE',
-              custom_amount: null,
-              adjustment_reason: null,
-              fee_id: 'fee-aug-assur',
-              academic_year: { label: '2026-2027' }
-            }
-          ];
-        }
 
         setAdHocCampaigns(mappedCampaigns);
       } catch (err) {

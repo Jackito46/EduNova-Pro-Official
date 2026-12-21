@@ -95,23 +95,29 @@ export const BACKUP_TABLES_ORDER = [
 export class BackupBackendService {
   private supabase: any;
   private backupsDir: string;
-  private publicBackupDir: string;
 
   constructor(supabaseClient: any) {
     this.supabase = supabaseClient;
-    this.backupsDir = path.join(process.cwd(), 'data', 'backups');
-    this.publicBackupDir = path.join(process.cwd(), 'dist', 'backup', 'protected_backups');
+    this.backupsDir = path.resolve(process.cwd(), 'data', 'backups');
     
-    // Ensure directories exist
+    // Ensure private local backup directory exists (never mirror inside dist/)
     if (!fs.existsSync(this.backupsDir)) {
       fs.mkdirSync(this.backupsDir, { recursive: true });
-    }
-    if (!fs.existsSync(this.publicBackupDir)) {
-      fs.mkdirSync(this.publicBackupDir, { recursive: true });
     }
 
     // Auto-ensure Supabase bucket exists in background
     this.ensureBucketExists('database_backups').catch(() => {});
+  }
+
+  private isValidBackupId(backupId: string): boolean {
+    return typeof backupId === 'string' && /^bkp_[a-zA-Z0-9_-]{3,80}$/.test(backupId);
+  }
+
+  private resolveBackupFilePath(backupId: string): string | null {
+    if (!this.isValidBackupId(backupId)) return null;
+    const resolved = path.resolve(this.backupsDir, `${backupId}.json`);
+    if (!resolved.startsWith(this.backupsDir + path.sep)) return null;
+    return resolved;
   }
 
   /**
@@ -475,6 +481,11 @@ export class BackupBackendService {
     const backupType = params.backup_type || 'MANUAL';
     const scope = params.scope || 'FULL_DATABASE';
 
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (params.school_id && !uuidRegex.test(params.school_id)) {
+      throw new Error('Identifiant établissement (school_id) invalide.');
+    }
+
     let schoolName: string | null = null;
     if (params.school_id) {
       try {
@@ -548,16 +559,10 @@ export class BackupBackendService {
     const checksum = crypto.createHash('sha256').update(jsonString).digest('hex');
     const rawSizeBytes = Buffer.byteLength(jsonString, 'utf-8');
 
-    // Save JSON to local backups directory
+    // Save JSON strictly to private local backups directory (never expose inside dist/)
     const fileName = `${backupId}.json`;
     const localFilePath = path.join(this.backupsDir, fileName);
     fs.writeFileSync(localFilePath, jsonString, 'utf-8');
-
-    // Mirror to public backup dir for fast secure serving
-    try {
-      const publicFilePath = path.join(this.publicBackupDir, fileName);
-      fs.writeFileSync(publicFilePath, jsonString, 'utf-8');
-    } catch (e) {}
 
     // Upload to Supabase Storage if available
     let storageProvider: 'SUPABASE_STORAGE' | 'LOCAL_MIRROR' = 'LOCAL_MIRROR';
@@ -643,8 +648,11 @@ export class BackupBackendService {
    * Get the full snapshot payload for restoration or download
    */
   async getBackupPayload(backupId: string): Promise<{ metadata: BackupMetadata; tables: Record<string, any[]> } | null> {
+    const localFilePath = this.resolveBackupFilePath(backupId);
+    if (!localFilePath) {
+      return null;
+    }
     const fileName = `${backupId}.json`;
-    const localFilePath = path.join(this.backupsDir, fileName);
 
     if (fs.existsSync(localFilePath)) {
       try {
@@ -778,18 +786,20 @@ export class BackupBackendService {
             // Try individual row insertion via exec_sql
             for (const item of sanitizedChunk) {
               try {
-                const keys = Object.keys(item).filter(k => item[k] !== undefined);
+                if (!BACKUP_TABLES_ORDER.includes(tableName)) continue;
+                const keys = Object.keys(item).filter(k => item[k] !== undefined && /^[a-zA-Z0-9_]+$/.test(k));
+                if (keys.length === 0) continue;
                 const values = keys.map(k => {
                   const val = item[k];
                   if (val === null) return 'NULL';
                   if (typeof val === 'object') return `'${JSON.stringify(val).replace(/'/g, "''")}'::jsonb`;
                   if (typeof val === 'boolean') return val ? 'true' : 'false';
-                  if (typeof val === 'number') return val.toString();
+                  if (typeof val === 'number') return Number.isFinite(val) ? val.toString() : 'NULL';
                   return `'${String(val).replace(/'/g, "''")}'`;
                 });
 
                 const sql = `
-                  INSERT INTO public.${tableName} (${keys.join(', ')})
+                  INSERT INTO public."${tableName}" (${keys.map(k => `"${k}"`).join(', ')})
                   VALUES (${values.join(', ')})
                   ON CONFLICT DO NOTHING;
                 `;
@@ -835,35 +845,18 @@ export class BackupBackendService {
    * Delete a backup
    */
   async deleteBackup(backupId: string): Promise<boolean> {
+    const localFilePath = this.resolveBackupFilePath(backupId);
+    if (!localFilePath) {
+      return false;
+    }
     console.log(`[Backup] Initiating deletion of backup ID: ${backupId}`);
     
-    // 1. Clean local backups dir
-    if (fs.existsSync(this.backupsDir)) {
+    // 1. Clean exact local backup file (prevent substring deletion or path traversal)
+    if (fs.existsSync(localFilePath)) {
       try {
-        const localFiles = fs.readdirSync(this.backupsDir);
-        for (const f of localFiles) {
-          if (f.includes(backupId) && f !== 'registry.json') {
-            try {
-              fs.unlinkSync(path.join(this.backupsDir, f));
-              console.log(`[Backup] Removed local backup file: ${f}`);
-            } catch (err) {}
-          }
-        }
-      } catch (e) {}
-    }
-
-    // 2. Clean public mirror dir
-    if (fs.existsSync(this.publicBackupDir)) {
-      try {
-        const publicFiles = fs.readdirSync(this.publicBackupDir);
-        for (const f of publicFiles) {
-          if (f.includes(backupId)) {
-            try {
-              fs.unlinkSync(path.join(this.publicBackupDir, f));
-            } catch (err) {}
-          }
-        }
-      } catch (e) {}
+        fs.unlinkSync(localFilePath);
+        console.log(`[Backup] Removed local backup file: ${backupId}.json`);
+      } catch (err) {}
     }
 
     // 3. Clean Supabase Storage

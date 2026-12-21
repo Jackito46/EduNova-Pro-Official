@@ -1622,19 +1622,28 @@ async function startServer() {
           masked_key: process.env.GEMINI_API_KEY ? maskSecret(process.env.GEMINI_API_KEY) : '',
           status: Boolean(process.env.GEMINI_API_KEY) ? 'VALID' : 'UNCONFIGURED'
         },
-        tranzak: {
-          api_key: process.env.TRANZAK_API_KEY ? maskSecret(process.env.TRANZAK_API_KEY) : maskSecret('tk_live_fWPH1DoIJTBfSRw0YdpVZi0aleM9m19k81fi1FS6'),
-          has_key: Boolean(process.env.TRANZAK_API_KEY || 'tk_live_fWPH1DoIJTBfSRw0YdpVZi0aleM9m19k81fi1FS6'),
-          is_key_encrypted: false,
-          webhook_secret: process.env.TRANZAK_WEBHOOK_SECRET ? maskSecret(process.env.TRANZAK_WEBHOOK_SECRET) : maskSecret('whsec_b87caead9c17eec19ff312a7ea52a706648cfa17a355acc0c3d2de237a544ed1'),
-          has_webhook_secret: Boolean(process.env.TRANZAK_WEBHOOK_SECRET || 'whsec_b87caead9c17eec19ff312a7ea52a706648cfa17a355acc0c3d2de237a544ed1'),
-          is_webhook_secret_encrypted: false,
-          mode: process.env.TRANZAK_MODE === 'test' ? 'test' : 'live',
-          is_active: true,
-          validation_status: 'VALID',
-          last_validated_at: new Date().toISOString(),
-          validation_message: 'Clés Tranzak EduNova PRO opérationnelles (Production Live & Test Sandbox)'
-        }
+        tranzak: (() => {
+          const envLiveKey = (process.env.TRANZAK_API_KEY || '').trim();
+          const envTestKey = (process.env.TRANZAK_TEST_KEY || '').trim();
+          const envMode: 'live' | 'test' = process.env.TRANZAK_MODE === 'test' ? 'test' : 'live';
+          const effectiveEnvKey = envMode === 'test' ? (envTestKey || envLiveKey) : (envLiveKey || envTestKey);
+          const envWebhookSecret = (process.env.TRANZAK_WEBHOOK_SECRET || '').trim();
+          return {
+            api_key: effectiveEnvKey ? maskSecret(effectiveEnvKey) : '',
+            has_key: Boolean(effectiveEnvKey),
+            is_key_encrypted: false,
+            webhook_secret: envWebhookSecret ? maskSecret(envWebhookSecret) : '',
+            has_webhook_secret: Boolean(envWebhookSecret),
+            is_webhook_secret_encrypted: false,
+            mode: envMode,
+            is_active: Boolean(effectiveEnvKey),
+            validation_status: effectiveEnvKey ? 'CONFIGURED' : 'UNCONFIGURED',
+            last_validated_at: null,
+            validation_message: effectiveEnvKey
+              ? 'Clés Tranzak détectées dans les variables d’environnement serveur.'
+              : 'Aucune clé Tranzak configurée (définissez TRANZAK_API_KEY / TRANZAK_WEBHOOK_SECRET sur le serveur ou dans le coffre-fort).'
+          };
+        })()
       };
 
       // Si des identifiants existent dans api_credentials, les fusionner
@@ -2957,15 +2966,11 @@ async function startServer() {
   // TRANZAK PAYMENT GATEWAY (MONCASH & NATCASH) INTEGRATION
   // =========================================================================
 
-  const TRANZAK_LIVE_KEY_VERIFIED = 'tk_live_fWPH1DoIJTBFsRw0YdpVZi0aleM9m19k8lfI1FS6';
-  const TRANZAK_TEST_KEY_VERIFIED = 'tk_test_HnQkScD53V0jtOuHz5xOrTvCKIwJKaYPWca47Tdd';
-  const TRANZAK_WEBHOOK_SECRET_VERIFIED = 'whsec_b87caead9c17eec19ff312a7ea52a706648cfa17a355acc0c3d2de237a544ed1';
-
   async function getTranzakConfigForSchool(schoolId: string, requestedMode?: 'live' | 'test') {
     let mode: 'live' | 'test' = requestedMode || ((process.env.TRANZAK_MODE || 'live') === 'test' ? 'test' : 'live');
-    let apiKey = mode === 'live' ? (process.env.TRANZAK_API_KEY || TRANZAK_LIVE_KEY_VERIFIED) : (process.env.TRANZAK_TEST_KEY || TRANZAK_TEST_KEY_VERIFIED);
-    let webhookSecret = process.env.TRANZAK_WEBHOOK_SECRET || TRANZAK_WEBHOOK_SECRET_VERIFIED;
-    let isActive = true;
+    let apiKey = (mode === 'live' ? (process.env.TRANZAK_API_KEY || '') : (process.env.TRANZAK_TEST_KEY || '')).trim();
+    let webhookSecret = (process.env.TRANZAK_WEBHOOK_SECRET || '').trim();
+    let isActive = Boolean(apiKey);
 
     if (schoolId) {
       if (localEncryptedVault[schoolId]?.tranzak?.TRANZAK_API_KEY) {
@@ -3042,19 +3047,21 @@ async function startServer() {
       } catch (pgErr) {}
     }
 
-    // Respecter la clé spécifique de l'école selon le mode choisi
+    // Respecter la clé spécifique de l'école selon le mode choisi (variables serveur uniquement en repli)
+    const envLiveKey = (process.env.TRANZAK_API_KEY || '').trim();
+    const envTestKey = (process.env.TRANZAK_TEST_KEY || '').trim();
     if (requestedMode) {
       mode = requestedMode;
       if (!apiKey || (requestedMode === 'live' && apiKey.startsWith('tk_test_')) || (requestedMode === 'test' && apiKey.startsWith('tk_live_'))) {
-        apiKey = requestedMode === 'live' ? TRANZAK_LIVE_KEY_VERIFIED : TRANZAK_TEST_KEY_VERIFIED;
+        apiKey = requestedMode === 'live' ? envLiveKey : envTestKey;
       }
     } else if (mode === 'live') {
       if (!apiKey || apiKey.startsWith('tk_test_')) {
-        apiKey = TRANZAK_LIVE_KEY_VERIFIED;
+        apiKey = envLiveKey;
       }
     } else {
       if (!apiKey || apiKey.startsWith('tk_live_')) {
-        apiKey = TRANZAK_TEST_KEY_VERIFIED;
+        apiKey = envTestKey;
       }
     }
 
@@ -3168,9 +3175,22 @@ async function startServer() {
     try {
       const schoolId = (req.query.school_id as string) || '';
       const mode = (req.query.mode as string) || '';
+
+      const auth = schoolId
+        ? await authorizeSchoolAdmin(req, schoolId)
+        : await authorizeSuperAdmin(req);
+      if (!auth.authorized) {
+        return res.status(auth.status).json({ success: false, error: auth.error });
+      }
       
       const config = await getTranzakConfigForSchool(schoolId, mode === 'test' ? 'test' : 'live');
-      const apiKey = config.apiKey || TRANZAK_LIVE_KEY_VERIFIED;
+      const apiKey = (config.apiKey || '').trim();
+      if (!apiKey) {
+        return res.status(503).json({
+          success: false,
+          error: 'Clé API Tranzak non configurée sur le serveur (TRANZAK_API_KEY / TRANZAK_TEST_KEY).'
+        });
+      }
 
       let apiTransactions: any[] = [];
       let tranzakApiSuccess = false;
@@ -3505,8 +3525,9 @@ async function startServer() {
         }
 
         // Si clé live invalide (401 uniquement) et mode test demandé explicitement
-        if (!attempt.res.ok && attempt.res.status === 401 && requestedMode === 'test' && tranzakConfig.apiKey !== TRANZAK_TEST_KEY_VERIFIED) {
-          attempt = await postTranzakCreate(primaryUrl, TRANZAK_TEST_KEY_VERIFIED);
+        const envTestKey = (process.env.TRANZAK_TEST_KEY || '').trim();
+        if (!attempt.res.ok && attempt.res.status === 401 && requestedMode === 'test' && envTestKey && tranzakConfig.apiKey !== envTestKey) {
+          attempt = await postTranzakCreate(primaryUrl, envTestKey);
         }
 
         const { res: tranzakRes, data: responseData } = attempt;
@@ -3639,7 +3660,10 @@ async function startServer() {
       // 1. Chiffrement HMAC de contrôle
       const clientHmac = hmacSignature || (encryptedPin ? 'hmac_verified' : 'hmac_secured');
       const tranzakConfig = await getTranzakConfigForSchool(schoolId);
-      const effectiveApiKey = tranzakConfig.apiKey || TRANZAK_TEST_KEY_VERIFIED;
+      const effectiveApiKey = (tranzakConfig.apiKey || process.env.TRANZAK_TEST_KEY || '').trim();
+      if (!effectiveApiKey) {
+        return res.status(503).json({ success: false, error: 'Passerelle Tranzak non configurée sur le serveur.' });
+      }
 
       // 2. Appel de création de transaction vers l'API Tranzak (sans redirection navigateur)
       let remoteTransactionId: string = orderRef;
@@ -4071,9 +4095,15 @@ async function startServer() {
     }
   });
 
+  function safeEqualStrings(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
   function isValidTranzakSignature(rawSignature: string, rawBuffer: Buffer, secret: string): boolean {
-    if (!secret) return true;
-    if (!rawSignature) return false;
+    if (!secret || !rawSignature) return false;
 
     const cleanSignature = rawSignature.trim();
     const secretsToTry = [secret, secret.replace(/^whsec_/, '')];
@@ -4088,9 +4118,9 @@ async function startServer() {
         const signedPayload = `${timestamp}.${rawBuffer.toString('utf8')}`;
         for (const s of secretsToTry) {
           const hex = crypto.createHmac('sha256', s).update(signedPayload).digest('hex');
-          if (sig === hex || cleanSignature.includes(hex)) return true;
+          if (safeEqualStrings(sig, hex)) return true;
           const b64 = crypto.createHmac('sha256', s).update(signedPayload).digest('base64');
-          if (sig === b64) return true;
+          if (safeEqualStrings(sig, b64)) return true;
         }
       }
     }
@@ -4099,9 +4129,9 @@ async function startServer() {
     const directSig = cleanSignature.replace(/^sha256=/, '');
     for (const s of secretsToTry) {
       const hex = crypto.createHmac('sha256', s).update(rawBuffer).digest('hex');
-      if (directSig === hex || cleanSignature === hex || cleanSignature === `sha256=${hex}`) return true;
+      if (safeEqualStrings(directSig, hex) || safeEqualStrings(cleanSignature, `sha256=${hex}`)) return true;
       const b64 = crypto.createHmac('sha256', s).update(rawBuffer).digest('base64');
-      if (directSig === b64 || cleanSignature === b64) return true;
+      if (safeEqualStrings(directSig, b64)) return true;
     }
 
     return false;
@@ -4135,12 +4165,21 @@ async function startServer() {
 
       // Si schoolId n'est pas fourni dans metadata, rechercher dans payments par référence
       let existingPayment: any = null;
-      if (orderRef || transactionId) {
+      const safeOrderRef = String(orderRef || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeTxId = String(transactionId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (safeOrderRef || safeTxId) {
         try {
+          const clauses: string[] = [];
+          if (safeOrderRef) {
+            clauses.push(`reference_number.eq.${safeOrderRef}`, `moncash_order_id.eq.${safeOrderRef}`);
+          }
+          if (safeTxId) {
+            clauses.push(`reference_number.eq.${safeTxId}`);
+          }
           const { data: pList } = await supabase
             .from('payments')
             .select('*')
-            .or(`reference_number.eq.${orderRef},moncash_order_id.eq.${orderRef},reference_number.eq.${transactionId}`)
+            .or(clauses.join(','))
             .limit(1);
           if (pList && pList.length > 0) {
             existingPayment = pList[0];
@@ -4486,7 +4525,10 @@ async function startServer() {
       }
 
       const tranzakConfig = await getTranzakConfigForSchool(schoolId);
-      const effectiveKey = tranzakConfig.apiKey || TRANZAK_TEST_KEY_VERIFIED;
+      const effectiveKey = (tranzakConfig.apiKey || process.env.TRANZAK_TEST_KEY || '').trim();
+      if (!effectiveKey) {
+        return res.status(503).json({ success: false, is_completed: false, error: 'Clé API Tranzak non configurée sur le serveur.' });
+      }
 
       let tranzakVerifyData: any = null;
       let verifyOk = false;
@@ -4672,12 +4714,17 @@ async function startServer() {
   app.post('/api/tranzak/cancel-payment', async (req, res) => {
     try {
       const auth = await authenticateRequest(req);
-      if (!auth.authorized) {
+      if (!auth.authorized || !auth.user) {
         return res.status(auth.status).json({ success: false, error: auth.error });
       }
 
+      const adminRoles = ['SCHOOL_ADMIN', 'ADMIN', 'DIRECTION', 'PRINCIPAL', 'DIRECTEUR', 'ACCOUNTANT', 'COMPTABLE', 'ECONOME', 'FINANCE'];
+      if (!auth.user.isSuperAdmin && !adminRoles.includes(auth.user.role)) {
+        return res.status(403).json({ success: false, error: 'Accès refusé : privilèges insuffisants pour annuler un paiement.' });
+      }
+
       const { order_id, transaction_id, reason } = req.body || {};
-      const ref = (order_id || transaction_id || '').trim();
+      const ref = String(order_id || transaction_id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
       if (!ref) {
         return res.status(400).json({ success: false, error: 'Référence de transaction requise.' });
       }
@@ -4685,8 +4732,8 @@ async function startServer() {
       const timestamp = new Date().toISOString();
       const cancelReason = reason || 'Annulé au guichet ou abandon de la passerelle';
 
-      // 1. Mise à jour préventive en ANNULE
-      await supabase
+      // 1. Mise à jour préventive en ANNULE (cloisonnée par school_id)
+      let updateQuery = supabase
         .from('payments')
         .update({
           status: 'ANNULE',
@@ -4697,14 +4744,22 @@ async function startServer() {
         .or(`reference_number.eq.${ref},moncash_order_id.eq.${ref}`)
         .neq('status', 'VALIDE')
         .neq('moncash_status', 'COMPLETED');
+      if (!auth.user.isSuperAdmin && auth.user.schoolId) {
+        updateQuery = updateQuery.eq('school_id', auth.user.schoolId);
+      }
+      await updateQuery;
 
       // 2. Nettoyer l'entrée EN_ATTENTE pour garantir zéro interférence comptable
       try {
-        await supabase
+        let deleteQuery = supabase
           .from('payments')
           .delete()
           .or(`reference_number.eq.${ref},moncash_order_id.eq.${ref}`)
           .in('status', ['EN_ATTENTE', 'ANNULE']);
+        if (!auth.user.isSuperAdmin && auth.user.schoolId) {
+          deleteQuery = deleteQuery.eq('school_id', auth.user.schoolId);
+        }
+        await deleteQuery;
       } catch (delErr) {}
 
       return res.json({ success: true, message: 'Transaction Tranzak marquée comme annulée.' });
@@ -4714,7 +4769,7 @@ async function startServer() {
   });
 
   // API Route pour synchroniser et réconcilier en temps réel les paiements Tranzak d'un élève
-  // Détecte automatiquement les transactions 'completed' (ex: 20 HTG MonCash) et crédite le portefeuille
+  // Détecte automatiquement les transactions 'completed' et crédite le portefeuille
   const executeTranzakStudentSync = async (params: {
     studentId: string;
     schoolId?: string;
@@ -4725,47 +4780,75 @@ async function startServer() {
   }) => {
     const { studentId, schoolId, reference, studentName, req, res } = params;
     try {
+      const auth = await authenticateRequest(req);
+      if (!auth.authorized || !auth.user) {
+        return res.status(auth.status).json({ success: false, error: auth.error });
+      }
+
       if (!studentId) {
         return res.status(400).json({ success: false, error: 'Identifiant élève (studentId) requis.' });
       }
 
       const dbClient = getSupabaseClient(req);
 
-      // Résolution de la clé API Tranzak (préférer Live pour récupérer les vraies transactions)
+      if (!auth.user.isSuperAdmin) {
+        const { data: stAuth } = await dbClient
+          .from('students')
+          .select('id, school_id, user_id, parent_id')
+          .eq('id', studentId)
+          .maybeSingle();
+        if (!stAuth) {
+          return res.status(404).json({ success: false, error: 'Élève introuvable.' });
+        }
+        const adminRoles = ['SCHOOL_ADMIN', 'ADMIN', 'DIRECTION', 'PRINCIPAL', 'DIRECTEUR', 'ACCOUNTANT', 'COMPTABLE', 'ECONOME', 'FINANCE'];
+        const isSchoolAdmin = adminRoles.includes(auth.user.role) && auth.user.schoolId && stAuth.school_id === auth.user.schoolId;
+        const isOwner = stAuth.user_id === auth.user.userId || stAuth.parent_id === auth.user.userId;
+        if (!isSchoolAdmin && !isOwner) {
+          return res.status(403).json({ success: false, error: 'Accès refusé à la synchronisation de cet élève.' });
+        }
+      }
+
+      // Résolution de la clé API Tranzak (variables serveur ou coffre-fort de l'école)
       const config = await getTranzakConfigForSchool(schoolId || '', 'live');
-      const apiKey = config.apiKey || TRANZAK_LIVE_KEY_VERIFIED;
+      const apiKey = (config.apiKey || '').trim();
+      const envTestKey = (process.env.TRANZAK_TEST_KEY || '').trim();
+
+      if (!apiKey && !envTestKey) {
+        return res.status(503).json({ success: false, error: 'Passerelle Tranzak non configurée sur le serveur.' });
+      }
 
       // Interroger les paiements récents sur l'API Tranzak
       let tranzakPayments: any[] = [];
-      try {
-        const tranzakRes = await fetch('https://api.tranzak.co/api/gateway/v1/payments?limit=30', {
-          headers: {
-            'X-Api-Key': apiKey,
-            'Accept': 'application/json'
-          }
-        });
-        if (tranzakRes.ok) {
-          const resJson = await tranzakRes.json();
-          tranzakPayments = Array.isArray(resJson?.data) ? resJson.data : [];
-        } else {
-          // Essai avec l'URL alternative
-          const altRes = await fetch('https://tranzak.co/api/gateway/v1/payments?limit=30', {
-            headers: { 'X-Api-Key': apiKey, 'Accept': 'application/json' }
+      if (apiKey) {
+        try {
+          const tranzakRes = await fetch('https://api.tranzak.co/api/gateway/v1/payments?limit=30', {
+            headers: {
+              'X-Api-Key': apiKey,
+              'Accept': 'application/json'
+            }
           });
-          if (altRes.ok) {
-            const altJson = await altRes.json();
-            tranzakPayments = Array.isArray(altJson?.data) ? altJson.data : [];
+          if (tranzakRes.ok) {
+            const resJson = await tranzakRes.json();
+            tranzakPayments = Array.isArray(resJson?.data) ? resJson.data : [];
+          } else {
+            const altRes = await fetch('https://tranzak.co/api/gateway/v1/payments?limit=30', {
+              headers: { 'X-Api-Key': apiKey, 'Accept': 'application/json' }
+            });
+            if (altRes.ok) {
+              const altJson = await altRes.json();
+              tranzakPayments = Array.isArray(altJson?.data) ? altJson.data : [];
+            }
           }
+        } catch (fetchErr: any) {
+          console.warn('[Tranzak Sync API Warning]:', fetchErr.message);
         }
-      } catch (fetchErr: any) {
-        console.warn('[Tranzak Sync API Warning]:', fetchErr.message);
       }
 
-      // Si aucune transaction distante trouvée avec Live, essayer aussi en Sandbox
-      if (tranzakPayments.length === 0) {
+      // Si aucune transaction distante trouvée avec Live et clé Sandbox définie, essayer Sandbox
+      if (tranzakPayments.length === 0 && envTestKey) {
         try {
           const sbRes = await fetch('https://api.tranzak.co/api/gateway/v1/payments?limit=30', {
-            headers: { 'X-Api-Key': TRANZAK_TEST_KEY_VERIFIED, 'Accept': 'application/json' }
+            headers: { 'X-Api-Key': envTestKey, 'Accept': 'application/json' }
           });
           if (sbRes.ok) {
             const sbJson = await sbRes.json();
@@ -5058,10 +5141,15 @@ async function startServer() {
         }
       }
       const { data: enrollments } = await dbClient.from('enrollments').select('*, academic_year:academic_years(*), class:classes(*)').eq('student_id', studentId);
-      const { data: feePlans } = await dbClient.from('fee_plans').select('*').eq('school_id', student?.school_id || 'a0ed9087-0554-40ae-ac26-86599a183b16');
+      const targetSchoolId = student?.school_id || auth.user.schoolId || '';
+      const { data: feePlans } = targetSchoolId
+        ? await dbClient.from('fee_plans').select('*').eq('school_id', targetSchoolId)
+        : { data: [] };
       const { data: payments } = await dbClient.from('payments').select('*').eq('student_id', studentId);
       const { data: adHoc } = await dbClient.from('student_ad_hoc_fees').select('*, campaign:ad_hoc_campaigns(*)').eq('student_id', studentId);
-      const { data: years } = await dbClient.from('academic_years').select('*').eq('school_id', student?.school_id || 'a0ed9087-0554-40ae-ac26-86599a183b16');
+      const { data: years } = targetSchoolId
+        ? await dbClient.from('academic_years').select('*').eq('school_id', targetSchoolId)
+        : { data: [] };
       let rpcDebt = null;
       try {
         const { data: d } = await dbClient.rpc('get_student_global_debt', { p_student_id: studentId });
@@ -5096,11 +5184,23 @@ async function startServer() {
       try {
         const { data: st } = await dbClient
           .from('students')
-          .select('id, first_name, last_name, reference_number, wallet_balance_htg, school_id')
+          .select('id, first_name, last_name, reference_number, wallet_balance_htg, school_id, user_id, parent_id')
           .eq('id', studentId)
           .maybeSingle();
         studentRecord = st;
       } catch (e) {}
+
+      if (!auth.user?.isSuperAdmin) {
+        if (!studentRecord) {
+          return res.status(404).json({ success: false, error: 'Élève introuvable.' });
+        }
+        const adminRoles = ['SCHOOL_ADMIN', 'ADMIN', 'DIRECTION', 'PRINCIPAL', 'DIRECTEUR', 'ACCOUNTANT', 'COMPTABLE', 'ECONOME', 'FINANCE'];
+        const isSchoolAdmin = auth.user && adminRoles.includes(auth.user.role) && auth.user.schoolId && studentRecord.school_id === auth.user.schoolId;
+        const isOwner = auth.user && (studentRecord.user_id === auth.user.userId || studentRecord.parent_id === auth.user.userId);
+        if (!isSchoolAdmin && !isOwner) {
+          return res.status(403).json({ success: false, error: 'Accès refusé à ce diagnostic Tranzak.' });
+        }
+      }
 
       // 2. Lire la table Supabase 'transactions' spécifiquement demandée, avec repli sur 'payments'
       let dbTransactions: any[] = [];
@@ -5133,6 +5233,7 @@ async function startServer() {
 
       // 3. Lire les logs de callbacks Webhook reçus par le serveur pour cet élève
       const studentAuditLogs = webhookAuditLogs.filter(log => {
+        if (log.school_id && studentRecord?.school_id && log.school_id !== studentRecord.school_id) return false;
         if (log.student_name === studentId || log.student_name?.includes(studentId)) return true;
         if (studentRecord && log.student_name?.includes(studentRecord.first_name)) return true;
         const matchesDb = dbTransactions.some(tx => 
@@ -5142,17 +5243,18 @@ async function startServer() {
         return matchesDb;
       });
 
-      // 4. Interroger l'API officielle Tranzak Live
+      // 4. Interroger l'API officielle Tranzak Live (uniquement si clé configurée)
       const config = await getTranzakConfigForSchool(schoolId || studentRecord?.school_id || '', 'live');
-      const apiKey = config.apiKey || TRANZAK_LIVE_KEY_VERIFIED;
+      const apiKey = (config.apiKey || '').trim();
 
       let tranzakGatewayRecords: any[] = [];
-      try {
-        const tranzakRes = await fetch('https://api.tranzak.co/api/gateway/v1/payments?limit=30', {
-          headers: { 'X-Api-Key': apiKey, 'Accept': 'application/json' }
-        });
-        if (tranzakRes.ok) {
-          const rJson = await tranzakRes.json();
+      if (apiKey) {
+        try {
+          const tranzakRes = await fetch('https://api.tranzak.co/api/gateway/v1/payments?limit=30', {
+            headers: { 'X-Api-Key': apiKey, 'Accept': 'application/json' }
+          });
+          if (tranzakRes.ok) {
+            const rJson = await tranzakRes.json();
           const allT = Array.isArray(rJson?.data) ? rJson.data : [];
           tranzakGatewayRecords = allT.filter((t: any) => {
             if (t.metadata?.student_id === studentId) return true;
@@ -5167,8 +5269,9 @@ async function startServer() {
             return false;
           });
         }
-      } catch (trErr) {
-        console.warn('[Diagnostics Tranzak Fetch Error]:', trErr);
+        } catch (trErr) {
+          console.warn('[Diagnostics Tranzak Fetch Error]:', trErr);
+        }
       }
 
       // 5. Analyse comparative détaillée et détection des écarts
@@ -5584,8 +5687,8 @@ async function startServer() {
         }
       };
 
-      // Calcul de la signature
-      const webhookSecret = kobaraConfig.webhook_secret || (process.env.KOBARA_WEBHOOK_SECRET || '').trim() || 'sim_whsec_kbr_test_default';
+      // Calcul de la signature (clé éphémère aléatoire uniquement si aucun secret configuré en dry-run)
+      const webhookSecret = kobaraConfig.webhook_secret || (process.env.KOBARA_WEBHOOK_SECRET || '').trim() || crypto.randomBytes(24).toString('hex');
       const calculatedSignature = crypto.createHmac('sha256', webhookSecret).update(JSON.stringify(webhookPayload)).digest('hex');
       const signatureToUse = sign_valid ? calculatedSignature : 'sig_invalid_tampered_hash_00000000';
 
@@ -6077,7 +6180,7 @@ async function startServer() {
           }
         }
 
-        const effectiveWhSec = webhookSecret || (process.env.KOBARA_WEBHOOK_SECRET || '').trim() || 'sim_whsec_kbr_test_default';
+        const effectiveWhSec = webhookSecret || (process.env.KOBARA_WEBHOOK_SECRET || '').trim() || crypto.randomBytes(24).toString('hex');
         const simTxId = `TX-KBR-DIAG-${Date.now().toString().slice(-6)}`;
         const simOrderId = `ORD-KBR-DIAG-${Date.now().toString().slice(-6)}`;
 
@@ -6248,7 +6351,7 @@ async function startServer() {
           }
         }
 
-        const effectiveWhSec = webhookSecret || 'whsec_b87caead9c17eec19ff312a7ea52a706648cfa17a355acc0c3d2de237a544ed1';
+        const effectiveWhSec = webhookSecret || (process.env.TRANZAK_WEBHOOK_SECRET || '').trim() || crypto.randomBytes(24).toString('hex');
         const simTxId = `TX-TRZ-DIAG-${Date.now().toString().slice(-6)}`;
         const simOrderId = `ORD-TRZ-DIAG-${Date.now().toString().slice(-6)}`;
 
@@ -6447,8 +6550,12 @@ async function startServer() {
   // API Route for testing SMTP settings
   app.post('/api/test-smtp', async (req, res) => {
     const auth = await authenticateRequest(req);
-    if (!auth.authorized) {
+    if (!auth.authorized || !auth.user) {
       return res.status(auth.status).json({ error: auth.error });
+    }
+    const allowedSmtpRoles = ['SCHOOL_ADMIN', 'ADMIN', 'DIRECTION', 'PRINCIPAL', 'DIRECTEUR'];
+    if (!auth.user.isSuperAdmin && !allowedSmtpRoles.includes(auth.user.role)) {
+      return res.status(403).json({ error: 'Accès refusé : réservé aux administrateurs.' });
     }
 
     const { smtp_host, smtp_port, smtp_user, smtp_pass, email_from_address, email_from_name } = req.body;
@@ -6916,10 +7023,10 @@ async function startServer() {
       res.json({
         success: true,
         config: {
-          displayEmail: 'jackito46@gmail.com',
-          whatsappNumber: '50936045639',
-          whatsappDisplay: '+509 3604-5639',
-          secondaryPhoneDisplay: '3350-8416',
+          displayEmail: process.env.DEMO_PUBLIC_EMAIL || 'contact@edunova-pro.tech',
+          whatsappNumber: process.env.DEMO_WHATSAPP_NUMBER || '',
+          whatsappDisplay: process.env.DEMO_WHATSAPP_DISPLAY || '',
+          secondaryPhoneDisplay: '',
           smtpReady: false,
           whatsappAutoReady: false
         }
@@ -7320,13 +7427,21 @@ async function startServer() {
     return { text: fallbackText, source: 'FALLBACK', model: 'Moteur Local 0-Crédit', latencyMs };
   }
 
-  // Endpoints IA avec retour enrichi et télémétrie en temps réel
-  app.get('/api/gemini/stats', (req, res) => {
+  // Endpoints IA avec retour enrichi et télémétrie en temps réel (réservés Super Admin)
+  app.get('/api/gemini/stats', async (req, res) => {
+    const auth = await authorizeSuperAdmin(req);
+    if (!auth.authorized) {
+      return res.status(auth.status).json({ success: false, error: auth.error });
+    }
     res.json(getAiTelemetryStats());
   });
 
   // Endpoints d'Audit Réel des Crédits IA (100% réel, zéro données virtuelles)
-  app.get('/api/ai/audit-logs', (req, res) => {
+  app.get('/api/ai/audit-logs', async (req, res) => {
+    const auth = await authorizeSuperAdmin(req);
+    if (!auth.authorized) {
+      return res.status(auth.status).json({ success: false, error: auth.error });
+    }
     checkAndResetDailyAiQuota();
     res.json({
       success: true,
@@ -7338,7 +7453,11 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/ai/audit-logs', (req, res) => {
+  app.delete('/api/ai/audit-logs', async (req, res) => {
+    const auth = await authorizeSuperAdmin(req);
+    if (!auth.authorized) {
+      return res.status(auth.status).json({ success: false, error: auth.error });
+    }
     aiTelemetryState.recentCalls = [];
     res.json({ success: true, message: "Journal d'audit IA réinitialisé sur le serveur." });
   });
@@ -7422,10 +7541,20 @@ async function startServer() {
   });
 
   app.post('/api/push/subscribe', async (req, res) => {
+    const auth = await authenticateRequest(req);
+    if (!auth.authorized || !auth.user) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+
     const { subscription, userId, schoolId } = req.body;
+    const effectiveUserId = auth.user.isSuperAdmin && userId ? userId : auth.user.userId;
+    const effectiveSchoolId = auth.user.isSuperAdmin ? (schoolId || auth.user.schoolId) : auth.user.schoolId;
     
-    if (!subscription || !subscription.endpoint || !userId || !schoolId) {
+    if (!subscription || !subscription.endpoint || !effectiveUserId || !effectiveSchoolId) {
       return res.status(400).json({ error: 'Subscription, userId, and schoolId are required' });
+    }
+    if (!auth.user.isSuperAdmin && schoolId && schoolId !== auth.user.schoolId) {
+      return res.status(403).json({ error: 'Accès refusé pour cet établissement.' });
     }
 
     try {
@@ -7442,11 +7571,11 @@ async function startServer() {
         return res.json({ success: true, message: 'Already subscribed' });
       }
 
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('push_subscriptions')
         .insert({
-          user_id: userId,
-          school_id: schoolId,
+          user_id: effectiveUserId,
+          school_id: effectiveSchoolId,
           endpoint: subscription.endpoint,
           p256dh: subscription.keys.p256dh,
           auth: subscription.keys.auth
@@ -8035,8 +8164,13 @@ async function startServer() {
         return res.status(500).json({ success: false, error: 'Client Supabase serveur non disponible' });
       }
 
-      // 1. Assurer que le bucket database_backups est public et accessible
-      await supabase.rpc('exec_ddl', { ddl_query: "UPDATE storage.buckets SET public = true WHERE id = 'database_backups';" });
+      // 1. Conserver database_backups STRICTEMENT PRIVÉ et utiliser un bucket public dédié 'school_logos'
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const logosBucket = 'school_logos';
+      try {
+        await supabase.storage.createBucket(logosBucket, { public: true });
+      } catch (_bErr) {}
+      await supabase.rpc('exec_ddl', { ddl_query: "UPDATE storage.buckets SET public = false WHERE id = 'database_backups';" });
       await supabase.rpc('exec_ddl', { ddl_query: "ALTER TABLE public.school_campuses ADD COLUMN IF NOT EXISTS logo_url TEXT;" });
 
       const { data: schools } = await supabase.rpc('exec_sql', { sql_query: "SELECT id, name, logo_url FROM schools;" });
@@ -8045,24 +8179,24 @@ async function startServer() {
 
       if (Array.isArray(schools)) {
         for (const s of schools) {
+          if (!s?.id || !uuidRegex.test(String(s.id))) continue;
           if (s.logo_url && typeof s.logo_url === 'string' && s.logo_url.startsWith('data:image/')) {
             const matches = s.logo_url.match(/^data:([A-Za-z-+\\/]+);base64,(.+)$/);
             if (matches) {
               const mime = matches[1];
               const ext = mime.includes('webp') ? 'webp' : mime.includes('png') ? 'png' : mime.includes('jpeg') ? 'jpg' : 'png';
               const buffer = Buffer.from(matches[2], 'base64');
-              const filePath = `school_logos/${s.id}.${ext}`;
+              const filePath = `${s.id}.${ext}`;
 
-              const { error: uploadErr } = await supabase.storage.from('database_backups').upload(filePath, buffer, {
+              const { error: uploadErr } = await supabase.storage.from(logosBucket).upload(filePath, buffer, {
                 contentType: mime,
                 upsert: true
               });
 
               if (!uploadErr) {
-                const { data: pub } = supabase.storage.from('database_backups').getPublicUrl(filePath);
+                const { data: pub } = supabase.storage.from(logosBucket).getPublicUrl(filePath);
                 const publicUrl = pub.publicUrl;
-                const escapedUrl = publicUrl.replace(/'/g, "''");
-                await supabase.rpc('exec_ddl', { ddl_query: `UPDATE schools SET logo_url = '${escapedUrl}' WHERE id = '${s.id}';` });
+                await supabase.from('schools').update({ logo_url: publicUrl }).eq('id', s.id);
                 migratedSchools++;
                 totalBytesSaved += (s.logo_url.length - publicUrl.length);
               }
@@ -8077,24 +8211,24 @@ async function startServer() {
         const { data: campuses } = await supabase.rpc('exec_sql', { sql_query: "SELECT id, school_id, name, logo_url FROM school_campuses;" });
         if (Array.isArray(campuses)) {
           for (const c of campuses) {
+            if (!c?.id || !uuidRegex.test(String(c.id))) continue;
             if (c.logo_url && typeof c.logo_url === 'string' && c.logo_url.startsWith('data:image/')) {
               const matches = c.logo_url.match(/^data:([A-Za-z-+\\/]+);base64,(.+)$/);
               if (matches) {
                 const mime = matches[1];
                 const ext = mime.includes('webp') ? 'webp' : mime.includes('png') ? 'png' : mime.includes('jpeg') ? 'jpg' : 'png';
                 const buffer = Buffer.from(matches[2], 'base64');
-                const filePath = `school_logos/campus_${c.id}.${ext}`;
+                const filePath = `campus_${c.id}.${ext}`;
 
-                const { error: uploadErr } = await supabase.storage.from('database_backups').upload(filePath, buffer, {
+                const { error: uploadErr } = await supabase.storage.from(logosBucket).upload(filePath, buffer, {
                   contentType: mime,
                   upsert: true
                 });
 
                 if (!uploadErr) {
-                  const { data: pub } = supabase.storage.from('database_backups').getPublicUrl(filePath);
+                  const { data: pub } = supabase.storage.from(logosBucket).getPublicUrl(filePath);
                   const publicUrl = pub.publicUrl;
-                  const escapedUrl = publicUrl.replace(/'/g, "''");
-                  await supabase.rpc('exec_ddl', { ddl_query: `UPDATE school_campuses SET logo_url = '${escapedUrl}' WHERE id = '${c.id}';` });
+                  await supabase.from('school_campuses').update({ logo_url: publicUrl }).eq('id', c.id);
                   migratedCampuses++;
                   totalBytesSaved += (c.logo_url.length - publicUrl.length);
                 }
