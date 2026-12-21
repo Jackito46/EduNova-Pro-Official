@@ -198,6 +198,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     collectedDivers: 0,
     collectedDiversHTG: 0,
     collectedDiversUSD: 0,
+    collectedCampaigns: 0,
+    collectedCampaignsHTG: 0,
+    collectedCampaignsUSD: 0,
+    campaignNames: [] as string[],
     payroll: 0,
     expenses: 0,
     preInscriptions: 0,
@@ -219,9 +223,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [revenueBreakdown, setRevenueBreakdown] = useState<{
     inscription: any[];
     scolarite: any[];
+    campaigns: any[];
     divers: any[];
-  }>({ inscription: [], scolarite: [], divers: [] });
-  const [activeRevenueModal, setActiveRevenueModal] = useState<'inscription' | 'scolarite' | 'divers' | null>(null);
+  }>({ inscription: [], scolarite: [], campaigns: [], divers: [] });
+  const [activeRevenueModal, setActiveRevenueModal] = useState<'inscription' | 'scolarite' | 'campaigns' | 'divers' | null>(null);
   const [isReconductionModalOpen, setIsReconductionModalOpen] = useState(false);
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -1153,7 +1158,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       // Étape 2 : Lancement PARALLÈLE des requêtes de données massives (strictement isolées par année académique)
       let studentsQuery = supabase.from('students').select('id, reference_number, first_name, last_name, gender, status, class_id, campus_id, discount_amount, discount_label, created_at').eq('school_id', user.school_id);
-      let paymentsQuery = supabase.from('payments').select('*').eq('school_id', user.school_id);
+      let paymentsQuery = supabase.from('payments').select('*, campaign:ad_hoc_campaigns(id, name)').eq('school_id', user.school_id);
       paymentsQuery = yearScope.allowUntaggedLegacy
         ? paymentsQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
         : paymentsQuery.eq('academic_year_id', activeYear.id);
@@ -1627,6 +1632,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       let collectedDivers = 0;
       let collectedDiversHTG = 0;
       let collectedDiversUSD = 0;
+      let collectedCampaigns = 0;
+      let collectedCampaignsHTG = 0;
+      let collectedCampaignsUSD = 0;
+      const campaignNamesSet = new Set<string>();
 
       const classNamesById = new Map<string, string>(
         (classesRes.data || []).map((c: any) => [c.id, c.name || 'Classe'])
@@ -1634,9 +1643,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       const studentsByIdForBreakdown = new Map<string, any>(
         (studentsRes.data || []).map((s: any) => [s.id, s])
       );
-      const revenueBuckets: { inscription: any[]; scolarite: any[]; divers: any[] } = {
+      const revenueBuckets: { inscription: any[]; scolarite: any[]; campaigns: any[]; divers: any[] } = {
         inscription: [],
         scolarite: [],
+        campaigns: [],
         divers: [],
       };
 
@@ -1652,18 +1662,45 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           }
         }
         
-        const isInscription = p.fee_type === 'INSCRIPTION' || 
-                              p.nature === 'INSCRIPTION' || 
-                              p.nature === 'Inscription' || 
-                              p.nature?.toLowerCase().includes("inscription") ||
-                              p.nature === "Frais d'inscription";
+        const campaignObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+        const rawFeeType = String(p.fee_type || '').toUpperCase();
+        const rawNatureLower = String(p.nature || p.type || '').toLowerCase();
+
+        const isCampaign = Boolean(
+          p.ad_hoc_campaign_id ||
+          campaignObj?.name ||
+          rawFeeType === 'AD_HOC' ||
+          rawFeeType === 'CAMPAGNE' ||
+          rawFeeType === 'CAMPAIGN' ||
+          rawNatureLower.includes('campagne')
+        );
+
+        const isInscription = !isCampaign && (
+          p.fee_type === 'INSCRIPTION' ||
+          p.nature === 'INSCRIPTION' ||
+          p.nature === 'Inscription' ||
+          rawNatureLower.includes('inscription') ||
+          p.nature === "Frais d'inscription"
+        );
                               
-        const isDivers = p.fee_type === 'DIVERS' || 
-                         p.nature === 'DIVERS' || 
-                         p.nature === 'Divers' || 
-                         p.nature?.toLowerCase().includes("divers") ||
-                         p.nature === "Frais Divers" || 
-                         p.nature === "Fournitures";
+        const isDivers = !isCampaign && (
+          p.fee_type === 'DIVERS' ||
+          p.nature === 'DIVERS' ||
+          p.nature === 'Divers' ||
+          rawNatureLower.includes('divers') ||
+          p.nature === 'Frais Divers' ||
+          p.nature === 'Fournitures'
+        );
+
+        const campaignDisplayName = campaignObj?.name
+          ? String(campaignObj.name).trim()
+          : (p.nature && rawNatureLower.includes('campagne')
+              ? String(p.nature).replace(/^campagne\s*:\s*/i, '').trim()
+              : '');
+
+        if (isCampaign && campaignDisplayName) {
+          campaignNamesSet.add(campaignDisplayName);
+        }
 
         const st = p.student_id ? studentsByIdForBreakdown.get(p.student_id) : null;
         const resolvedClassId = (p.student_id && studentActiveClassMap.get(p.student_id)) || st?.class_id || p.class_id || null;
@@ -1671,6 +1708,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         const planHasMiscFee = Boolean(
           classPlan && (Number(classPlan.misc_fee_htg || 0) > 0 || Number(classPlan.misc_fee_usd || 0) > 0)
         );
+        const resolvedNature = isCampaign
+          ? (campaignDisplayName ? `Campagne : ${campaignDisplayName}` : 'Frais de Campagne')
+          : (p.nature || p.type || p.fee_type || 'Paiement');
+
         const detailItem = {
           id: p.id,
           ref: p.id ? `RCP-${String(p.id).slice(0, 8).toUpperCase()}` : '',
@@ -1678,11 +1719,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève inconnu',
           referenceNumber: st?.reference_number || '',
           className: (resolvedClassId && classNamesById.get(resolvedClassId)) || 'Non assignée',
-          nature: p.nature || p.type || p.fee_type || 'Paiement',
-          feeType: p.fee_type || '',
-          isCampaign: Boolean(p.ad_hoc_campaign_id),
+          nature: resolvedNature,
+          feeType: isCampaign ? 'CAMPAGNE' : (p.fee_type || ''),
+          isCampaign,
           isSupply: false,
-          isOutOfPlan: Boolean(isDivers && !p.ad_hoc_campaign_id && !planHasMiscFee),
+          isOutOfPlan: Boolean(isDivers && !planHasMiscFee),
           amountHTG: amt,
           rawAmount: rawAmt,
           currency: pCurrency,
@@ -1690,7 +1731,12 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           createdAt: p.created_at || null,
         };
 
-        if (isInscription) {
+        if (isCampaign) {
+          collectedCampaigns += amt;
+          if (pCurrency === 'HTG') collectedCampaignsHTG += rawAmt;
+          if (pCurrency === 'USD') collectedCampaignsUSD += rawAmt;
+          revenueBuckets.campaigns.push(detailItem);
+        } else if (isInscription) {
           collectedInscription += amt;
           if (pCurrency === 'HTG') collectedInscriptionHTG += rawAmt;
           if (pCurrency === 'USD') collectedInscriptionUSD += rawAmt;
@@ -1758,6 +1804,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       const sortByRecent = (a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
       revenueBuckets.inscription.sort(sortByRecent);
       revenueBuckets.scolarite.sort(sortByRecent);
+      revenueBuckets.campaigns.sort(sortByRecent);
       revenueBuckets.divers.sort(sortByRecent);
       setRevenueBreakdown(revenueBuckets);
       
@@ -1923,6 +1970,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         collectedDivers,
         collectedDiversHTG,
         collectedDiversUSD,
+        collectedCampaigns,
+        collectedCampaignsHTG,
+        collectedCampaignsUSD,
+        campaignNames: Array.from(campaignNamesSet),
         payroll: totalPayroll,
         expenses: totalExpenses,
         preInscriptions: preInscriptionsCount,
@@ -3226,10 +3277,17 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     style={{ width: `${Math.min(100, (stats.collectedScolarite / stats.collected) * 100)}%` }} 
                     title="Scolarité"
                   />
+                  {(stats.collectedCampaigns || 0) > 0 && (
+                    <div 
+                      className="bg-violet-500 h-full transition-all duration-500" 
+                      style={{ width: `${Math.min(100, ((stats.collectedCampaigns || 0) / stats.collected) * 100)}%` }} 
+                      title={stats.campaignNames?.length === 1 ? `Campagne: ${stats.campaignNames[0]}` : 'Campagnes'}
+                    />
+                  )}
                   <div 
                     className="bg-amber-500 h-full transition-all duration-500" 
                     style={{ width: `${Math.min(100, ((stats.collectedDivers + stats.collectedSupplies) / stats.collected) * 100)}%` }} 
-                    title="Fournitures & Divers"
+                    title="Frais Divers & Fournitures"
                   />
                 </div>
               )}
@@ -3275,33 +3333,61 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </div>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => (stats.collectedDivers + stats.collectedSupplies) > 0 && setActiveRevenueModal('divers')}
-                  className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'hover:bg-amber-50/90 cursor-pointer group/rev' : 'cursor-default'}`}
-                  title={(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'Cliquer pour identifier élève, classe et origine' : undefined}
-                >
-                  <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
-                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                    <span className={`text-[10.5px] sm:text-xs min-[1920px]:text-sm ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'group-hover/rev:text-amber-700 group-hover/rev:underline' : ''}`}>
-                      {stats.collectedSupplies > 0 && stats.collectedDivers > 0
-                        ? 'Fournitures & Div. :'
-                        : stats.collectedDivers > 0
-                        ? 'Frais Divers :'
-                        : 'Fournitures :'}
-                    </span>
-                  </div>
-                  <div className="text-right flex items-baseline gap-1 justify-end min-w-0">
-                    <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">
-                      {(stats.collectedDivers + stats.collectedSupplies).toLocaleString()} G
-                    </span>
-                    {(stats.collectedDiversUSD > 0 || stats.collectedSuppliesUSD > 0) && (
-                      <span className="text-[8.5px] sm:text-[9px] min-[1920px]:text-xs text-slate-400 font-mono whitespace-nowrap">
-                        (${stats.collectedDiversUSD + stats.collectedSuppliesUSD})
+                {(stats.collectedCampaigns || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveRevenueModal('campaigns')}
+                    className="flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left hover:bg-violet-50/90 cursor-pointer group/camp min-w-0"
+                    title={stats.campaignNames?.length === 1 ? `Campagne : ${stats.campaignNames[0]} — Cliquer pour voir le détail` : 'Cliquer pour voir le détail des campagnes'}
+                  >
+                    <div className="flex items-center gap-1.5 text-slate-500 font-medium min-w-0 flex-1">
+                      <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0"></span>
+                      <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm truncate group-hover/camp:text-violet-700 group-hover/camp:underline">
+                        {stats.campaignNames?.length === 1 ? `${stats.campaignNames[0]} :` : 'Campagnes :'}
                       </span>
-                    )}
-                  </div>
-                </button>
+                    </div>
+                    <div className="text-right flex items-baseline gap-1 justify-end shrink-0">
+                      <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">
+                        {(stats.collectedCampaigns || 0).toLocaleString()} G
+                      </span>
+                      {(stats.collectedCampaignsUSD || 0) > 0 && (
+                        <span className="text-[8.5px] sm:text-[9px] min-[1920px]:text-xs text-slate-400 font-mono whitespace-nowrap">
+                          (${stats.collectedCampaignsUSD})
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                )}
+
+                {((stats.collectedDivers + stats.collectedSupplies) > 0 || (stats.collectedCampaigns || 0) === 0) && (
+                  <button
+                    type="button"
+                    onClick={() => (stats.collectedDivers + stats.collectedSupplies) > 0 && setActiveRevenueModal('divers')}
+                    className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'hover:bg-amber-50/90 cursor-pointer group/rev' : 'cursor-default'}`}
+                    title={(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'Cliquer pour identifier élève, classe et origine' : undefined}
+                  >
+                    <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
+                      <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+                      <span className={`text-[10.5px] sm:text-xs min-[1920px]:text-sm ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'group-hover/rev:text-amber-700 group-hover/rev:underline' : ''}`}>
+                        {stats.collectedSupplies > 0 && stats.collectedDivers > 0
+                          ? 'Fournitures & Div. :'
+                          : stats.collectedDivers > 0
+                          ? 'Frais Divers :'
+                          : 'Fournitures :'}
+                      </span>
+                    </div>
+                    <div className="text-right flex items-baseline gap-1 justify-end min-w-0">
+                      <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">
+                        {(stats.collectedDivers + stats.collectedSupplies).toLocaleString()} G
+                      </span>
+                      {(stats.collectedDiversUSD > 0 || stats.collectedSuppliesUSD > 0) && (
+                        <span className="text-[8.5px] sm:text-[9px] min-[1920px]:text-xs text-slate-400 font-mono whitespace-nowrap">
+                          (${stats.collectedDiversUSD + stats.collectedSuppliesUSD})
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -3318,6 +3404,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 title: 'Détail — Scolarité',
                 total: stats.collectedScolarite,
                 badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
+              },
+              campaigns: {
+                title: stats.campaignNames?.length === 1
+                  ? `Détail — Campagne : ${stats.campaignNames[0]}`
+                  : 'Détail — Campagnes & Cotisations',
+                total: stats.collectedCampaigns || 0,
+                badgeClass: 'bg-violet-50 text-violet-700 border-violet-200/80',
               },
               divers: {
                 title: 'Détail — Frais Divers & Fournitures',

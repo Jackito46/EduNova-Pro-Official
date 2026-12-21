@@ -124,7 +124,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [totalCollectedTuition, setTotalCollectedTuition] = useState(0);
   const [totalCollectedTuitionHTG, setTotalCollectedTuitionHTG] = useState(0);
   const [totalCollectedTuitionUSD, setTotalCollectedTuitionUSD] = useState(0);
-  const [tuitionSubBreakdown, setTuitionSubBreakdown] = useState({ inscription: 0, scolarite: 0, divers: 0 });
+  const [tuitionSubBreakdown, setTuitionSubBreakdown] = useState({ inscription: 0, scolarite: 0, campaigns: 0, divers: 0 });
   const [totalCollectedSupplies, setTotalCollectedSupplies] = useState(0);
   const [totalCollectedSuppliesHTG, setTotalCollectedSuppliesHTG] = useState(0);
   const [totalCollectedSuppliesUSD, setTotalCollectedSuppliesUSD] = useState(0);
@@ -591,12 +591,18 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         
         let subInsc = 0;
         let subScol = 0;
+        let subCamp = 0;
         let subDiv = 0;
         validPayments.forEach(p => {
           const amtEq = Number(p.amount_htg_equivalent) || (p.currency === 'USD' ? Number(p.amount || 0) * currentFxRate : Number(p.amount || 0));
-          const isInsc = p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === 'Inscription' || p.nature?.toLowerCase().includes('inscription') || p.nature === "Frais d'inscription";
-          const isDiv = p.fee_type === 'DIVERS' || p.nature === 'DIVERS' || p.nature === 'Divers' || p.nature?.toLowerCase().includes('divers') || p.nature === 'Frais Divers' || p.nature === 'Fournitures';
-          if (isInsc) subInsc += amtEq;
+          const campObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+          const ftUpper = String(p.fee_type || '').toUpperCase();
+          const natLower = String(p.nature || p.type || '').toLowerCase();
+          const isCamp = Boolean(p.ad_hoc_campaign_id || campObj?.name || ftUpper === 'AD_HOC' || ftUpper === 'CAMPAGNE' || ftUpper === 'CAMPAIGN' || natLower.includes('campagne'));
+          const isInsc = !isCamp && (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === 'Inscription' || natLower.includes('inscription') || p.nature === "Frais d'inscription");
+          const isDiv = !isCamp && (p.fee_type === 'DIVERS' || p.nature === 'DIVERS' || p.nature === 'Divers' || natLower.includes('divers') || p.nature === 'Frais Divers' || p.nature === 'Fournitures');
+          if (isCamp) subCamp += amtEq;
+          else if (isInsc) subInsc += amtEq;
           else if (isDiv) subDiv += amtEq;
           else subScol += amtEq;
         });
@@ -604,7 +610,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         setTotalCollectedTuition(tuitionTotal);
         setTotalCollectedTuitionHTG(tuitionTotalHTG);
         setTotalCollectedTuitionUSD(tuitionTotalUSD);
-        setTuitionSubBreakdown({ inscription: subInsc, scolarite: subScol, divers: subDiv });
+        setTuitionSubBreakdown({ inscription: subInsc, scolarite: subScol, campaigns: subCamp, divers: subDiv });
         
         todayTotal += todayValidPayments.reduce((acc, p) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0);
         todayTotalHTG += todayValidPayments.filter(p => !p.currency || p.currency === 'HTG').reduce((acc, p) => acc + Number(p.amount || 0), 0);
@@ -1598,9 +1604,9 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               )}
 
-              {!loading && totalCollectedTuition > 0 && (tuitionSubBreakdown.inscription > 0 || tuitionSubBreakdown.divers > 0) && (
-                <p className="mt-1.5 pt-1.5 border-t border-slate-100/80 text-[10px] font-medium text-slate-500 tabular-nums truncate" title={`Inscription: ${tuitionSubBreakdown.inscription.toLocaleString()} G • Scolarité: ${tuitionSubBreakdown.scolarite.toLocaleString()} G • Frais Divers: ${tuitionSubBreakdown.divers.toLocaleString()} G`}>
-                  Insc. {tuitionSubBreakdown.inscription.toLocaleString()} · Scol. {tuitionSubBreakdown.scolarite.toLocaleString()}{tuitionSubBreakdown.divers > 0 ? ` · Div. ${tuitionSubBreakdown.divers.toLocaleString()}` : ''}
+              {!loading && totalCollectedTuition > 0 && (tuitionSubBreakdown.inscription > 0 || tuitionSubBreakdown.campaigns > 0 || tuitionSubBreakdown.divers > 0) && (
+                <p className="mt-1.5 pt-1.5 border-t border-slate-100/80 text-[10px] font-medium text-slate-500 tabular-nums truncate" title={`Inscription: ${tuitionSubBreakdown.inscription.toLocaleString()} G • Scolarité: ${tuitionSubBreakdown.scolarite.toLocaleString()} G${tuitionSubBreakdown.campaigns > 0 ? ` • Campagnes: ${tuitionSubBreakdown.campaigns.toLocaleString()} G` : ''}${tuitionSubBreakdown.divers > 0 ? ` • Frais Divers: ${tuitionSubBreakdown.divers.toLocaleString()} G` : ''}`}>
+                  Insc. {tuitionSubBreakdown.inscription.toLocaleString()} · Scol. {tuitionSubBreakdown.scolarite.toLocaleString()}{tuitionSubBreakdown.campaigns > 0 ? ` · Camp. ${tuitionSubBreakdown.campaigns.toLocaleString()}` : ''}{tuitionSubBreakdown.divers > 0 ? ` · Div. ${tuitionSubBreakdown.divers.toLocaleString()}` : ''}
                 </p>
               )}
             </div>

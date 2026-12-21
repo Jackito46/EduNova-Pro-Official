@@ -1581,7 +1581,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                     </div>
                   </div>
                   <p className="text-3xl font-black text-amber-700 font-mono tracking-tight">
-                    -{financeStats.totalReductions.toLocaleString('fr-FR')} <span className="text-xs font-black text-amber-600">HTG</span>
+                    {financeStats.totalReductions > 0 ? '-' : ''}{financeStats.totalReductions.toLocaleString('fr-FR')} <span className="text-xs font-black text-amber-600">HTG</span>
                   </p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-500">
