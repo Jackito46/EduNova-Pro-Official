@@ -1604,11 +1604,37 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               )}
 
-              {!loading && totalCollectedTuition > 0 && (tuitionSubBreakdown.inscription > 0 || tuitionSubBreakdown.campaigns > 0 || tuitionSubBreakdown.divers > 0) && (
-                <p className="mt-1.5 pt-1.5 border-t border-slate-100/80 text-[10px] font-medium text-slate-500 tabular-nums truncate" title={`Inscription: ${tuitionSubBreakdown.inscription.toLocaleString()} G • Scolarité: ${tuitionSubBreakdown.scolarite.toLocaleString()} G${tuitionSubBreakdown.campaigns > 0 ? ` • Campagnes: ${tuitionSubBreakdown.campaigns.toLocaleString()} G` : ''}${tuitionSubBreakdown.divers > 0 ? ` • Frais Divers: ${tuitionSubBreakdown.divers.toLocaleString()} G` : ''}`}>
-                  Insc. {tuitionSubBreakdown.inscription.toLocaleString()} · Scol. {tuitionSubBreakdown.scolarite.toLocaleString()}{tuitionSubBreakdown.campaigns > 0 ? ` · Camp. ${tuitionSubBreakdown.campaigns.toLocaleString()}` : ''}{tuitionSubBreakdown.divers > 0 ? ` · Div. ${tuitionSubBreakdown.divers.toLocaleString()}` : ''}
-                </p>
-              )}
+              {!loading && totalCollectedTuition > 0 && (tuitionSubBreakdown.inscription > 0 || tuitionSubBreakdown.campaigns > 0 || tuitionSubBreakdown.divers > 0) && (() => {
+                const tuitionLabelLower = String(terminology.tuition || 'Scolarité').toLowerCase();
+                const shortTuition = tuitionLabelLower.includes('académ') ? 'Acad.' : tuitionLabelLower.includes('scolar') ? 'Scol.' : terminology.tuition;
+                return (
+                  <div
+                    className="mt-1.5 pt-1.5 border-t border-slate-100/80 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-medium text-slate-500 tabular-nums"
+                    title={`Inscription: ${tuitionSubBreakdown.inscription.toLocaleString()} G • ${terminology.tuition}: ${tuitionSubBreakdown.scolarite.toLocaleString()} G${tuitionSubBreakdown.campaigns > 0 ? ` • Campagnes: ${tuitionSubBreakdown.campaigns.toLocaleString()} G` : ''}${tuitionSubBreakdown.divers > 0 ? ` • Frais Divers: ${tuitionSubBreakdown.divers.toLocaleString()} G` : ''}`}
+                  >
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      Insc. <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.inscription.toLocaleString()}</strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+                      {shortTuition} <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.scolarite.toLocaleString()}</strong>
+                    </span>
+                    {tuitionSubBreakdown.campaigns > 0 && (
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0" />
+                        Camp. <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.campaigns.toLocaleString()}</strong>
+                      </span>
+                    )}
+                    {tuitionSubBreakdown.divers > 0 && (
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                        Div. <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.divers.toLocaleString()}</strong>
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

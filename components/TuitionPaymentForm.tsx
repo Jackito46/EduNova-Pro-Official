@@ -410,10 +410,13 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
 
     if (selectedStudent?.adHocCampaigns && Array.isArray(selectedStudent.adHocCampaigns)) {
       selectedStudent.adHocCampaigns.forEach((c: any) => {
+        const campCurrency = c.currency || 'HTG';
         opts.push({
           value: `ADHOC_${c.id}`,
           label: `Campagne : ${c.name}`,
-          badge: `${c.amount?.toLocaleString() || 0} HTG`,
+          badge: campCurrency === 'USD'
+            ? `$${c.amount?.toLocaleString() || 0} USD`
+            : `${c.amount?.toLocaleString() || 0} ${campCurrency}`,
           icon: Sparkles
         });
       });
@@ -2589,17 +2592,23 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         const adHocCampaignId = isAdHoc ? feeType.replace('ADHOC_', '') : null;
         const adHocCampaign = isAdHoc ? selectedStudent.adHocCampaigns?.find((c: any) => c.id === adHocCampaignId) : null;
         
+        const isMiscMandatoryInPlan = Boolean(
+          selectedStudent?.plan?.is_misc_mandatory &&
+          ((selectedStudent?.miscDue || 0) > 0 || (selectedStudent?.miscUSD || 0) > 0)
+        );
+        const miscLabel = isMiscMandatoryInPlan ? 'Frais Divers Obligatoires' : 'Frais Divers';
+
         const mappedType = isAdHoc 
           ? (adHocCampaign ? `Campagne: ${adHocCampaign.name}` : 'Frais de Campagne')
           : feeType === 'SCOLARITE' ? terminology.tuition 
           : feeType === 'INSCRIPTION' ? (selectedStudent.isReenrollment ? 'Frais de Réinscription' : "Frais d'Inscription")
           : feeType === 'CREDIT_PORTEFEUILLE' ? `Recharge Portefeuille ${terminology.student || 'Élève'}`
-          : 'Frais Divers Obligatoires';
+          : miscLabel;
 
         const isMiscUSD = feeType === 'DIVERS' && (selectedStudent?.miscUSD || 0) > 0;
         const isAdHocUSD = isAdHoc && adHocCampaign?.currency === 'USD';
         const descriptionNote = isMiscUSD 
-          ? `Frais Divers Obligatoires (Barème: $${selectedStudent.miscUSD} USD @${currentExchangeRate} HTG)`
+          ? `${miscLabel} (Barème: $${selectedStudent.miscUSD} USD @${currentExchangeRate} HTG)`
           : isAdHocUSD
           ? `Campagne: ${adHocCampaign.name} (Barème: $${adHocCampaign.amount} USD @${currentExchangeRate} HTG)`
           : mappedType;

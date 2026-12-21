@@ -25,6 +25,7 @@ import { ClassSelectorPill } from './ClassSelectorPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
 import { getAcademicYearScope, getStudentYearDiscount, emitFinanceDataUpdated, sortAcademicYearsChronologically } from '../utils/academicYearScope';
 import { canSuperviseAllCampuses, isValidCampusUuid } from '../utils/campusScope';
+import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
 
 interface ReportsViewProps {
   user: UserProfile;
@@ -302,7 +303,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
         ? getAcademicYearScope(allYears, reductionTargetYearObj)
         : { isInitialOrSoleYear: false, allowUntaggedLegacy: false };
 
-      const [{ data: enrollmentsData }, { data: schoolSettingsData }] = await Promise.all([
+      const [{ data: enrollmentsData }, { data: schoolSettingsData }, { data: rateData }] = await Promise.all([
         supabase
           .from('enrollments')
           .select('student_id, academic_year_id, class_id, tuition_discount')
@@ -312,7 +313,16 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
           .select('global_settings')
           .eq('id', user.school_id)
           .maybeSingle(),
+        supabase
+          .from('exchange_rates')
+          .select('rate_usd_to_htg, rate')
+          .eq('school_id', user.school_id)
+          .order('created_at', { ascending: false })
+          .limit(1),
       ]);
+      const fallbackSchoolExchangeRate = Number(
+        (rateData as any)?.[0]?.rate_usd_to_htg || (rateData as any)?.[0]?.rate || 132.5
+      );
 
       let studentsQuery = supabase
         .from('students')
@@ -396,7 +406,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
       let allTransactions: any[] = [];
 
       (paymentsData || []).forEach(p => {
-        if (p.status === 'ANNULE' || p.moncash_status === 'PENDING' || (p.payment_method && (p.payment_method.includes('EN ATTENTE') || p.payment_method.includes('REJETÉ')))) return;
+        if (!isPaymentCompleted(p) || isWalletDeposit(p)) return;
         
         if (targetFilterYearObj && filterYearScope) {
           const matchesYear = p.academic_year_id === targetFilterYearObj.id || (filterYearScope.allowUntaggedLegacy && !p.academic_year_id);
@@ -407,16 +417,33 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
         const pDateStr = getLocalDayString(new Date(p.created_at));
         if (pDateStr < startDate || pDateStr > endDate) return;
 
+        const campaignObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+        const rawFeeType = String(p.fee_type || '').toUpperCase();
+        const rawNatureLower = String(p.nature || p.type || '').toLowerCase();
+        const isCampaign = Boolean(
+          p.ad_hoc_campaign_id ||
+          campaignObj?.name ||
+          rawFeeType === 'AD_HOC' ||
+          rawFeeType === 'CAMPAGNE' ||
+          rawFeeType === 'CAMPAIGN' ||
+          rawNatureLower.includes('campagne')
+        );
+
         let resolvedType = p.type || terminology.tuition;
-        if (p.campaign?.name) {
-          resolvedType = `Campagne: ${p.campaign.name}`;
-        } else if (p.ad_hoc_campaign_id) {
-          resolvedType = 'Frais de Campagne';
-        } else if (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === 'Inscription' || p.nature === "Frais d'inscription" || p.type?.toLowerCase().includes('inscription')) {
+        if (isCampaign) {
+          const campaignName = campaignObj?.name
+            ? String(campaignObj.name).trim()
+            : (p.nature && rawNatureLower.includes('campagne')
+                ? String(p.nature).replace(/^campagne\s*:\s*/i, '').trim()
+                : '');
+          resolvedType = campaignName ? `Campagne: ${campaignName}` : 'Frais de Campagne';
+        } else if (rawFeeType === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === 'Inscription' || p.nature === "Frais d'inscription" || rawNatureLower.includes('inscription')) {
           resolvedType = 'Inscription';
-        } else if (p.fee_type === 'SCOLARITE' || p.nature === 'Scolarité' || p.nature === 'Scolarite' || p.type?.toLowerCase().includes('scolarite') || p.type?.toLowerCase().includes('académique')) {
+        } else if (rawFeeType === 'FOURNITURES' || rawNatureLower.includes('fourniture')) {
+          resolvedType = 'Fournitures';
+        } else if (rawFeeType === 'SCOLARITE' || p.nature === 'Scolarité' || p.nature === 'Scolarite' || rawNatureLower.includes('scolarit') || rawNatureLower.includes('académique')) {
           resolvedType = terminology.tuition;
-        } else if (p.fee_type === 'DIVERS' || p.type === 'Frais Divers' || p.nature === 'Frais Divers') {
+        } else if (rawFeeType === 'DIVERS' || p.type === 'Frais Divers' || p.nature === 'Frais Divers' || rawNatureLower.includes('divers')) {
           resolvedType = 'Frais Divers';
         }
 
@@ -439,7 +466,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
             equivHTG = Math.round(rawAmount * appliedRate);
             originalAmount = rawAmount;
           } else if (rawAmount > 0) {
-            appliedRate = 145;
+            appliedRate = fallbackSchoolExchangeRate;
             equivHTG = Math.round(rawAmount * appliedRate);
             originalAmount = rawAmount;
           }
@@ -495,7 +522,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
         const campusName = s.campus_id ? (campusesMap.get(s.campus_id) || 'Annexe Dédiée') : 'Siège / Principal';
         const isUSD = s.currency === 'USD';
         const sRawAmount = Number(s.total_amount || 0);
-        const sEquiv = Number(s.amount_htg_equivalent || (isUSD ? sRawAmount * 145 : sRawAmount));
+        const sEquiv = Number(s.amount_htg_equivalent || (isUSD ? sRawAmount * fallbackSchoolExchangeRate : sRawAmount));
 
         const baseStudentS = studentsMap.get(s.student_id) || null;
         const resolvedYearIdS = s.academic_year_id || earliestYearId || null;
@@ -517,7 +544,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
             original_amount: sRawAmount,
             currency: s.currency || 'HTG',
             is_foreign_currency: isUSD,
-            exchange_rate_applied: isUSD ? 145 : null,
+            exchange_rate_applied: isUSD ? fallbackSchoolExchangeRate : null,
             type: 'Fournitures',
             method: s.payment_method || 'Cash',
             campus_id: s.campus_id,
@@ -1635,11 +1662,25 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                   {Object.entries(financeStats.byType).map(([type, amounts]) => {
                     const equivTotal = financeStats.totalEquivHTG || financeStats.totalHTG;
                     const percent = equivTotal > 0 ? Math.round(((amounts.equiv_htg || amounts.htg) / equivTotal) * 100) : 0;
+                    const typeLower = type.toLowerCase();
+                    const barColor = typeLower.includes('campagne')
+                      ? 'bg-violet-500'
+                      : typeLower.includes('inscription')
+                      ? 'bg-emerald-500'
+                      : typeLower.includes('fourniture')
+                      ? 'bg-teal-500'
+                      : typeLower.includes('divers')
+                      ? 'bg-amber-500'
+                      : 'bg-indigo-600';
+                    const dotColor = barColor;
                     return (
                       <div key={type} className="p-3.5 bg-slate-50/80 rounded-2xl border border-slate-100 hover:border-indigo-200 transition-all">
-                        <div className="flex justify-between items-center mb-1.5">
-                          <span className="font-extrabold text-slate-800 text-xs">{type}</span>
-                          <div className="text-right font-mono">
+                        <div className="flex flex-wrap justify-between items-start sm:items-center gap-2 mb-1.5">
+                          <span className="inline-flex items-center gap-1.5 font-extrabold text-slate-800 text-xs min-w-0 break-words">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                            {type}
+                          </span>
+                          <div className="text-right font-mono shrink-0">
                             {amounts.usd > 0 && amounts.htg === 0 ? (
                               <>
                                 <span className="font-black text-teal-700 text-xs">{amounts.usd.toLocaleString('fr-FR')} USD</span>
@@ -1656,9 +1697,9 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                           </div>
                         </div>
                         <div className="w-full bg-slate-200/60 rounded-full h-1.5 overflow-hidden">
-                          <div className="bg-indigo-600 h-1.5 rounded-full transition-all duration-500" style={{ width: `${Math.min(100, Math.max(5, percent))}%` }} />
+                          <div className={`${barColor} h-1.5 rounded-full transition-all duration-500`} style={{ width: `${Math.min(100, Math.max(5, percent))}%` }} />
                         </div>
-                        <div className="flex justify-between items-center mt-1 text-[10px] font-bold text-slate-600">
+                        <div className="flex flex-wrap justify-between items-center gap-1 mt-1 text-[10px] font-bold text-slate-600">
                           <span>{amounts.count} transaction(s)</span>
                           <span>{percent}% de la valeur consolidée</span>
                         </div>
@@ -2688,12 +2729,12 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                     </th>
                     <th className="px-4 py-3.5 min-w-[220px]">
                       <span className="text-indigo-200 flex items-center gap-1.5">
-                        <Users size={13} className="text-indigo-400" /> Identité Élève / Étudiant
+                        <Users size={13} className="text-indigo-400" /> Identité {terminology.student}
                       </span>
                     </th>
                     <th className="px-4 py-3.5 min-w-[120px]">
                       <span className="text-indigo-200 flex items-center gap-1.5">
-                        <Layers size={13} className="text-indigo-400" /> Classe
+                        <Layers size={13} className="text-indigo-400" /> {terminology.option}
                       </span>
                     </th>
                     {hasMultiCampus && (

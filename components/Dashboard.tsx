@@ -202,6 +202,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     collectedCampaignsHTG: 0,
     collectedCampaignsUSD: 0,
     campaignNames: [] as string[],
+    hasMiscFeeInActivePlans: false,
     payroll: 0,
     expenses: 0,
     preInscriptions: 0,
@@ -225,8 +226,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     scolarite: any[];
     campaigns: any[];
     divers: any[];
-  }>({ inscription: [], scolarite: [], campaigns: [], divers: [] });
-  const [activeRevenueModal, setActiveRevenueModal] = useState<'inscription' | 'scolarite' | 'campaigns' | 'divers' | null>(null);
+    supplies: any[];
+  }>({ inscription: [], scolarite: [], campaigns: [], divers: [], supplies: [] });
+  const [activeRevenueModal, setActiveRevenueModal] = useState<'inscription' | 'scolarite' | 'campaigns' | 'divers' | 'supplies' | null>(null);
   const [isReconductionModalOpen, setIsReconductionModalOpen] = useState(false);
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -1335,6 +1337,12 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         return aExact - bExact;
       });
       sortedPlans.forEach(p => plansMap.set(p.class_id, p));
+      const hasMiscFeeInActivePlans = Array.from(plansMap.values()).some(
+        (p: any) =>
+          Number(p?.misc_fee_htg || 0) > 0 ||
+          Number(p?.misc_fee_usd || 0) > 0 ||
+          Boolean(p?.is_misc_mandatory)
+      );
 
       const chronologicalYears = sortAcademicYearsChronologically(allYears || []);
       const activeYearChronoIdx = chronologicalYears.findIndex((y: any) => y.id === activeYear.id);
@@ -1635,20 +1643,25 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       let collectedCampaigns = 0;
       let collectedCampaignsHTG = 0;
       let collectedCampaignsUSD = 0;
+      let collectedSupplyPaymentsHTGTotal = 0;
+      let collectedSupplyPaymentsHTGRaw = 0;
+      let collectedSupplyPaymentsUSD = 0;
       const campaignNamesSet = new Set<string>();
 
       const classNamesById = new Map<string, string>(
-        (classesRes.data || []).map((c: any) => [c.id, c.name || 'Classe'])
+        (classesRes.data || []).map((c: any) => [c.id, c.name || terminology.option || 'Classe'])
       );
       const studentsByIdForBreakdown = new Map<string, any>(
         (studentsRes.data || []).map((s: any) => [s.id, s])
       );
-      const revenueBuckets: { inscription: any[]; scolarite: any[]; campaigns: any[]; divers: any[] } = {
+      const revenueBuckets: { inscription: any[]; scolarite: any[]; campaigns: any[]; divers: any[]; supplies: any[] } = {
         inscription: [],
         scolarite: [],
         campaigns: [],
         divers: [],
+        supplies: [],
       };
+      const unknownStudentLabel = `${terminology.student || 'Élève'} inconnu(e)`;
 
       // Map and sum valid payments directly based on their declared natures & types
       validPayments.forEach(p => {
@@ -1676,20 +1689,24 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         );
 
         const isInscription = !isCampaign && (
-          p.fee_type === 'INSCRIPTION' ||
+          rawFeeType === 'INSCRIPTION' ||
           p.nature === 'INSCRIPTION' ||
           p.nature === 'Inscription' ||
           rawNatureLower.includes('inscription') ||
           p.nature === "Frais d'inscription"
         );
+
+        const isPaymentSupply = !isCampaign && !isInscription && (
+          rawFeeType === 'FOURNITURES' ||
+          rawNatureLower.includes('fourniture')
+        );
                               
-        const isDivers = !isCampaign && (
-          p.fee_type === 'DIVERS' ||
+        const isDivers = !isCampaign && !isInscription && !isPaymentSupply && (
+          rawFeeType === 'DIVERS' ||
           p.nature === 'DIVERS' ||
           p.nature === 'Divers' ||
           rawNatureLower.includes('divers') ||
-          p.nature === 'Frais Divers' ||
-          p.nature === 'Fournitures'
+          p.nature === 'Frais Divers'
         );
 
         const campaignDisplayName = campaignObj?.name
@@ -1716,13 +1733,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           id: p.id,
           ref: p.id ? `RCP-${String(p.id).slice(0, 8).toUpperCase()}` : '',
           studentId: p.student_id || null,
-          studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève inconnu',
+          studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : unknownStudentLabel,
           referenceNumber: st?.reference_number || '',
           className: (resolvedClassId && classNamesById.get(resolvedClassId)) || 'Non assignée',
           nature: resolvedNature,
-          feeType: isCampaign ? 'CAMPAGNE' : (p.fee_type || ''),
+          feeType: isCampaign ? 'CAMPAGNE' : isPaymentSupply ? 'FOURNITURES' : (p.fee_type || ''),
           isCampaign,
-          isSupply: false,
+          isSupply: isPaymentSupply,
           isOutOfPlan: Boolean(isDivers && !planHasMiscFee),
           amountHTG: amt,
           rawAmount: rawAmt,
@@ -1741,6 +1758,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           if (pCurrency === 'HTG') collectedInscriptionHTG += rawAmt;
           if (pCurrency === 'USD') collectedInscriptionUSD += rawAmt;
           revenueBuckets.inscription.push(detailItem);
+        } else if (isPaymentSupply) {
+          collectedSupplyPaymentsHTGTotal += amt;
+          if (pCurrency === 'HTG') collectedSupplyPaymentsHTGRaw += rawAmt;
+          if (pCurrency === 'USD') collectedSupplyPaymentsUSD += rawAmt;
+          revenueBuckets.supplies.push(detailItem);
         } else if (isDivers) {
           collectedDivers += amt;
           if (pCurrency === 'HTG') collectedDiversHTG += rawAmt;
@@ -1754,7 +1776,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
       });
       
-      const collectedSupplies = validSupplies.reduce((acc, s: any) => {
+      const collectedSupplies = collectedSupplyPaymentsHTGTotal + validSupplies.reduce((acc, s: any) => {
         if (s.payments && s.payments.length > 0) {
           return acc + (s.payments.reduce((pSum: number, p: any) => pSum + Number(p.amount_htg_equivalent || p.amount || 0), 0) || 0);
         }
@@ -1762,13 +1784,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (!s.amount_htg_equivalent && s.currency === 'USD') amt *= currentExchangeRate;
         return acc + amt;
       }, 0);
-      const collectedSuppliesHTG = validSupplies.reduce((acc, s: any) => {
+      const collectedSuppliesHTG = collectedSupplyPaymentsHTGRaw + validSupplies.reduce((acc, s: any) => {
         if (s.payments && s.payments.length > 0) {
           return acc + (s.payments.filter((p: any) => !p.currency || p.currency === 'HTG').reduce((pSum: number, p: any) => pSum + Number(p.amount || 0), 0) || 0);
         }
         return acc + (!s.currency || s.currency === 'HTG' ? Number(s.total_amount || 0) : 0);
       }, 0);
-      const collectedSuppliesUSD = validSupplies.reduce((acc, s: any) => {
+      const collectedSuppliesUSD = collectedSupplyPaymentsUSD + validSupplies.reduce((acc, s: any) => {
         if (s.payments && s.payments.length > 0) {
           return acc + (s.payments.filter((p: any) => p.currency === 'USD').reduce((pSum: number, p: any) => pSum + Number(p.amount || 0), 0) || 0);
         }
@@ -1781,11 +1803,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         const amt = s.payments && s.payments.length > 0
           ? s.payments.reduce((pSum: number, p: any) => pSum + Number(p.amount_htg_equivalent || p.amount || 0), 0)
           : (Number(s.amount_htg_equivalent || s.total_amount || 0) * (!s.amount_htg_equivalent && s.currency === 'USD' ? currentExchangeRate : 1));
-        revenueBuckets.divers.push({
+        revenueBuckets.supplies.push({
           id: s.id,
           ref: s.transaction_id ? `SUP-${String(s.transaction_id).slice(0, 8).toUpperCase()}` : `SUP-${String(s.id).slice(0, 8).toUpperCase()}`,
           studentId: s.student_id || null,
-          studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève inconnu',
+          studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : unknownStudentLabel,
           referenceNumber: st?.reference_number || '',
           className: (resolvedClassId && classNamesById.get(resolvedClassId)) || 'Non assignée',
           nature: s.item_name || 'Fournitures (Économat)',
@@ -1806,6 +1828,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       revenueBuckets.scolarite.sort(sortByRecent);
       revenueBuckets.campaigns.sort(sortByRecent);
       revenueBuckets.divers.sort(sortByRecent);
+      revenueBuckets.supplies.sort(sortByRecent);
       setRevenueBreakdown(revenueBuckets);
       
       const collectedTuition = validPayments.reduce((acc, p) => {
@@ -1817,9 +1840,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
          return acc + amt;
       }, 0);
 
-      const totalCollected = collectedTuition + collectedSupplies;
-      const collectedHTG = collectedTuitionHTG + collectedSuppliesHTG;
-      const collectedUSD = collectedTuitionUSD + collectedSuppliesUSD;
+      const totalCollected = collectedTuition + collectedSupplies - collectedSupplyPaymentsHTGTotal;
+      const collectedHTG = collectedTuitionHTG + collectedSuppliesHTG - collectedSupplyPaymentsHTGRaw;
+      const collectedUSD = collectedTuitionUSD + collectedSuppliesUSD - collectedSupplyPaymentsUSD;
       const totalExpenses = expensesRes.data?.reduce((acc, e) => acc + Number(e.amount_htg_equivalent || e.amount || 0), 0) || 0;
       
       const allSchoolAssignments = assignmentsRes.data || [];
@@ -1974,6 +1997,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         collectedCampaignsHTG,
         collectedCampaignsUSD,
         campaignNames: Array.from(campaignNamesSet),
+        hasMiscFeeInActivePlans,
         payroll: totalPayroll,
         expenses: totalExpenses,
         preInscriptions: preInscriptionsCount,
@@ -3275,20 +3299,29 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <div 
                     className="bg-indigo-500 h-full transition-all duration-500" 
                     style={{ width: `${Math.min(100, (stats.collectedScolarite / stats.collected) * 100)}%` }} 
-                    title="Scolarité"
+                    title={terminology.tuition}
                   />
                   {(stats.collectedCampaigns || 0) > 0 && (
                     <div 
                       className="bg-violet-500 h-full transition-all duration-500" 
                       style={{ width: `${Math.min(100, ((stats.collectedCampaigns || 0) / stats.collected) * 100)}%` }} 
-                      title={stats.campaignNames?.length === 1 ? `Campagne: ${stats.campaignNames[0]}` : 'Campagnes'}
+                      title={stats.campaignNames?.length === 1 ? `Campagne : ${stats.campaignNames[0]}` : 'Campagnes'}
                     />
                   )}
-                  <div 
-                    className="bg-amber-500 h-full transition-all duration-500" 
-                    style={{ width: `${Math.min(100, ((stats.collectedDivers + stats.collectedSupplies) / stats.collected) * 100)}%` }} 
-                    title="Frais Divers & Fournitures"
-                  />
+                  {stats.collectedDivers > 0 && (
+                    <div 
+                      className="bg-amber-500 h-full transition-all duration-500" 
+                      style={{ width: `${Math.min(100, (stats.collectedDivers / stats.collected) * 100)}%` }} 
+                      title="Frais Divers"
+                    />
+                  )}
+                  {stats.collectedSupplies > 0 && (
+                    <div 
+                      className="bg-teal-500 h-full transition-all duration-500" 
+                      style={{ width: `${Math.min(100, (stats.collectedSupplies / stats.collected) * 100)}%` }} 
+                      title="Fournitures (Économat)"
+                    />
+                  )}
                 </div>
               )}
 
@@ -3304,7 +3337,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm">Inscription :</span>
                   </div>
                   <div className="text-right flex items-baseline gap-1 justify-end min-w-0">
-                    <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">{stats.collectedInscription.toLocaleString()} G</span>
+                    <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap tabular-nums">{stats.collectedInscription.toLocaleString()} G</span>
                     {stats.collectedInscriptionUSD > 0 && (
                       <span className="text-[9px] min-[1920px]:text-xs text-slate-400 font-mono whitespace-nowrap">
                         (${stats.collectedInscriptionUSD.toLocaleString()})
@@ -3316,15 +3349,15 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <button
                   type="button"
                   onClick={() => stats.collectedScolarite > 0 && setActiveRevenueModal('scolarite')}
-                  className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${stats.collectedScolarite > 0 ? 'hover:bg-indigo-50/70 cursor-pointer' : 'cursor-default'}`}
-                  title={stats.collectedScolarite > 0 ? 'Cliquer pour voir le détail de la scolarité' : undefined}
+                  className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left min-w-0 ${stats.collectedScolarite > 0 ? 'hover:bg-indigo-50/70 cursor-pointer' : 'cursor-default'}`}
+                  title={stats.collectedScolarite > 0 ? `Cliquer pour voir le détail — ${terminology.tuition}` : undefined}
                 >
-                  <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
+                  <div className="flex items-center gap-1.5 text-slate-500 font-medium min-w-0 flex-1">
                     <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
-                    <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm">Scolarité :</span>
+                    <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm truncate">{terminology.tuition} :</span>
                   </div>
-                  <div className="text-right flex items-baseline gap-1 justify-end min-w-0">
-                    <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">{stats.collectedScolarite.toLocaleString()} G</span>
+                  <div className="text-right flex items-baseline gap-1 justify-end shrink-0">
+                    <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap tabular-nums">{stats.collectedScolarite.toLocaleString()} G</span>
                     {stats.collectedScolariteUSD > 0 && (
                       <span className="text-[9px] min-[1920px]:text-xs text-slate-400 font-mono whitespace-nowrap">
                         (${stats.collectedScolariteUSD.toLocaleString()})
@@ -3347,7 +3380,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </span>
                     </div>
                     <div className="text-right flex items-baseline gap-1 justify-end shrink-0">
-                      <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">
+                      <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap tabular-nums">
                         {(stats.collectedCampaigns || 0).toLocaleString()} G
                       </span>
                       {(stats.collectedCampaignsUSD || 0) > 0 && (
@@ -3359,30 +3392,52 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </button>
                 )}
 
-                {((stats.collectedDivers + stats.collectedSupplies) > 0 || (stats.collectedCampaigns || 0) === 0) && (
+                {(stats.collectedDivers > 0 || stats.hasMiscFeeInActivePlans) && (
                   <button
                     type="button"
-                    onClick={() => (stats.collectedDivers + stats.collectedSupplies) > 0 && setActiveRevenueModal('divers')}
-                    className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'hover:bg-amber-50/90 cursor-pointer group/rev' : 'cursor-default'}`}
-                    title={(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'Cliquer pour identifier élève, classe et origine' : undefined}
+                    onClick={() => stats.collectedDivers > 0 && setActiveRevenueModal('divers')}
+                    className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${stats.collectedDivers > 0 ? 'hover:bg-amber-50/90 cursor-pointer group/rev' : 'cursor-default'}`}
+                    title={stats.collectedDivers > 0 ? `Cliquer pour identifier ${terminology.student.toLowerCase()}, ${terminology.option.toLowerCase()} et origine` : 'Frais Divers configurés dans le Plan Tarifaire de cette session'}
                   >
                     <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
                       <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                      <span className={`text-[10.5px] sm:text-xs min-[1920px]:text-sm ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'group-hover/rev:text-amber-700 group-hover/rev:underline' : ''}`}>
-                        {stats.collectedSupplies > 0 && stats.collectedDivers > 0
-                          ? 'Fournitures & Div. :'
-                          : stats.collectedDivers > 0
-                          ? 'Frais Divers :'
-                          : 'Fournitures :'}
+                      <span className={`text-[10.5px] sm:text-xs min-[1920px]:text-sm ${stats.collectedDivers > 0 ? 'group-hover/rev:text-amber-700 group-hover/rev:underline' : ''}`}>
+                        Frais Divers :
                       </span>
                     </div>
                     <div className="text-right flex items-baseline gap-1 justify-end min-w-0">
-                      <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">
-                        {(stats.collectedDivers + stats.collectedSupplies).toLocaleString()} G
+                      <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap tabular-nums">
+                        {stats.collectedDivers.toLocaleString()} G
                       </span>
-                      {(stats.collectedDiversUSD > 0 || stats.collectedSuppliesUSD > 0) && (
+                      {stats.collectedDiversUSD > 0 && (
                         <span className="text-[8.5px] sm:text-[9px] min-[1920px]:text-xs text-slate-400 font-mono whitespace-nowrap">
-                          (${stats.collectedDiversUSD + stats.collectedSuppliesUSD})
+                          (${stats.collectedDiversUSD})
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                )}
+
+                {(stats.collectedSupplies > 0 || ((stats.collectedCampaigns || 0) === 0 && stats.collectedDivers === 0 && !stats.hasMiscFeeInActivePlans)) && (
+                  <button
+                    type="button"
+                    onClick={() => stats.collectedSupplies > 0 && setActiveRevenueModal('supplies')}
+                    className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${stats.collectedSupplies > 0 ? 'hover:bg-teal-50/90 cursor-pointer group/sup' : 'cursor-default'}`}
+                    title={stats.collectedSupplies > 0 ? 'Cliquer pour voir le détail des fournitures (Économat)' : undefined}
+                  >
+                    <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
+                      <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0"></span>
+                      <span className={`text-[10.5px] sm:text-xs min-[1920px]:text-sm ${stats.collectedSupplies > 0 ? 'group-hover/sup:text-teal-700 group-hover/sup:underline' : ''}`}>
+                        Fournitures :
+                      </span>
+                    </div>
+                    <div className="text-right flex items-baseline gap-1 justify-end min-w-0">
+                      <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap tabular-nums">
+                        {stats.collectedSupplies.toLocaleString()} G
+                      </span>
+                      {stats.collectedSuppliesUSD > 0 && (
+                        <span className="text-[8.5px] sm:text-[9px] min-[1920px]:text-xs text-slate-400 font-mono whitespace-nowrap">
+                          (${stats.collectedSuppliesUSD})
                         </span>
                       )}
                     </div>
@@ -3401,7 +3456,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
               },
               scolarite: {
-                title: 'Détail — Scolarité',
+                title: `Détail — ${terminology.tuition}`,
                 total: stats.collectedScolarite,
                 badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
               },
@@ -3413,9 +3468,14 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 badgeClass: 'bg-violet-50 text-violet-700 border-violet-200/80',
               },
               divers: {
-                title: 'Détail — Frais Divers & Fournitures',
-                total: stats.collectedDivers + stats.collectedSupplies,
+                title: 'Détail — Frais Divers',
+                total: stats.collectedDivers,
                 badgeClass: 'bg-amber-50 text-amber-800 border-amber-200/80',
+              },
+              supplies: {
+                title: 'Détail — Fournitures (Économat)',
+                total: stats.collectedSupplies,
+                badgeClass: 'bg-teal-50 text-teal-800 border-teal-200/80',
               },
             }[activeRevenueModal];
             const items = revenueBreakdown[activeRevenueModal] || [];
@@ -3423,18 +3483,18 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
             return (
               <div
-                className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
+                className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-3 sm:p-4"
                 onClick={() => setActiveRevenueModal(null)}
               >
                 <motion.div
                   initial={{ opacity: 0, scale: 0.95, y: 12 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl border border-slate-100"
+                  className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-slate-100"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
+                  <div className="p-3.5 sm:p-5 border-b border-slate-100 flex items-start sm:items-center justify-between gap-3 shrink-0">
                     <div className="min-w-0">
-                      <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
+                      <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight break-words">
                         {modalMeta.title}
                       </h3>
                       <p className="text-[11px] text-slate-500 font-medium mt-0.5">
@@ -3451,10 +3511,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </div>
 
                   {outOfPlanCount > 0 && activeRevenueModal === 'divers' && (
-                    <div className="mx-4 sm:mx-5 mt-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-900 text-[11px] font-semibold flex items-start gap-2 shrink-0">
+                    <div className="mx-3.5 sm:mx-5 mt-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-900 text-[11px] font-semibold flex items-start gap-2 shrink-0">
                       <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
                       <span>
-                        {outOfPlanCount} paiement{outOfPlanCount > 1 ? 's' : ''} « Frais Divers » enregistré{outOfPlanCount > 1 ? 's' : ''} sur une classe sans frais divers configuré dans le Plan Tarifaire de cette session.
+                        {outOfPlanCount} paiement{outOfPlanCount > 1 ? 's' : ''} « Frais Divers » enregistré{outOfPlanCount > 1 ? 's' : ''} sur une {(terminology.option || 'classe').toLowerCase()} sans frais divers configuré dans le Plan Tarifaire de cette session.
                       </span>
                     </div>
                   )}
