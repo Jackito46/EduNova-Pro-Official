@@ -81,6 +81,7 @@ import {
   getAcademicYearScope,
   getAcademicYearActivatedAt,
   getStudentYearDiscount,
+  sortAcademicYearsChronologically,
   OtherSessionNotice,
   CrossSessionTransactionItem,
   reassignRecentTransactionsToYear
@@ -1315,11 +1316,28 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       // Étape 3 : Calculs optimisés (Utilisation de Map pour O(1) lookup)
+      // Prioriser les barèmes explicitement rattachés à l'année active sur les anciens barèmes non tagués
       const plansMap = new Map();
-      fetchedPlans.forEach(p => plansMap.set(p.class_id, p));
+      const sortedPlans = [...fetchedPlans].sort((a, b) => {
+        const aExact = a.academic_year_id === activeYear.id ? 1 : 0;
+        const bExact = b.academic_year_id === activeYear.id ? 1 : 0;
+        return aExact - bExact;
+      });
+      sortedPlans.forEach(p => plansMap.set(p.class_id, p));
+
+      const chronologicalYears = sortAcademicYearsChronologically(allYears || []);
+      const activeYearChronoIdx = chronologicalYears.findIndex((y: any) => y.id === activeYear.id);
+      const priorYearIds = new Set<string>(
+        (activeYearChronoIdx > 0 ? chronologicalYears.slice(0, activeYearChronoIdx) : [])
+          .map((y: any) => y.id)
+          .filter(Boolean)
+      );
+      const cancelledEnrollmentStatuses = new Set(['ANNULE', 'ANNULÉ', 'CANCELLED']);
 
       // Filter enrollments strictly for target year; only fall back to raw students table in legacy single-year schools with zero enrollments
-      const activeYearEnrollments = enrollmentsRes.data?.filter(e => e.academic_year_id === activeYear.id) || [];
+      const activeYearEnrollments = enrollmentsRes.data?.filter(
+        e => e.academic_year_id === activeYear.id && !cancelledEnrollmentStatuses.has(String(e.status || '').toUpperCase())
+      ) || [];
       const hasAnyEnrollmentsInSchool = (enrollmentsRes.data?.length || 0) > 0;
       const useStrictEnrollments = !yearScope.isInitialOrSoleYear || hasAnyEnrollmentsInSchool;
 
@@ -1349,9 +1367,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         const studentClassId = studentActiveClassMap.get(s.id) || s.class_id;
         const plan = plansMap.get(studentClassId);
         if (plan) {
-          // Check if student is returning (has enrollments in years other than activeYear)
+          // Check if student is returning (has enrollments in strictly earlier years, excluding future pre-enrollments)
           const enrollments = studentEnrollments.get(s.id) || [];
-          const isReturning = enrollments.some(yearId => yearId !== activeYear.id);
+          const isReturning = priorYearIds.size > 0
+            ? enrollments.some(yearId => priorYearIds.has(yearId))
+            : enrollments.some(yearId => yearId !== activeYear.id && yearId !== futureYear?.id);
           
           const inscriptionHTG = Number(plan.inscription_fee || 0);
           const inscriptionUSD_raw = Number(plan.inscription_fee_usd || 0);
@@ -1418,11 +1438,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               pct = 50;
             }
 
-            // Détection d'une couverture intégrale : libellé explicite, 100%, ou montant couvrant l'assiette totale
+            // Détection d'une couverture intégrale : libellé explicite, 100%, ou montant couvrant scolarité + frais annexes (hors inscription)
             const isCompleteScholarship = isExplicitComplete || 
               pct === 100 || 
-              (expectedGross > 0 && Math.abs(discount - expectedGross) <= (15 * (currentExchangeRate || 1))) ||
-              (expectedGrossHTG > 0 && baseUSD_raw + miscUSD_raw === 0 && discount >= expectedGrossHTG);
+              (expectedGross > 0 && Math.abs(discount - (tuitionHTG + tuitionUSD + miscAmount)) <= (15 * (currentExchangeRate || 1))) ||
+              (expectedGrossHTG > 0 && baseUSD_raw + miscUSD_raw === 0 && discount >= (tuitionHTG + miscHTG));
 
             // Règle d'or Économat : L'inscription/réinscription est obligatoire pour valider l'admission
             // La bourse s'applique sur la scolarité et les frais annexes, jamais sur l'inscription
@@ -3170,7 +3190,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <div className="flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm">
                   <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
                     <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                    <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm">Fournitures & Div. :</span>
+                    <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm">
+                      {stats.collectedSupplies > 0 && stats.collectedDivers > 0
+                        ? 'Fournitures & Div. :'
+                        : stats.collectedDivers > 0
+                        ? 'Frais Divers :'
+                        : 'Fournitures :'}
+                    </span>
                   </div>
                   <div className="text-right flex items-baseline gap-1 justify-end min-w-0">
                     <span className="font-bold text-slate-800 text-[10.5px] sm:text-xs min-[1920px]:text-sm whitespace-nowrap">
@@ -3397,10 +3423,22 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                                   </div>
                                 )}
                                 {member.teachingSalary > 0 && (
-                                  <div className="flex justify-between">
-                                    <span>Cours / Enseignement ({member.assignmentsCount} créneau{member.assignmentsCount > 1 ? 'x' : ''}) :</span>
-                                    <span className="font-semibold text-slate-700">{member.teachingSalary.toLocaleString()} HTG</span>
-                                  </div>
+                                  <>
+                                    <div className="flex justify-between gap-2">
+                                      <span>
+                                        Cours / Enseignement ({member.assignmentsCount} créneau{member.assignmentsCount > 1 ? 'x' : ''}{member.weeklyHours > 0 ? ` • ${member.weeklyHours}h/sem` : ''}) :
+                                      </span>
+                                      <span className="font-semibold text-slate-700 shrink-0">{member.teachingSalary.toLocaleString()} HTG</span>
+                                    </div>
+                                    {member.pay_type === 'Fixe' && member.baseSalary > 0 && member.teachingSalary >= member.baseSalary && (
+                                      <div className="mt-1 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-800 text-[10.5px] font-semibold flex items-start gap-1.5">
+                                        <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-600" />
+                                        <span>
+                                          Vérifiez le taux horaire saisi sur les créneaux de cet employé à salaire fixe (risque de cumul avec le salaire mensuel).
+                                        </span>
+                                      </div>
+                                    )}
+                                  </>
                                 )}
                               </div>
                             </div>

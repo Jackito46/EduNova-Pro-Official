@@ -159,12 +159,16 @@ const ScheduleView: React.FC<ScheduleViewProps> = ({ user }) => {
     }
   }, [visibleClasses]);
 
-  // Update hourly rate when staff changes
+  // Update hourly rate when staff changes (only prefill for hourly staff so monthly salaries aren't treated as hourly rates)
   useEffect(() => {
     if (formData.staff_id) {
       const selectedStaff = staff.find(s => s.id === formData.staff_id);
       if (selectedStaff && !editingSchedule) {
-        setFormData(prev => ({ ...prev, hourly_rate: selectedStaff.amount?.toString() || '' }));
+        const isHourly = String(selectedStaff.pay_type || '').toLowerCase() === 'horaire';
+        setFormData(prev => ({
+          ...prev,
+          hourly_rate: isHourly ? (selectedStaff.amount?.toString() || '') : ''
+        }));
       }
     }
   }, [formData.staff_id, staff, editingSchedule]);
@@ -595,7 +599,10 @@ const ScheduleView: React.FC<ScheduleViewProps> = ({ user }) => {
       day_of_week: dayName || 'Lundi',
       start_time: timeSlot || '08:00',
       end_time: timeSlot ? `${(parseInt(timeSlot.split(':')[0]) + 1).toString().padStart(2, '0')}:00` : '09:00',
-      hourly_rate: initialStaff?.amount?.toString() || ''
+      hourly_rate:
+        initialStaff && String(initialStaff.pay_type || '').toLowerCase() === 'horaire'
+          ? (initialStaff.amount?.toString() || '')
+          : ''
     });
     setFormConflict(null);
     setShowModal(true);
@@ -1728,7 +1735,7 @@ const ScheduleView: React.FC<ScheduleViewProps> = ({ user }) => {
                     </label>
                     {formData.hourly_rate && computedDuration?.isValid && (
                       <span className="text-[10px] font-bold text-slate-700">
-                        Coût estimé créneau : {(parseFloat(formData.hourly_rate) * (computedDuration.hours || 1)).toLocaleString()} GNF
+                        Coût estimé créneau : {(parseFloat(formData.hourly_rate) * (computedDuration.hours || 1)).toLocaleString()} HTG
                       </span>
                     )}
                   </div>
@@ -1737,11 +1744,11 @@ const ScheduleView: React.FC<ScheduleViewProps> = ({ user }) => {
                       type="number"
                       value={formData.hourly_rate}
                       onChange={(e) => setFormData({ ...formData, hourly_rate: e.target.value })}
-                      className="w-full pl-3 pr-14 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all shadow-2xs"
-                      placeholder="Ex: 50000"
+                      className="w-full pl-3 pr-16 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all shadow-2xs"
+                      placeholder="Ex: 500"
                     />
                     <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
-                      GNF / h
+                      HTG / h
                     </span>
                   </div>
                 </div>

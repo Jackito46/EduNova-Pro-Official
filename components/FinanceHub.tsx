@@ -50,6 +50,7 @@ import {
   getAcademicYearScope,
   getStudentYearDiscount,
   isPayrollSlipInAcademicYear,
+  sortAcademicYearsChronologically,
   OtherSessionNotice,
   CrossSessionTransactionItem,
   reassignRecentTransactionsToYear
@@ -123,6 +124,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [totalCollectedTuition, setTotalCollectedTuition] = useState(0);
   const [totalCollectedTuitionHTG, setTotalCollectedTuitionHTG] = useState(0);
   const [totalCollectedTuitionUSD, setTotalCollectedTuitionUSD] = useState(0);
+  const [tuitionSubBreakdown, setTuitionSubBreakdown] = useState({ inscription: 0, scolarite: 0, divers: 0 });
   const [totalCollectedSupplies, setTotalCollectedSupplies] = useState(0);
   const [totalCollectedSuppliesHTG, setTotalCollectedSuppliesHTG] = useState(0);
   const [totalCollectedSuppliesUSD, setTotalCollectedSuppliesUSD] = useState(0);
@@ -338,7 +340,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       const plansQuery = supabase.from('fee_plans').select('*').eq('school_id', user.school_id);
-      const enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id, tuition_discount').eq('school_id', user.school_id);
+      const enrollmentsQuery = supabase.from('enrollments').select('student_id, academic_year_id, class_id, status, tuition_discount').eq('school_id', user.school_id);
       const classesQuery = supabase.from('classes').select('id, name').eq('school_id', user.school_id);
       const rateQuery = supabase.from('exchange_rates').select('*').eq('school_id', user.school_id).order('effective_date', { ascending: false }).limit(1);
       const activeYearQuery = supabase.from('academic_years').select('*').eq('school_id', user.school_id).order('created_at', { ascending: false });
@@ -587,9 +589,22 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         cashTotalHTG += todayValidPayments.filter(p => (!p.currency || p.currency === 'HTG') && (p.payment_method === 'Cash' || !p.payment_method)).reduce((acc, p) => acc + Number(p.amount || 0), 0);
         cashTotalUSD += todayValidPayments.filter(p => p.currency === 'USD' && (p.payment_method === 'Cash' || !p.payment_method)).reduce((acc, p) => acc + Number(p.amount || 0), 0);
         
+        let subInsc = 0;
+        let subScol = 0;
+        let subDiv = 0;
+        validPayments.forEach(p => {
+          const amtEq = Number(p.amount_htg_equivalent) || (p.currency === 'USD' ? Number(p.amount || 0) * currentFxRate : Number(p.amount || 0));
+          const isInsc = p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === 'Inscription' || p.nature?.toLowerCase().includes('inscription') || p.nature === "Frais d'inscription";
+          const isDiv = p.fee_type === 'DIVERS' || p.nature === 'DIVERS' || p.nature === 'Divers' || p.nature?.toLowerCase().includes('divers') || p.nature === 'Frais Divers' || p.nature === 'Fournitures';
+          if (isInsc) subInsc += amtEq;
+          else if (isDiv) subDiv += amtEq;
+          else subScol += amtEq;
+        });
+
         setTotalCollectedTuition(tuitionTotal);
         setTotalCollectedTuitionHTG(tuitionTotalHTG);
         setTotalCollectedTuitionUSD(tuitionTotalUSD);
+        setTuitionSubBreakdown({ inscription: subInsc, scolarite: subScol, divers: subDiv });
         
         todayTotal += todayValidPayments.reduce((acc, p) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0);
         todayTotalHTG += todayValidPayments.filter(p => !p.currency || p.currency === 'HTG').reduce((acc, p) => acc + Number(p.amount || 0), 0);
@@ -831,11 +846,27 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       if (students && plans) {
         const plansMap = new Map();
-        // Filter plans strictly for the target year to avoid reusing old year fee structures
-        const finalPlans = plans.filter((p: any) =>
-          p.academic_year_id === activeYear?.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
-        );
+        // Filter plans strictly for the target year and prioritize explicit year plans over untagged legacy ones
+        const finalPlans = plans
+          .filter((p: any) =>
+            p.academic_year_id === activeYear?.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
+          )
+          .sort((a: any, b: any) => {
+            const aExact = a.academic_year_id === activeYear?.id ? 1 : 0;
+            const bExact = b.academic_year_id === activeYear?.id ? 1 : 0;
+            return aExact - bExact;
+          });
         finalPlans.forEach((p: any) => plansMap.set(p.class_id, p));
+
+        const chronologicalYears = sortAcademicYearsChronologically(allYears || []);
+        const activeYearChronoIdx = activeYear ? chronologicalYears.findIndex((y: any) => y.id === activeYear.id) : -1;
+        const priorYearIds = new Set<string>(
+          (activeYearChronoIdx > 0 ? chronologicalYears.slice(0, activeYearChronoIdx) : [])
+            .map((y: any) => y.id)
+            .filter(Boolean)
+        );
+        const futureYearId = allYears?.find((y: any) => y.status === 'FUTURE' && y.id !== activeYear?.id)?.id;
+        const cancelledEnrollmentStatuses = new Set(['ANNULE', 'ANNULÉ', 'CANCELLED']);
 
         // Group enrollments by student to identify returning students and active class
         const studentEnrollments = new Map<string, string[]>();
@@ -869,7 +900,11 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         // Filter students strictly to target academic year (no cross-year fallback when school has multiple years or enrollments)
         const hasAnyEnrollments = (enrollments?.length || 0) > 0;
         const useStrictEnrollments = !yearScope.isInitialOrSoleYear || hasAnyEnrollments;
-        const activeStudentIds = new Set(enrollments?.filter(e => e.academic_year_id === activeYear?.id).map(e => e.student_id));
+        const activeStudentIds = new Set(
+          enrollments
+            ?.filter(e => e.academic_year_id === activeYear?.id && !cancelledEnrollmentStatuses.has(String(e.status || '').toUpperCase()))
+            .map(e => e.student_id)
+        );
         const activeStudents = useStrictEnrollments
           ? students.filter(s => activeStudentIds.has(s.id))
           : students.filter(s => s.status === 'Actif' || s.status === 'ACTIVE' || !s.status);
@@ -890,8 +925,10 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           let studentExpected = 0;
           if (plan) {
             const enrolls = studentEnrollments.get(s.id) || [];
-            // A student is returning if they have enrollments in years OTHER than the active year
-            const isReturning = enrolls.some(yearId => yearId !== activeYear?.id);
+            // A student is returning if they have enrollments in strictly earlier years (excluding future pre-enrollments)
+            const isReturning = priorYearIds.size > 0
+              ? enrolls.some(yearId => priorYearIds.has(yearId))
+              : enrolls.some(yearId => yearId !== activeYear?.id && yearId !== futureYearId);
             
             const inscriptionHTG = isReturning ? Number(plan.reenrollment_fee || 0) : Number(plan.inscription_fee || 0);
             const inscriptionUSD_raw = isReturning ? Number(plan.reenrollment_fee_usd || 0) : Number(plan.inscription_fee_usd || 0);
@@ -1559,6 +1596,12 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                     {totalCollectedTuitionUSD.toLocaleString()} USD
                   </span>
                 </div>
+              )}
+
+              {!loading && totalCollectedTuition > 0 && (tuitionSubBreakdown.inscription > 0 || tuitionSubBreakdown.divers > 0) && (
+                <p className="mt-1.5 pt-1.5 border-t border-slate-100/80 text-[10px] font-medium text-slate-500 tabular-nums truncate" title={`Inscription: ${tuitionSubBreakdown.inscription.toLocaleString()} G • Scolarité: ${tuitionSubBreakdown.scolarite.toLocaleString()} G • Frais Divers: ${tuitionSubBreakdown.divers.toLocaleString()} G`}>
+                  Insc. {tuitionSubBreakdown.inscription.toLocaleString()} · Scol. {tuitionSubBreakdown.scolarite.toLocaleString()}{tuitionSubBreakdown.divers > 0 ? ` · Div. ${tuitionSubBreakdown.divers.toLocaleString()}` : ''}
+                </p>
               )}
             </div>
           </div>
