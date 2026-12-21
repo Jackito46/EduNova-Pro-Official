@@ -46,7 +46,7 @@ interface FeePlan {
 }
 
 const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { terminology, school, currentCampusId, campuses } = useSchool();
+  const { terminology, school, currentCampusId, campuses, selectedAcademicYearId, activeAcademicYear } = useSchool();
   const siegeCampus = campuses?.find(
     (c) =>
       c.name.toLowerCase().includes("siège") ||
@@ -177,8 +177,10 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
         const filtered = ayData.filter(y => y.status === 'ACTIVE' || y.status === 'FUTURE' || y.is_active);
         const finalYears = filtered.length > 0 ? filtered : ayData;
         setAcademicYears(finalYears);
-        const active = finalYears.find(y => y.is_active || y.status === 'ACTIVE') || finalYears[0];
-        setSelectedYearId(active.id);
+        const preferredYearId = selectedAcademicYearId || activeAcademicYear?.id;
+        const preferred = preferredYearId ? finalYears.find(y => y.id === preferredYearId) : null;
+        const active = preferred || finalYears.find(y => y.is_active || y.status === 'ACTIVE') || finalYears[0];
+        setSelectedYearId(prev => (prev && finalYears.some(y => y.id === prev) ? prev : active.id));
         try {
           localStorage.setItem(cacheKeyYears, JSON.stringify(finalYears));
         } catch (e) {}
@@ -230,7 +232,7 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [user.school_id, currentCampusId]);
+  }, [user.school_id, currentCampusId, selectedAcademicYearId, activeAcademicYear?.id]);
 
   const fetchPlans = useCallback(async () => {
     if (!selectedYearId || !user.school_id) return;
@@ -1596,10 +1598,19 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
         ) : (
           <div className="overflow-x-auto">
             {(() => {
-              const hasAnyMiscFeeInPlans = plans.some(p => (Number(p.misc_fee_usd || 0) > 0 || Number(p.misc_fee_htg || 0) > 0));
+              const hasAnyMiscFeeInPlans = plans.some(p => (Number(p.misc_fee_usd || 0) > 0 || Number(p.misc_fee_htg || 0) > 0 || Boolean(p.is_misc_mandatory)));
               const totalCols = (user.role !== UserRole.SECRETARY ? (hasAnyMiscFeeInPlans ? 6 : 5) : (hasAnyMiscFeeInPlans ? 5 : 4));
 
               return (
+                <>
+                {!loading && plans.length > 0 && !hasAnyMiscFeeInPlans && (
+                  <div className="px-4 sm:px-6 py-2.5 bg-emerald-50/70 border-b border-emerald-100 flex items-center gap-2 text-xs font-semibold text-emerald-800">
+                    <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                    <span>
+                      Aucun frais divers configuré sur les {plans.length} classe{plans.length > 1 ? 's' : ''} de la session {currentYearObj?.label || ''}.
+                    </span>
+                  </div>
+                )}
                 <table className="w-full text-left">
                   <thead>
                       <tr className="bg-gray-50 text-gray-600 text-sm font-semibold border-b border-gray-200">
@@ -1701,6 +1712,7 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
                     ))}
                   </tbody>
                 </table>
+                </>
               );
             })()}
           </div>

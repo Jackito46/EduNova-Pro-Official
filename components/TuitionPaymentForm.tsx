@@ -392,7 +392,15 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
       {
         value: 'DIVERS',
         label: 'Frais Divers',
-        badge: 'Obligatoire',
+        badge: (() => {
+          const planHasMisc = Boolean(
+            selectedStudent?.plan &&
+              (Number(selectedStudent.plan.misc_fee_htg || 0) > 0 ||
+                Number(selectedStudent.plan.misc_fee_usd || 0) > 0)
+          );
+          if (!planHasMisc) return 'Hors barème';
+          return selectedStudent?.plan?.is_misc_mandatory ? 'Obligatoire' : 'Optionnel';
+        })(),
         icon: Tags
       }
     ];

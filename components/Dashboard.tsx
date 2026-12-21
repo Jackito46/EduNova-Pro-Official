@@ -216,6 +216,12 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [payrollBreakdown, setPayrollBreakdown] = useState<any[]>([]);
   const [pendingReconductionList, setPendingReconductionList] = useState<any[]>([]);
   const [isPayrollModalOpen, setIsPayrollModalOpen] = useState(false);
+  const [revenueBreakdown, setRevenueBreakdown] = useState<{
+    inscription: any[];
+    scolarite: any[];
+    divers: any[];
+  }>({ inscription: [], scolarite: [], divers: [] });
+  const [activeRevenueModal, setActiveRevenueModal] = useState<'inscription' | 'scolarite' | 'divers' | null>(null);
   const [isReconductionModalOpen, setIsReconductionModalOpen] = useState(false);
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -1159,7 +1165,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         ? expensesQuery.or(`academic_year_id.eq.${activeYear.id},academic_year_id.is.null`)
         : expensesQuery.eq('academic_year_id', activeYear.id);
 
-      let classesQuery = supabase.from('classes').select('id', { count: 'exact', head: true }).eq('school_id', user.school_id);
+      let classesQuery = supabase.from('classes').select('id, name').eq('school_id', user.school_id);
 
       let assignmentsQuery = supabase.from('staff_assignments').select('id, staff_id, duration_hours, hourly_rate, academic_year_id').eq('school_id', user.school_id);
 
@@ -1622,6 +1628,18 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       let collectedDiversHTG = 0;
       let collectedDiversUSD = 0;
 
+      const classNamesById = new Map<string, string>(
+        (classesRes.data || []).map((c: any) => [c.id, c.name || 'Classe'])
+      );
+      const studentsByIdForBreakdown = new Map<string, any>(
+        (studentsRes.data || []).map((s: any) => [s.id, s])
+      );
+      const revenueBuckets: { inscription: any[]; scolarite: any[]; divers: any[] } = {
+        inscription: [],
+        scolarite: [],
+        divers: [],
+      };
+
       // Map and sum valid payments directly based on their declared natures & types
       validPayments.forEach(p => {
         const pCurrency = p.currency || 'HTG';
@@ -1647,18 +1665,46 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                          p.nature === "Frais Divers" || 
                          p.nature === "Fournitures";
 
+        const st = p.student_id ? studentsByIdForBreakdown.get(p.student_id) : null;
+        const resolvedClassId = (p.student_id && studentActiveClassMap.get(p.student_id)) || st?.class_id || p.class_id || null;
+        const classPlan = resolvedClassId ? plansMap.get(resolvedClassId) : null;
+        const planHasMiscFee = Boolean(
+          classPlan && (Number(classPlan.misc_fee_htg || 0) > 0 || Number(classPlan.misc_fee_usd || 0) > 0)
+        );
+        const detailItem = {
+          id: p.id,
+          ref: p.id ? `RCP-${String(p.id).slice(0, 8).toUpperCase()}` : '',
+          studentId: p.student_id || null,
+          studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève inconnu',
+          referenceNumber: st?.reference_number || '',
+          className: (resolvedClassId && classNamesById.get(resolvedClassId)) || 'Non assignée',
+          nature: p.nature || p.type || p.fee_type || 'Paiement',
+          feeType: p.fee_type || '',
+          isCampaign: Boolean(p.ad_hoc_campaign_id),
+          isSupply: false,
+          isOutOfPlan: Boolean(isDivers && !p.ad_hoc_campaign_id && !planHasMiscFee),
+          amountHTG: amt,
+          rawAmount: rawAmt,
+          currency: pCurrency,
+          paymentMethod: p.payment_method || 'Cash',
+          createdAt: p.created_at || null,
+        };
+
         if (isInscription) {
           collectedInscription += amt;
           if (pCurrency === 'HTG') collectedInscriptionHTG += rawAmt;
           if (pCurrency === 'USD') collectedInscriptionUSD += rawAmt;
+          revenueBuckets.inscription.push(detailItem);
         } else if (isDivers) {
           collectedDivers += amt;
           if (pCurrency === 'HTG') collectedDiversHTG += rawAmt;
           if (pCurrency === 'USD') collectedDiversUSD += rawAmt;
+          revenueBuckets.divers.push(detailItem);
         } else {
           collectedScolarite += amt;
           if (pCurrency === 'HTG') collectedScolariteHTG += rawAmt;
           if (pCurrency === 'USD') collectedScolariteUSD += rawAmt;
+          revenueBuckets.scolarite.push(detailItem);
         }
       });
       
@@ -1682,6 +1728,38 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
         return acc + (s.currency === 'USD' ? Number(s.total_amount || 0) : 0);
       }, 0);
+
+      validSupplies.forEach((s: any) => {
+        const st = s.student_id ? studentsByIdForBreakdown.get(s.student_id) : null;
+        const resolvedClassId = (s.student_id && studentActiveClassMap.get(s.student_id)) || st?.class_id || null;
+        const amt = s.payments && s.payments.length > 0
+          ? s.payments.reduce((pSum: number, p: any) => pSum + Number(p.amount_htg_equivalent || p.amount || 0), 0)
+          : (Number(s.amount_htg_equivalent || s.total_amount || 0) * (!s.amount_htg_equivalent && s.currency === 'USD' ? currentExchangeRate : 1));
+        revenueBuckets.divers.push({
+          id: s.id,
+          ref: s.transaction_id ? `SUP-${String(s.transaction_id).slice(0, 8).toUpperCase()}` : `SUP-${String(s.id).slice(0, 8).toUpperCase()}`,
+          studentId: s.student_id || null,
+          studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève inconnu',
+          referenceNumber: st?.reference_number || '',
+          className: (resolvedClassId && classNamesById.get(resolvedClassId)) || 'Non assignée',
+          nature: s.item_name || 'Fournitures (Économat)',
+          feeType: 'FOURNITURES',
+          isCampaign: false,
+          isSupply: true,
+          isOutOfPlan: false,
+          amountHTG: amt,
+          rawAmount: Number(s.total_amount || amt),
+          currency: s.currency || 'HTG',
+          paymentMethod: s.payment_method || 'Cash',
+          createdAt: s.created_at || null,
+        });
+      });
+
+      const sortByRecent = (a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      revenueBuckets.inscription.sort(sortByRecent);
+      revenueBuckets.scolarite.sort(sortByRecent);
+      revenueBuckets.divers.sort(sortByRecent);
+      setRevenueBreakdown(revenueBuckets);
       
       const collectedTuition = validPayments.reduce((acc, p) => {
          let amt = Number(p.amount_htg_equivalent);
@@ -1850,7 +1928,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         preInscriptions: preInscriptionsCount,
         pendingValidation: pendingValidationCount,
         totalStudents: useStrictEnrollments ? activeStudents.length : (studentsRes.data?.length || 0),
-        totalClasses: classesRes.count || 0,
+        totalClasses: classesRes.data?.length || 0,
         totalStaff: staffRes.data?.length || 0,
         todayEnrollments,
         todayPaymentsCount,
@@ -3156,8 +3234,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               )}
 
-              <div className="flex flex-col gap-1 min-[1920px]:gap-1.5 pt-1.5 min-[1920px]:pt-2.5 border-t border-slate-100/80">
-                <div className="flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm">
+              <div className="flex flex-col gap-0.5 min-[1920px]:gap-1 pt-1.5 min-[1920px]:pt-2 border-t border-slate-100/80">
+                <button
+                  type="button"
+                  onClick={() => stats.collectedInscription > 0 && setActiveRevenueModal('inscription')}
+                  className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${stats.collectedInscription > 0 ? 'hover:bg-emerald-50/70 cursor-pointer' : 'cursor-default'}`}
+                  title={stats.collectedInscription > 0 ? "Cliquer pour voir le détail des frais d'inscription" : undefined}
+                >
                   <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
                     <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm">Inscription :</span>
@@ -3170,9 +3253,14 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </span>
                     )}
                   </div>
-                </div>
+                </button>
 
-                <div className="flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm">
+                <button
+                  type="button"
+                  onClick={() => stats.collectedScolarite > 0 && setActiveRevenueModal('scolarite')}
+                  className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${stats.collectedScolarite > 0 ? 'hover:bg-indigo-50/70 cursor-pointer' : 'cursor-default'}`}
+                  title={stats.collectedScolarite > 0 ? 'Cliquer pour voir le détail de la scolarité' : undefined}
+                >
                   <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
                     <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
                     <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm">Scolarité :</span>
@@ -3185,12 +3273,17 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </span>
                     )}
                   </div>
-                </div>
+                </button>
 
-                <div className="flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm">
+                <button
+                  type="button"
+                  onClick={() => (stats.collectedDivers + stats.collectedSupplies) > 0 && setActiveRevenueModal('divers')}
+                  className={`flex justify-between items-baseline gap-1.5 text-xs min-[1920px]:text-sm rounded-lg px-1 -mx-1 py-0.5 transition-colors text-left ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'hover:bg-amber-50/90 cursor-pointer group/rev' : 'cursor-default'}`}
+                  title={(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'Cliquer pour identifier élève, classe et origine' : undefined}
+                >
                   <div className="flex items-center gap-1.5 text-slate-500 font-medium whitespace-nowrap shrink-0">
                     <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                    <span className="text-[10.5px] sm:text-xs min-[1920px]:text-sm">
+                    <span className={`text-[10.5px] sm:text-xs min-[1920px]:text-sm ${(stats.collectedDivers + stats.collectedSupplies) > 0 ? 'group-hover/rev:text-amber-700 group-hover/rev:underline' : ''}`}>
                       {stats.collectedSupplies > 0 && stats.collectedDivers > 0
                         ? 'Fournitures & Div. :'
                         : stats.collectedDivers > 0
@@ -3208,10 +3301,154 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </span>
                     )}
                   </div>
-                </div>
+                </button>
               </div>
             </div>
           </div>
+
+          {/* Revenue Breakdown Drilldown Modal */}
+          {activeRevenueModal && (() => {
+            const modalMeta = {
+              inscription: {
+                title: "Détail — Frais d'Inscription",
+                total: stats.collectedInscription,
+                badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+              },
+              scolarite: {
+                title: 'Détail — Scolarité',
+                total: stats.collectedScolarite,
+                badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
+              },
+              divers: {
+                title: 'Détail — Frais Divers & Fournitures',
+                total: stats.collectedDivers + stats.collectedSupplies,
+                badgeClass: 'bg-amber-50 text-amber-800 border-amber-200/80',
+              },
+            }[activeRevenueModal];
+            const items = revenueBreakdown[activeRevenueModal] || [];
+            const outOfPlanCount = items.filter((it: any) => it.isOutOfPlan).length;
+
+            return (
+              <div
+                className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
+                onClick={() => setActiveRevenueModal(null)}
+              >
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95, y: 12 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl border border-slate-100"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
+                        {modalMeta.title}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                        Session {schoolInfo.activeYearName || activeAcademicYear?.label || 'en cours'} • {items.length} transaction{items.length > 1 ? 's' : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveRevenueModal(null)}
+                      className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  {outOfPlanCount > 0 && activeRevenueModal === 'divers' && (
+                    <div className="mx-4 sm:mx-5 mt-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-900 text-[11px] font-semibold flex items-start gap-2 shrink-0">
+                      <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        {outOfPlanCount} paiement{outOfPlanCount > 1 ? 's' : ''} « Frais Divers » enregistré{outOfPlanCount > 1 ? 's' : ''} sur une classe sans frais divers configuré dans le Plan Tarifaire de cette session.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="p-4 sm:p-5 flex-1 overflow-y-auto space-y-2.5">
+                    {items.length > 0 ? items.map((item: any) => (
+                      <div key={`${item.isSupply ? 'sup' : 'pay'}-${item.id}`} className="p-3.5 bg-slate-50 border border-slate-100 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-bold text-slate-900">{item.studentName}</span>
+                            {item.referenceNumber && (
+                              <span className="text-[10px] font-mono text-slate-400">{item.referenceNumber}</span>
+                            )}
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${modalMeta.badgeClass}`}>
+                              {item.className}
+                            </span>
+                            {item.isOutOfPlan && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                Hors Plan Tarifaire
+                              </span>
+                            )}
+                            {item.isCampaign && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">
+                                Campagne
+                              </span>
+                            )}
+                            {item.isSupply && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                                Boutique Économat
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 font-medium">
+                            {item.nature} {item.feeType ? `(${item.feeType})` : ''} • {item.paymentMethod}
+                            {item.createdAt ? ` • ${new Date(item.createdAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+                          </p>
+                          <p className="text-[10px] font-mono text-slate-400">{item.ref}</p>
+                        </div>
+
+                        <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1.5 shrink-0">
+                          <span className="text-sm font-black text-slate-900 tabular-nums whitespace-nowrap">
+                            {Number(item.amountHTG || 0).toLocaleString()} G
+                          </span>
+                          {item.currency === 'USD' && (
+                            <span className="text-[10px] font-mono text-blue-600 font-bold">(${item.rawAmount} USD)</span>
+                          )}
+                          {item.studentId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveRevenueModal(null);
+                                navigate(`/economat/releve?studentId=${item.studentId}`);
+                              }}
+                              className="text-[10.5px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"
+                            >
+                              Voir relevé →
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )) : (
+                      <p className="text-center text-xs text-slate-400 py-8">
+                        Aucune transaction chargée. Rafraîchissez le tableau de bord pour actualiser la liste.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="p-4 sm:p-5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                    <div>
+                      <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Total catégorie</span>
+                      <span className="text-base font-black text-slate-900 tabular-nums">{modalMeta.total.toLocaleString()} HTG</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveRevenueModal(null);
+                        navigate('/economat/liste');
+                      }}
+                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      Ouvrir Registre & Validations
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+            );
+          })()}
 
           {/* Card 2: Objectif Annuel & Taux de Recouvrement */}
           <div className="bg-white rounded-3xl p-4 sm:p-4.5 xl:p-4 2xl:p-5 min-[1920px]:p-6 shadow-sm border border-slate-100 hover:border-slate-200/80 hover:shadow-md transition-all duration-300 flex flex-col justify-between min-w-0">
