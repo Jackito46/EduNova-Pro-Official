@@ -5896,8 +5896,8 @@ const handleDeleteSchool = async () => {
                           },
                           { 
                             id: 'inventory', 
-                            label: 'Inventaire / ERP', 
-                            desc: 'Fournitures, stocks matériel, réceptions & fiches A4', 
+                            label: 'Fournitures, Livres & Stocks', 
+                            desc: 'Livres, uniformes, accessoires, ventes (POS), stocks & fiches A4', 
                             icon: Package, 
                             status: 'ready',
                             statusLabel: 'Opérationnel' 

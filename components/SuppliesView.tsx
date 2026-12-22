@@ -190,9 +190,10 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
   }, [showPurchaseModal, purchaseFormData.item_id]);
 
   const canEditPrices = useMemo(() => {
+    if (user?.is_super_admin) return true;
     const role = (user.role || '').toUpperCase();
-    return ['SUPER_ADMIN', 'ADMIN', 'SCHOOL_ADMIN', 'DIRECTOR', 'ACCOUNTANT', 'ECONOME', 'FINANCE', 'GESTIONNAIRE', 'COMPTABLE'].includes(role);
-  }, [user.role]);
+    return ['SUPER_ADMIN', 'ADMIN', 'ADMINISTRATEUR', 'SCHOOL_ADMIN', 'DIRECTOR', 'DIRECTEUR', 'ACCOUNTANT', 'ECONOME', 'FINANCE', 'GESTIONNAIRE', 'COMPTABLE'].includes(role);
+  }, [user.role, user?.is_super_admin]);
   const [catalogViewMode, setCatalogViewMode] = useState<'table' | 'grid'>('table');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
   
@@ -3011,176 +3012,175 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 md:space-y-8 animate-in fade-in duration-500 pb-20 px-4 md:px-0">
+    <div className="max-w-7xl mx-auto space-y-3 sm:space-y-3.5 animate-in fade-in duration-300 pb-10 px-2 sm:px-3 md:px-0">
       
-      {/* NAVIGATION & HEADER MULTI-CAMPUS (ALIGNÉ SUR RELEVÉ DE COMPTE) */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 print:hidden bg-white p-5 sm:p-6 rounded-3xl shadow-xs border border-slate-200/80">
-        <div className="flex items-center gap-3 sm:gap-4">
+      {/* EN-TÊTE COMPACT, MODERNE & RESPONSIVE */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 print:hidden bg-white px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl shadow-2xs border border-slate-200/80">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button 
+            type="button"
             onClick={() => window.history.back()}
-            className="p-2.5 hover:bg-slate-100 transition-all text-slate-500 rounded-2xl border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer shadow-2xs hover:text-slate-900"
+            className="w-8 h-8 sm:w-9 sm:h-9 hover:bg-slate-100 transition-colors text-slate-500 rounded-xl border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer hover:text-slate-900"
             title="Retour"
             aria-label="Retour"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={16} />
           </button>
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-indigo-600 font-extrabold text-[10px] uppercase tracking-[0.2em]">
-              <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
-              <span>ÉCONOMAT • FOURNITURES & SERVICES</span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap text-indigo-600 font-bold text-[10px] uppercase tracking-[0.14em] leading-none">
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0" />
+              <span className="truncate">Économat · Fournitures & Services</span>
               {!isSingleCampus && activeCampusName && (
-                <>
-                  <span className="text-slate-300">•</span>
-                  <span className="bg-indigo-50 text-indigo-800 px-2.5 py-0.5 rounded-full border border-indigo-100 font-extrabold flex items-center gap-1.5 shadow-2xs">
-                    <Globe size={11} className="text-indigo-600" />
-                    {activeCampusName}
-                  </span>
-                </>
+                <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 px-2 py-0.5 rounded-md border border-indigo-100 text-[9.5px] font-extrabold tracking-normal normal-case">
+                  <Globe size={10} className="text-indigo-600 shrink-0" />
+                  <span className="truncate max-w-[140px]">{activeCampusName}</span>
+                </span>
               )}
             </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight leading-tight">
+            <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight leading-tight truncate mt-0.5">
               Fournitures & Services
             </h2>
           </div>
         </div>
 
-        <div className="flex bg-slate-100 p-1.5 rounded-2xl border border-slate-200 w-full lg:w-auto shrink-0 flex-wrap sm:flex-nowrap gap-1">
+        <div className="flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/90 w-full lg:w-auto shrink-0 gap-1 overflow-x-auto no-scrollbar">
           <button 
+            type="button"
             onClick={() => setViewMode("sales")} 
-            className={`flex-1 lg:flex-none px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`flex-1 lg:flex-none px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
               viewMode === "sales" 
-                ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/80 font-black" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/70"
+                ? "bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200/80 font-extrabold" 
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
             }`}
           >
-            <ShoppingBag size={16} className="shrink-0" />
+            <ShoppingBag size={14} className="shrink-0" />
             <span>Transactions</span>
-            <span className={`px-1.5 py-0.5 text-[10px] font-mono rounded-md font-bold ${
-              viewMode === "sales" ? "bg-indigo-50 text-indigo-700" : "bg-white/80 text-slate-600"
+            <span className={`px-1.5 py-0.2 text-[10px] tabular-nums rounded-md font-bold ${
+              viewMode === "sales" ? "bg-indigo-50 text-indigo-700" : "bg-white/80 text-slate-500"
             }`}>
               {groupedRecords.length}
             </span>
           </button>
           
           <button 
+            type="button"
             onClick={() => setViewMode("catalog")} 
-            className={`flex-1 lg:flex-none px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`flex-1 lg:flex-none px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
               viewMode === "catalog" 
-                ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/80 font-black" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/70"
+                ? "bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200/80 font-extrabold" 
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
             }`}
           >
-            <Tag size={16} className="shrink-0" />
-            <span>Catalogue Officiel</span>
-            <span className={`px-1.5 py-0.5 text-[10px] font-mono rounded-md font-bold ${
-              viewMode === "catalog" ? "bg-indigo-50 text-indigo-700" : "bg-white/80 text-slate-600"
+            <Tag size={14} className="shrink-0" />
+            <span>Catalogue</span>
+            <span className={`px-1.5 py-0.2 text-[10px] tabular-nums rounded-md font-bold ${
+              viewMode === "catalog" ? "bg-indigo-50 text-indigo-700" : "bg-white/80 text-slate-500"
             }`}>
               {catalog.length}
             </span>
           </button>
           
           <button 
+            type="button"
             onClick={() => setViewMode("inventory")} 
-            className={`flex-1 lg:flex-none px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`flex-1 lg:flex-none px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
               viewMode === "inventory" 
-                ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/80 font-black" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/70"
+                ? "bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200/80 font-extrabold" 
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
             }`}
           >
-            <Package size={16} className="shrink-0" />
-            <span>Inventaire & Stocks</span>
+            <Package size={14} className="shrink-0" />
+            <span>Stocks</span>
             {catalog.some(i => (i.stock_quantity || 0) <= (i.low_stock_threshold || 5)) && (
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" title="Stock Bas présent" />
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" title="Stock Bas présent" />
             )}
           </button>
         </div>
       </div>
 
       {!isSiegeActive && (
-        <div className="bg-amber-50/80 border border-amber-200 text-amber-900 px-4 py-3.5 rounded-2xl text-xs flex gap-3 print:hidden animate-in slide-in-from-top-2 duration-200">
-          <AlertCircle className="shrink-0 text-amber-600 mt-0.5" size={16} />
-          <div>
-            <div className="font-bold text-amber-950 text-sm">Mode Annexe Active - Traçabilité d'Économat renforcée</div>
-            <p className="mt-0.5 text-amber-800 leading-relaxed">
-              Toute modification locale apportée au catalogue officiel des fournitures ou à l'inventaire par rapport au référentiel du Siège Social est <strong className="font-bold underline text-amber-900">surveillée et journalisée de manière indélébile</strong>.
-            </p>
-          </div>
+        <div className="bg-amber-50/80 border border-amber-200/80 text-amber-900 px-3 sm:px-3.5 py-2 rounded-xl text-[11px] flex items-start sm:items-center gap-2 print:hidden">
+          <AlertCircle className="shrink-0 text-amber-600 mt-0.5 sm:mt-0" size={14} />
+          <p className="leading-snug">
+            <strong className="font-bold text-amber-950">Mode Annexe :</strong>{' '}
+            Toute modification locale des prix ou du catalogue par rapport au Siège est <span className="font-semibold underline">journalisée et traçable</span>.
+          </p>
         </div>
       )}
 
       {viewMode === 'sales' && (
         <>
-          {/* STATS GLOBALES ET FILTRÉES */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-1">Transactions</p>
-                <p className="text-2xl font-black text-slate-900">{displayedStats.countTransactions}</p>
-                <p className="text-[10px] text-slate-400 font-bold mt-1">
+          {/* STATS GLOBALES COMPACTES */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+            <div className="bg-white rounded-xl p-3 sm:p-3.5 shadow-2xs border border-slate-200/80 flex items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-bold uppercase text-slate-400 tracking-wider leading-none mb-1 truncate">Transactions</p>
+                <p className="text-lg sm:text-xl font-black text-slate-900 tabular-nums leading-tight">{displayedStats.countTransactions}</p>
+                <p className="text-[10px] text-slate-400 font-medium mt-0.5 truncate">
                   {dateFilterFrom || dateFilterTo ? 'Période filtrée' : 'Toutes périodes'}
                 </p>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-                <Receipt size={22} />
+              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                <Receipt size={17} />
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex items-center justify-between border-l-4 border-l-indigo-500">
-              <div>
-                <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-1">Total Vendu</p>
-                <p className="text-2xl font-black text-slate-900">
-                  {displayedStats.totalVendu.toLocaleString()} <span className="text-xs font-normal text-slate-500">HTG</span>
+            <div className="bg-white rounded-xl p-3 sm:p-3.5 shadow-2xs border border-slate-200/80 border-l-[3px] border-l-indigo-500 flex items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-bold uppercase text-slate-400 tracking-wider leading-none mb-1 truncate">Total Vendu</p>
+                <p className="text-lg sm:text-xl font-black text-slate-900 tabular-nums leading-tight truncate">
+                  {displayedStats.totalVendu.toLocaleString()} <span className="text-[10px] font-semibold text-slate-400">HTG</span>
                 </p>
-                <p className="text-[10px] text-slate-400 font-bold mt-1">Montant brut engagé</p>
+                <p className="text-[10px] text-slate-400 font-medium mt-0.5 truncate">Brut engagé</p>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                <ShoppingBag size={22} />
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <ShoppingBag size={17} />
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex justify-between items-center border-l-4 border-l-emerald-500">
-              <div>
-                <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-1">Total Encaissé</p>
-                <p className="text-2xl font-black text-emerald-600">
-                  {displayedStats.totalEncaisse.toLocaleString()} <span className="text-xs font-normal text-emerald-600/70">HTG</span>
+            <div className="bg-white rounded-xl p-3 sm:p-3.5 shadow-2xs border border-slate-200/80 border-l-[3px] border-l-emerald-500 flex justify-between items-center gap-2 min-w-0">
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-bold uppercase text-slate-400 tracking-wider leading-none mb-1 truncate">Encaissé</p>
+                <p className="text-lg sm:text-xl font-black text-emerald-600 tabular-nums leading-tight truncate">
+                  {displayedStats.totalEncaisse.toLocaleString()} <span className="text-[10px] font-semibold text-emerald-600/70">HTG</span>
                 </p>
-                <p className="text-[10px] text-emerald-600/80 font-bold mt-1">Montant perçu en caisse</p>
+                <p className="text-[10px] text-emerald-600/80 font-medium mt-0.5 truncate">Perçu en caisse</p>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                <CheckCircle2 size={22} />
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                <CheckCircle2 size={17} />
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex justify-between items-center border-l-4 border-l-amber-500">
-              <div>
-                <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-1">Reste à Recouvrer</p>
-                <p className="text-2xl font-black text-amber-600">
-                  {(displayedStats.totalVendu - displayedStats.totalEncaisse).toLocaleString()} <span className="text-xs font-normal text-amber-600/70">HTG</span>
+            <div className="bg-white rounded-xl p-3 sm:p-3.5 shadow-2xs border border-slate-200/80 border-l-[3px] border-l-amber-500 flex justify-between items-center gap-2 min-w-0">
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-bold uppercase text-slate-400 tracking-wider leading-none mb-1 truncate">Reste dû</p>
+                <p className="text-lg sm:text-xl font-black text-amber-600 tabular-nums leading-tight truncate">
+                  {(displayedStats.totalVendu - displayedStats.totalEncaisse).toLocaleString()} <span className="text-[10px] font-semibold text-amber-600/70">HTG</span>
                 </p>
-                <p className="text-[10px] text-amber-600/80 font-bold mt-1">Créances à percevoir</p>
+                <p className="text-[10px] text-amber-600/80 font-medium mt-0.5 truncate">Créances</p>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-                <DollarSign size={22} />
+              <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <DollarSign size={17} />
               </div>
             </div>
           </div>
 
-          {/* BARRE DE FILTRAGE TRANSACTIONS */}
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4 print:hidden">
-            <div className="flex flex-col lg:flex-row gap-4 items-center justify-between">
+          {/* BARRE DE FILTRAGE TRANSACTIONS COMPACTE */}
+          <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-2xs border border-slate-200/80 space-y-2.5 print:hidden">
+            <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center justify-between">
               {/* RECHERCHE AVEC BOUTON CLEAR */}
               <div className="relative w-full lg:w-1/3 group">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
                 <input 
                   type="text" 
-                  placeholder={`Rechercher élève, référence ou article...`} 
-                  className="w-full pl-11 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all text-slate-900 text-sm font-medium placeholder:text-slate-400"
+                  placeholder={`Rechercher ${terminology.student.toLowerCase()}, réf. ou article...`} 
+                  className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all text-slate-900 text-xs sm:text-[13px] font-medium placeholder:text-slate-400"
                   value={searchTerm}
                   onChange={e => setSearchTerm(e.target.value)}
                 />
                 {searchTerm && (
-                  <button onClick={() => setSearchTerm('')} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                    <X size={16} />
+                  <button type="button" onClick={() => setSearchTerm('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
+                    <X size={14} />
                   </button>
                 )}
               </div>
@@ -3396,305 +3396,440 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
       )}
 
       {viewMode === 'catalog' && (
-        /* VUE GESTION CATALOGUE OFFICIEL */
-        <div className="space-y-6 animate-in fade-in duration-300">
-           {/* BARRE DE FILTRAGE CATALOGUE */}
-           <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
-             <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-               <div className="relative flex-1 w-full">
-                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+        /* VUE GESTION CATALOGUE OFFICIEL — DENSE, MODERNE & RESPONSIVE */
+        <div className="space-y-3 animate-in fade-in duration-200">
+           {/* BARRE DE FILTRAGE CATALOGUE COMPACTE */}
+           <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-2xs border border-slate-200/80 space-y-2">
+             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+               <div className="relative flex-1 min-w-0">
+                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
                  <input 
                    type="text" 
                    placeholder="Rechercher un article du catalogue..." 
-                   className="w-full pl-11 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all text-slate-900 text-sm font-medium placeholder:text-slate-400"
+                   className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all text-slate-900 text-xs sm:text-[13px] font-medium placeholder:text-slate-400"
                    value={catalogSearchTerm}
                    onChange={e => setCatalogSearchTerm(e.target.value)}
                  />
                  {catalogSearchTerm && (
-                   <button onClick={() => setCatalogSearchTerm('')} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                     <X size={16} />
+                   <button type="button" onClick={() => setCatalogSearchTerm('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer" aria-label="Effacer">
+                     <X size={14} />
                    </button>
                  )}
                </div>
 
-               <div className="flex items-center gap-3 w-full md:w-auto">
+               <div className="flex items-center gap-2 shrink-0 justify-between sm:justify-end">
                  {/* TOGGLE VUE TABLEAU / VUE GRILLE */}
-                 <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+                 <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 h-9">
                    <button 
+                     type="button"
                      onClick={() => setCatalogViewMode('table')}
-                     className={`p-2 rounded-lg text-xs font-bold transition-all ${catalogViewMode === 'table' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}
-                     title="Vue Tableau"
+                     className={`h-8 w-8 inline-flex items-center justify-center rounded-lg transition-all cursor-pointer ${catalogViewMode === 'table' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'}`}
+                     title="Vue Liste / Tableau"
+                     aria-label="Vue Tableau"
                    >
-                     <ListFilter size={16} />
+                     <ListFilter size={15} />
                    </button>
                    <button 
+                     type="button"
                      onClick={() => setCatalogViewMode('grid')}
-                     className={`p-2 rounded-lg text-xs font-bold transition-all ${catalogViewMode === 'grid' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}
-                     title="Vue Cartes Grille"
+                     className={`h-8 w-8 inline-flex items-center justify-center rounded-lg transition-all cursor-pointer ${catalogViewMode === 'grid' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'}`}
+                     title="Vue Grille"
+                     aria-label="Vue Grille"
                    >
-                     <Package size={16} />
+                     <Package size={15} />
                    </button>
                  </div>
 
-                 {user.role !== UserRole.SECRETARY && catalog.length === 0 && academicYears.length > 1 && (
+                 {canEditPrices && catalog.length === 0 && academicYears.length > 1 && (
                    <button 
+                     type="button"
                      onClick={() => setShowMigrateModal(true)}
                      disabled={isMigrating} 
-                     className="px-5 py-3 bg-slate-100 text-slate-800 rounded-xl font-bold text-xs tracking-tight hover:bg-slate-200 transition-all flex items-center gap-2 border border-slate-200 shrink-0"
+                     className="h-9 px-3 bg-slate-100 text-slate-800 rounded-xl font-bold text-xs hover:bg-slate-200 transition-colors flex items-center gap-1.5 border border-slate-200 shrink-0 cursor-pointer whitespace-nowrap"
                    >
-                      <RefreshCw size={16} className={isMigrating ? 'animate-spin' : ''} />
+                      <RefreshCw size={14} className={isMigrating ? 'animate-spin' : ''} />
                       Migrer
                    </button>
                  )}
 
-                 {user.role !== UserRole.SECRETARY && (
+                 {canEditPrices && (
                    <button 
+                     type="button"
                      onClick={() => { setCatalogFormData({id:'', label:'', unit_price:'', category:'Fourniture', currency: 'HTG', planned_exchange_rate: '132.50', stock_quantity: '', low_stock_threshold: '5', discipline_name: '', unit_measure: 'Pièce'}); setShowCatalogModal(true); }} 
-                     className="px-6 py-3 bg-slate-900 text-white rounded-xl font-bold text-xs shadow-md hover:bg-slate-800 transition-all active:scale-95 flex items-center gap-2 shrink-0"
+                     className="h-9 px-3.5 bg-slate-900 text-white rounded-xl font-bold text-xs shadow-xs hover:bg-slate-800 transition-colors active:scale-95 flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
                    >
-                      <Plus size={18} /> Nouvel Article
+                      <Plus size={15} />
+                      <span>Nouvel Article</span>
                    </button>
                  )}
                </div>
              </div>
 
-             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-               <div>
-                 <SelectPill
-                   options={[
-                     { value: 'Tous', label: `Toutes les catégories (${CATEGORIES.length})` },
-                     ...CATEGORIES.map(cat => ({ value: cat, label: cat }))
-                   ]}
-                   value={activeCatalogCat}
-                   onChange={(val) => setActiveCatalogCat(val)}
-                   icon={Filter}
-                   variant="field"
-                   size="sm"
-                   colorScheme="slate"
-                   className="w-full"
-                   searchable={CATEGORIES.length > 6}
-                   searchPlaceholder="Rechercher une catégorie..."
-                 />
-               </div>
-
-               <div>
-                 <SelectPill
-                   options={[
-                     { value: 'Tous', label: `Toutes les ${terminology.classes.toLowerCase()}` },
-                     ...disciplinesList.map(disc => ({ value: disc, label: disc }))
-                   ]}
-                   value={selectedDisciplineFilter}
-                   onChange={(val) => setSelectedDisciplineFilter(val)}
-                   icon={ListFilter}
-                   variant="field"
-                   size="sm"
-                   colorScheme="slate"
-                   className="w-full"
-                   searchable={disciplinesList.length > 6}
-                   searchPlaceholder={`Rechercher une ${terminology.class.toLowerCase()}...`}
-                 />
-               </div>
-
-               <AcademicSessionPill
-                 academicYears={academicYears}
-                 selectedYearId={selectedYearId}
-                 onSelectYear={(yearId) => setSelectedYearId(yearId)}
+             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+               <SelectPill
+                 options={[
+                   { value: 'Tous', label: `Toutes catégories (${CATEGORIES.length})` },
+                   ...CATEGORIES.map(cat => ({ value: cat, label: cat }))
+                 ]}
+                 value={activeCatalogCat}
+                 onChange={(val) => setActiveCatalogCat(val)}
+                 icon={Filter}
+                 variant="field"
                  size="sm"
                  colorScheme="slate"
+                 className="w-full"
+                 searchable={CATEGORIES.length > 6}
+                 searchPlaceholder="Rechercher une catégorie..."
                />
+
+               <SelectPill
+                 options={[
+                   { value: 'Tous', label: `Toutes les ${terminology.classes.toLowerCase()}` },
+                   ...disciplinesList.map(disc => ({ value: disc, label: disc }))
+                 ]}
+                 value={selectedDisciplineFilter}
+                 onChange={(val) => setSelectedDisciplineFilter(val)}
+                 icon={ListFilter}
+                 variant="field"
+                 size="sm"
+                 colorScheme="slate"
+                 className="w-full"
+                 searchable={disciplinesList.length > 6}
+                 searchPlaceholder={`Filtrer (${terminology.class.toLowerCase()})...`}
+               />
+
+               <div className="sm:col-span-2 lg:col-span-1">
+                 <AcademicSessionPill
+                   academicYears={academicYears}
+                   selectedYearId={selectedYearId}
+                   onSelectYear={(yearId) => setSelectedYearId(yearId)}
+                   size="sm"
+                   colorScheme="slate"
+                 />
+               </div>
              </div>
            </div>
 
            {selectedDisciplineFilter !== 'Tous' && filteredCatalog.filter(item => item.discipline_name === selectedDisciplineFilter).length === 0 && (
-             <div className="bg-indigo-50 border border-indigo-100 rounded-2xl p-6 text-slate-800 flex flex-col md:flex-row items-center justify-between gap-4 animate-in fade-in duration-300">
-               <div className="flex gap-4 items-start">
-                 <div className="w-10 h-10 bg-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shrink-0 mt-0.5"><Sparkles size={18} /></div>
-                 <div>
-                   <h4 className="font-extrabold text-sm text-slate-900">Articles Recommandés pour : {selectedDisciplineFilter}</h4>
-                   <p className="text-xs text-slate-500 mt-0.5">Aucun produit spécifique n'est configuré pour cette {terminology.class.toLowerCase()}. Vous pouvez générer un kit standard d'articles requis (Syllabus, Uniforme, Trousse & Frais techniques) en un seul clic !</p>
+             <div className="bg-indigo-50/80 border border-indigo-100 rounded-xl px-3.5 py-2.5 text-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+               <div className="flex gap-2.5 items-start sm:items-center min-w-0">
+                 <div className="w-8 h-8 bg-indigo-100 text-indigo-600 rounded-lg flex items-center justify-center shrink-0"><Sparkles size={15} /></div>
+                 <div className="min-w-0">
+                   <h4 className="font-extrabold text-xs text-slate-900 truncate">Kit recommandé : {selectedDisciplineFilter}</h4>
+                   <p className="text-[11px] text-slate-500 leading-snug">Aucun article configuré — générez un pack standard en un clic.</p>
                  </div>
                </div>
-               <button 
-                 onClick={handleGenerateRecs}
-                 disabled={isGeneratingRecs}
-                 className="px-5 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs tracking-wider uppercase rounded-xl transition-all shadow-sm shadow-indigo-600/10 flex items-center gap-2 shrink-0 disabled:opacity-50 font-sans"
-               >
-                 {isGeneratingRecs ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                 Générer le Kit Recommandé
-               </button>
+               {canEditPrices && (
+                 <button 
+                   type="button"
+                   onClick={handleGenerateRecs}
+                   disabled={isGeneratingRecs}
+                   className="h-8 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] rounded-lg transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                 >
+                   {isGeneratingRecs ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                   Générer le Kit
+                 </button>
+               )}
              </div>
            )}
 
            {catalogViewMode === 'grid' ? (
-             /* VUE GRILLE DE CARTES ERGONOMIQUE */
-             <div className="space-y-4">
-               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                 {paginatedCatalog.map(item => (
-                 <div key={item.id} className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group">
-                   <div>
-                     <div className="flex items-center justify-between gap-2 mb-3">
-                       <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-extrabold text-[10px] uppercase rounded-lg border border-slate-200">{item.category}</span>
-                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold ${
-                         (item.stock_quantity || 0) <= (item.low_stock_threshold || 5)
-                           ? 'bg-rose-50 text-rose-600 border border-rose-200'
-                           : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                       }`}>
-                         {formatQuantityWithUnit(item.stock_quantity || 0, getItemUnitMeasure(item))}
-                       </span>
-                     </div>
-                     
-                     <h3 className="font-extrabold text-slate-900 text-base leading-snug group-hover:text-indigo-600 transition-colors mb-2">{item.label}</h3>
-                     
-                     {item.discipline_name && (
-                       <div className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-2.5 py-1 rounded-lg mb-3">
-                         <Tag size={12} /> {item.discipline_name}
+             /* VUE GRILLE COMPACTE & RESPONSIVE */
+             <div className="space-y-3">
+               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
+                 {paginatedCatalog.map(item => {
+                   const isLowStock = (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
+                   const itemCurr = item.currency || 'HTG';
+                   const unit = getItemUnitMeasure(item);
+                   return (
+                     <div key={item.id} className="bg-white rounded-xl p-3.5 border border-slate-200/80 shadow-2xs hover:shadow-sm hover:border-indigo-200/70 transition-all flex flex-col justify-between group">
+                       <div className="space-y-2">
+                         <div className="flex items-center justify-between gap-1.5">
+                           <span className="px-2 py-0.5 bg-slate-100 text-slate-600 font-bold text-[9.5px] uppercase tracking-wider rounded-md border border-slate-200/70 truncate">
+                             {item.category}
+                           </span>
+                           <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums font-bold shrink-0 whitespace-nowrap ${
+                             isLowStock
+                               ? 'bg-rose-50 text-rose-600 border border-rose-200/70'
+                               : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                           }`}>
+                             {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
+                           </span>
+                         </div>
+                         
+                         <h3 className="font-bold text-slate-900 text-[13px] leading-snug group-hover:text-indigo-600 transition-colors line-clamp-2" title={item.label}>
+                           {item.label}
+                         </h3>
+                         
+                         <div className="flex items-center gap-1.5 min-h-[20px]">
+                           {item.discipline_name ? (
+                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded-md truncate">
+                               <Tag size={10} className="shrink-0" /> {item.discipline_name}
+                             </span>
+                           ) : (
+                             <span className="text-[10px] font-medium text-slate-400">
+                               Toutes les {terminology.classes.toLowerCase()}
+                             </span>
+                           )}
+                         </div>
                        </div>
-                     )}
-                   </div>
 
-                   <div className="pt-4 border-t border-slate-100 mt-4 flex items-center justify-between">
-                     <div>
-                       <p className="text-[10px] font-black uppercase text-slate-400">Prix unitaire / Unité</p>
-                       <p className="text-xl font-black text-slate-900 font-mono">{item.unit_price.toLocaleString()} <span className="text-xs font-normal text-slate-500">HTG / {getItemUnitMeasure(item)}</span></p>
-                     </div>
+                       <div className="pt-2.5 mt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                         <div className="min-w-0 tabular-nums whitespace-nowrap">
+                           <p className="text-sm font-black text-slate-900 leading-none">
+                             {itemCurr === 'USD' ? `$${Number(item.unit_price || 0).toLocaleString()}` : Number(item.unit_price || 0).toLocaleString()}
+                             <span className="text-[10px] font-semibold text-slate-400 ml-1">{itemCurr}</span>
+                             <span className="text-[10px] font-normal text-slate-400"> / {unit}</span>
+                           </p>
+                         </div>
 
-                     {user.role !== UserRole.SECRETARY && (
-                       <div className="flex items-center gap-1">
-                         <button 
-                           onClick={() => { setCatalogFormData({id: item.id, label: item.label, unit_price: item.unit_price.toString(), category: item.category, currency: item.currency || 'HTG', planned_exchange_rate: (item.planned_exchange_rate || 132.50).toString(), stock_quantity: (item.stock_quantity || 0).toString(), low_stock_threshold: (item.low_stock_threshold || 5).toString(), discipline_name: getItemCleanDiscipline(item) || '', unit_measure: getItemUnitMeasure(item)}); setShowCatalogModal(true); }} 
-                           className="p-2 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all" 
-                           title="Modifier"
-                         >
-                           <Edit2 size={16} />
-                         </button>
-                         <button 
-                           onClick={() => { setDeleteId(item.id); setDeleteType('catalog'); }} 
-                           className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all" 
-                           title="Supprimer"
-                         >
-                           <Trash2 size={16} />
-                         </button>
+                         {canEditPrices && (
+                           <div className="flex items-center gap-0.5 shrink-0">
+                             <button 
+                               type="button"
+                               onClick={() => { setCatalogFormData({id: item.id, label: item.label, unit_price: item.unit_price.toString(), category: item.category, currency: item.currency || 'HTG', planned_exchange_rate: (item.planned_exchange_rate || 132.50).toString(), stock_quantity: (item.stock_quantity || 0).toString(), low_stock_threshold: (item.low_stock_threshold || 5).toString(), discipline_name: getItemCleanDiscipline(item) || '', unit_measure: unit}); setShowCatalogModal(true); }} 
+                               className="w-7 h-7 inline-flex items-center justify-center text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer" 
+                               title="Modifier / Ajuster le prix"
+                             >
+                               <Edit2 size={14} />
+                             </button>
+                             <button 
+                               type="button"
+                               onClick={() => { setDeleteId(item.id); setDeleteType('catalog'); }} 
+                               className="w-7 h-7 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer" 
+                               title="Supprimer"
+                             >
+                               <Trash2 size={14} />
+                             </button>
+                           </div>
+                         )}
                        </div>
-                     )}
+                     </div>
+                   );
+                 })}
+                 {filteredCatalog.length === 0 && (
+                   <div className="col-span-full py-12 bg-white rounded-2xl border border-slate-200/80 text-center">
+                     <AlertCircle size={32} className="mx-auto text-slate-300 mb-2" />
+                     <p className="text-slate-500 font-bold text-xs">Aucun article dans cette sélection</p>
                    </div>
-                 </div>
-               ))}
-               {filteredCatalog.length === 0 && (
-                 <div className="col-span-full py-20 bg-white rounded-2xl border border-slate-200 text-center">
-                   <AlertCircle size={40} className="mx-auto text-slate-300 mb-3" />
-                   <p className="text-slate-500 font-bold text-sm">Aucun article dans cette sélection</p>
+                 )}
+               </div>
+
+               {filteredCatalog.length > 0 && (
+                 <div className="bg-white rounded-xl shadow-2xs border border-slate-200/80 overflow-hidden">
+                   <TablePagination
+                     currentPage={safeCatalogPage}
+                     totalItems={filteredCatalog.length}
+                     itemsPerPage={catalogPerPage}
+                     onPageChange={(page) => setCatalogPage(page)}
+                     onItemsPerPageChange={(size) => setCatalogPerPage(size)}
+                     itemsPerPageOptions={[12, 24, 48, 96]}
+                     itemLabel="articles"
+                   />
                  </div>
                )}
              </div>
+           ) : (
+             /* VUE LISTE MOBILE & TABLEAU COMPACT DESKTOP/TABLETTE */
+             <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-hidden">
+               {/* LISTE COMPACTE MOBILE (< md) */}
+               <div className="md:hidden divide-y divide-slate-100">
+                 {paginatedCatalog.map(item => {
+                   const isLowStock = (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
+                   const itemCurr = item.currency || 'HTG';
+                   const unit = getItemUnitMeasure(item);
+                   return (
+                     <div key={item.id} className="px-3.5 py-2.5 flex items-start justify-between gap-2.5 hover:bg-slate-50/70 transition-colors">
+                       <div className="min-w-0 flex-1 space-y-1">
+                         <div className="flex items-center gap-1.5 flex-wrap">
+                           <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[9px] font-bold uppercase tracking-wider border border-slate-200/60">
+                             {item.category}
+                           </span>
+                           <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold tabular-nums ${
+                             isLowStock ? 'bg-rose-50 text-rose-600 border border-rose-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                           }`}>
+                             {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
+                           </span>
+                         </div>
+                         <p className="text-[13px] font-bold text-slate-900 leading-snug">{item.label}</p>
+                         <div className="flex items-center gap-2 text-[10.5px] text-slate-400">
+                           <span className="truncate">
+                             {item.discipline_name || `Toutes les ${terminology.classes.toLowerCase()}`}
+                           </span>
+                         </div>
+                       </div>
 
-             {/* PAGINATION CATALOGUE GRILLE */}
-             {filteredCatalog.length > 0 && (
-               <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
+                       <div className="flex flex-col items-end gap-1.5 shrink-0">
+                         <span className="text-[13px] font-black text-slate-900 tabular-nums whitespace-nowrap">
+                           {itemCurr === 'USD' ? `$${Number(item.unit_price || 0).toLocaleString()}` : Number(item.unit_price || 0).toLocaleString()}
+                           <span className="text-[9.5px] font-semibold text-slate-400 ml-0.5">{itemCurr}/{unit}</span>
+                         </span>
+                         {canEditPrices && (
+                           <div className="flex items-center gap-1">
+                             <button
+                               type="button"
+                               onClick={() => {
+                                 setQuickUnitItem(item);
+                                 setQuickUnitValue(unit);
+                               }}
+                               className="h-7 px-1.5 bg-indigo-50 text-indigo-700 rounded-lg border border-indigo-200/70 text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                               title="Modifier l'unité"
+                             >
+                               {unit}
+                             </button>
+                             <button
+                               type="button"
+                               onClick={() => { setCatalogFormData({id: item.id, label: item.label, unit_price: item.unit_price.toString(), category: item.category, currency: item.currency || 'HTG', planned_exchange_rate: (item.planned_exchange_rate || 132.50).toString(), stock_quantity: (item.stock_quantity || 0).toString(), low_stock_threshold: (item.low_stock_threshold || 5).toString(), discipline_name: getItemCleanDiscipline(item) || '', unit_measure: unit}); setShowCatalogModal(true); }}
+                               className="w-7 h-7 inline-flex items-center justify-center text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg border border-slate-200/70 cursor-pointer"
+                               title="Modifier"
+                             >
+                               <Edit2 size={13} />
+                             </button>
+                             <button
+                               type="button"
+                               onClick={() => { setDeleteId(item.id); setDeleteType('catalog'); }}
+                               className="w-7 h-7 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg border border-slate-200/70 cursor-pointer"
+                               title="Supprimer"
+                             >
+                               <Trash2 size={13} />
+                             </button>
+                           </div>
+                         )}
+                       </div>
+                     </div>
+                   );
+                 })}
+                 {filteredCatalog.length === 0 && (
+                   <div className="py-12 px-4 text-center">
+                     <AlertCircle size={32} className="mx-auto text-slate-300 mb-2" />
+                     <p className="text-slate-500 font-bold text-xs">Aucun article dans cette sélection</p>
+                   </div>
+                 )}
+               </div>
+
+               {/* TABLEAU DENSE DESKTOP / TABLETTE (md+) */}
+               <div className="hidden md:block overflow-x-auto">
+                 <table className="w-full text-left border-collapse">
+                   <thead>
+                     <tr className="bg-slate-50/95 text-[10px] font-bold tracking-wider border-b border-slate-200/80 text-slate-400 uppercase">
+                       <th className="px-3.5 lg:px-4 py-2 whitespace-nowrap">Catégorie</th>
+                       <th className="px-3.5 lg:px-4 py-2">Article & {terminology.class}</th>
+                       <th className="px-3 lg:px-4 py-2 whitespace-nowrap">Unité</th>
+                       <th className="px-3 lg:px-4 py-2 text-right whitespace-nowrap">Stock</th>
+                       <th className="px-3 lg:px-4 py-2 text-right whitespace-nowrap">Prix Unitaire</th>
+                       {canEditPrices && <th className="px-3 lg:px-4 py-2 text-right whitespace-nowrap w-[84px]">Actions</th>}
+                     </tr>
+                   </thead>
+                   <tbody className="divide-y divide-slate-100">
+                     {paginatedCatalog.map(item => {
+                       const isLowStock = (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
+                       const itemCurr = item.currency || 'HTG';
+                       const unit = getItemUnitMeasure(item);
+                       return (
+                         <tr key={item.id} className="group hover:bg-indigo-50/30 transition-colors">
+                           <td className="px-3.5 lg:px-4 py-2 whitespace-nowrap">
+                             <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md font-bold text-[9.5px] tracking-wider uppercase border border-slate-200/70">
+                               {item.category}
+                             </span>
+                           </td>
+                           <td className="px-3.5 lg:px-4 py-2 min-w-[200px]">
+                             <p className="text-[13px] font-bold text-slate-900 leading-snug">{item.label}</p>
+                             {item.discipline_name ? (
+                               <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.2 rounded">
+                                 <Tag size={9} /> {item.discipline_name}
+                               </span>
+                             ) : (
+                               <span className="block text-[10.5px] font-medium text-slate-400 leading-tight">
+                                 Toutes les {terminology.classes.toLowerCase()}
+                               </span>
+                             )}
+                           </td>
+                           <td className="px-3 lg:px-4 py-2 whitespace-nowrap">
+                             {canEditPrices ? (
+                               <button
+                                 type="button"
+                                 onClick={() => {
+                                   setQuickUnitItem(item);
+                                   setQuickUnitValue(unit);
+                                 }}
+                                 className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-md border border-indigo-200/80 text-[11px] font-bold transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                 title={`Unité : ${unit} — Cliquer pour modifier`}
+                               >
+                                 <span>{unit}</span>
+                                 <Edit2 size={9.5} className="opacity-60" />
+                               </button>
+                             ) : (
+                               <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md text-[11px] font-semibold">
+                                 {unit}
+                               </span>
+                             )}
+                           </td>
+                           <td className="px-3 lg:px-4 py-2 text-right whitespace-nowrap">
+                             <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums ${
+                               isLowStock 
+                                 ? 'bg-rose-50 text-rose-600 border border-rose-200/70' 
+                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                             }`}>
+                               {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
+                             </span>
+                           </td>
+                           <td className="px-3 lg:px-4 py-2 text-right whitespace-nowrap tabular-nums">
+                             <span className="text-[13.5px] font-black text-slate-900">
+                               {itemCurr === 'USD' ? `$${Number(item.unit_price || 0).toLocaleString()}` : Number(item.unit_price || 0).toLocaleString()}
+                             </span>
+                             <span className="text-[10px] font-semibold text-slate-400 ml-1">
+                               {itemCurr} / {unit}
+                             </span>
+                           </td>
+                           {canEditPrices && (
+                             <td className="px-3 lg:px-4 py-2 text-right whitespace-nowrap">
+                               <div className="inline-flex items-center justify-end gap-0.5">
+                                 <button 
+                                   type="button"
+                                   onClick={() => { setCatalogFormData({id: item.id, label: item.label, unit_price: item.unit_price.toString(), category: item.category, currency: item.currency || 'HTG', planned_exchange_rate: (item.planned_exchange_rate || 132.50).toString(), stock_quantity: (item.stock_quantity || 0).toString(), low_stock_threshold: (item.low_stock_threshold || 5).toString(), discipline_name: getItemCleanDiscipline(item) || '', unit_measure: unit}); setShowCatalogModal(true); }} 
+                                   className="w-7 h-7 inline-flex items-center justify-center text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer" 
+                                   title="Modifier / Ajuster le prix"
+                                 >
+                                   <Edit2 size={14} />
+                                 </button>
+                                 <button 
+                                   type="button"
+                                   onClick={() => { setDeleteId(item.id); setDeleteType('catalog'); }} 
+                                   className="w-7 h-7 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer" 
+                                   title="Supprimer"
+                                 >
+                                   <Trash2 size={14} />
+                                 </button>
+                               </div>
+                             </td>
+                           )}
+                         </tr>
+                       );
+                     })}
+                     {filteredCatalog.length === 0 && (
+                       <tr>
+                         <td colSpan={canEditPrices ? 6 : 5} className="py-16 text-center">
+                           <AlertCircle size={32} className="mx-auto text-slate-300 mb-2" />
+                           <p className="text-slate-500 font-bold text-xs">Aucun article dans cette sélection</p>
+                         </td>
+                       </tr>
+                     )}
+                   </tbody>
+                 </table>
+               </div>
+
+               {/* PAGINATION CATALOGUE */}
+               {filteredCatalog.length > 0 && (
                  <TablePagination
                    currentPage={safeCatalogPage}
                    totalItems={filteredCatalog.length}
                    itemsPerPage={catalogPerPage}
                    onPageChange={(page) => setCatalogPage(page)}
                    onItemsPerPageChange={(size) => setCatalogPerPage(size)}
-                   itemsPerPageOptions={[12, 24, 48, 96]}
+                   itemsPerPageOptions={[10, 25, 50, 100]}
                    itemLabel="articles"
                  />
-               </div>
-             )}
-           </div>
-           ) : (
-             /* VUE TABLEAU RESTRUCTURÉE ET ÉPURÉE */
-             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden min-h-[400px]">
-                <div className="overflow-x-auto">
-                   <table className="w-full text-left border-collapse">
-                      <thead>
-                         <tr className="bg-slate-50 text-[10px] font-black tracking-widest border-b border-slate-200 text-slate-400 uppercase">
-                            <th className="px-6 py-4">CATÉGORIE</th>
-                            <th className="px-6 py-4">ARTICLE & {terminology.class.toUpperCase()}</th>
-                            <th className="px-6 py-4">UNITÉ</th>
-                            <th className="px-6 py-4 text-right">DISPONIBILITÉ STOCK</th>
-                            <th className="px-6 py-4 text-right">PRIX UNITAIRE (HTG)</th>
-                            {user.role !== UserRole.SECRETARY && <th className="px-6 py-4 text-center">ACTIONS</th>}
-                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                         {paginatedCatalog.map(item => (
-                           <tr key={item.id} className="group hover:bg-slate-50/70 transition-colors">
-                             <td className="px-6 py-4">
-                                <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg font-extrabold text-[10px] tracking-wider uppercase border border-slate-200">{item.category}</span>
-                             </td>
-                             <td className="px-6 py-4">
-                                <p className="text-sm font-bold text-slate-900">{item.label}</p>
-                                {item.discipline_name ? (
-                                  <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-md">
-                                    <Tag size={10} /> {item.discipline_name}
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold text-slate-400">
-                                    Toutes les {terminology.classes.toLowerCase()}
-                                  </span>
-                                )}
-                             </td>
-                             <td className="px-6 py-4 font-bold text-xs text-indigo-700">
-                                <button
-                                   type="button"
-                                   onClick={() => {
-                                     setQuickUnitItem(item);
-                                     setQuickUnitValue(getItemUnitMeasure(item));
-                                   }}
-                                   className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg border border-indigo-200 transition-colors inline-flex items-center gap-1 cursor-pointer"
-                                   title={`Unité : ${getItemUnitMeasure(item)} — Cliquer pour changer`}
-                                 >
-                                   <span>{getItemUnitMeasure(item)}</span>
-                                   <Edit2 size={10} className="opacity-60" />
-                                 </button>
-                             </td>
-                             <td className="px-6 py-4 text-right">
-                                <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold font-mono ${
-                                  (item.stock_quantity || 0) <= (item.low_stock_threshold || 5) 
-                                    ? 'bg-rose-50 text-rose-600 border border-rose-100' 
-                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                                }`}>
-                                  {formatQuantityWithUnit(item.stock_quantity || 0, getItemUnitMeasure(item))}
-                                </span>
-                             </td>
-                             <td className="px-6 py-4 text-right">
-                                <p className="text-base font-black text-slate-900 tracking-tight font-mono">{item.unit_price.toLocaleString()} <span className="text-xs font-normal text-slate-500">HTG / {getItemUnitMeasure(item)}</span></p>
-                             </td>
-                             {user.role !== UserRole.SECRETARY && (
-                               <td className="px-6 py-4 text-center">
-                                  <div className="flex items-center justify-center gap-1">
-                                     <button onClick={() => { setCatalogFormData({id: item.id, label: item.label, unit_price: item.unit_price.toString(), category: item.category, currency: item.currency || 'HTG', planned_exchange_rate: (item.planned_exchange_rate || 132.50).toString(), stock_quantity: (item.stock_quantity || 0).toString(), low_stock_threshold: (item.low_stock_threshold || 5).toString(), discipline_name: getItemCleanDiscipline(item) || '', unit_measure: getItemUnitMeasure(item)}); setShowCatalogModal(true); }} className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all" title="Modifier"><Edit2 size={16} /></button>
-                                     <button onClick={() => { setDeleteId(item.id); setDeleteType('catalog'); }} className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all" title="Supprimer"><Trash2 size={16} /></button>
-                                  </div>
-                               </td>
-                             )}
-                           </tr>
-                         ))}
-                         {filteredCatalog.length === 0 && (
-                           <tr>
-                             <td colSpan={user.role !== UserRole.SECRETARY ? 5 : 4} className="py-24 text-center">
-                                <AlertCircle size={40} className="mx-auto text-slate-300 mb-3" />
-                                <p className="text-slate-500 font-bold text-xs">Aucun article dans cette sélection</p>
-                             </td>
-                           </tr>
-                         )}
-                      </tbody>
-                   </table>
-                </div>
-
-                {/* PAGINATION CATALOGUE TABLEAU */}
-                {filteredCatalog.length > 0 && (
-                  <TablePagination
-                    currentPage={safeCatalogPage}
-                    totalItems={filteredCatalog.length}
-                    itemsPerPage={catalogPerPage}
-                    onPageChange={(page) => setCatalogPage(page)}
-                    onItemsPerPageChange={(size) => setCatalogPerPage(size)}
-                    itemsPerPageOptions={[10, 25, 50, 100]}
-                    itemLabel="articles"
-                  />
-                )}
+               )}
              </div>
            )}
         </div>

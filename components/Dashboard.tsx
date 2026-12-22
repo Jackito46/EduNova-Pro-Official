@@ -109,6 +109,8 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const isDisciplineEnabled = isModuleEnabled('discipline');
   const isFinanceEnabled = isModuleEnabled('finance');
   const isExamsEnabled = isModuleEnabled('exams');
+  const isInventoryEnabled = isModuleEnabled('inventory');
+  const isSuperAdminUser = Boolean(user?.is_super_admin || user?.role === UserRole.SUPER_ADMIN || (user?.role as any) === 'SUPER_ADMIN');
 
   const [academicYears, setAcademicYears] = useState<any[]>(() => contextAcademicYears || []);
   const [selectedYearId, setSelectedYearId] = useState<string>(() => selectedAcademicYearId || '');
@@ -4565,14 +4567,16 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </Link>
                 )}
 
-                {[UserRole.SUPER_ADMIN, UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR, UserRole.ACCOUNTANT, UserRole.SECRETARY].includes(user.role) && isFinanceEnabled && (
+                {[UserRole.SUPER_ADMIN, UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR, UserRole.ACCOUNTANT, UserRole.SECRETARY].includes(user.role) && isFinanceEnabled && (isInventoryEnabled || isSuperAdminUser) && (
                 <Link to="/economat/fournitures" className="flex items-center p-2.5 rounded-xl hover:bg-purple-50/50 border border-slate-100 hover:border-purple-200 transition-all group shadow-2xs">
                   <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center group-hover:scale-105 transition-transform shrink-0 border border-purple-100/60">
                     <ShoppingCart size={16} />
                   </div>
                   <div className="ml-2.5 min-w-0 flex-1">
-                    <p className="text-xs font-bold text-slate-900 truncate group-hover:text-purple-600">Vente Fournitures</p>
-                    <p className="text-[10px] text-slate-400 truncate">Boutique & Articles</p>
+                    <p className="text-xs font-bold text-slate-900 truncate group-hover:text-purple-600">
+                      Vente Fournitures{!isInventoryEnabled && isSuperAdminUser ? ' (Off)' : ''}
+                    </p>
+                    <p className="text-[10px] text-slate-400 truncate">Livres, Uniformes & Stocks</p>
                   </div>
                   <ChevronRight size={14} className="ml-auto text-slate-300 group-hover:text-purple-500 shrink-0" />
                 </Link>

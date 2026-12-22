@@ -1,6 +1,7 @@
 import React from 'react';
 import { useSchool } from '../contexts/SchoolContext';
 import { Link, useNavigate } from 'react-router-dom';
+import { UserRole } from '../types';
 import { motion } from 'framer-motion';
 import { 
   UserPlus, Receipt, Sparkles, AlertCircle, ShoppingCart, 
@@ -19,8 +20,10 @@ export const SecretaryDashboardView: React.FC<SecretaryDashboardProps> = ({
   user, stats, directorStats, terminology, academicYears = [] 
 }) => {
   const navigate = useNavigate();
-  const { school } = useSchool();
+  const { school, isModuleEnabled } = useSchool();
   const isPresencesEnabled = school?.global_settings?.modules?.presences ?? (school?.school_type !== 'UNIVERSITY' && school?.school_type !== 'PROFESSIONAL');
+  const isInventoryEnabled = isModuleEnabled('inventory');
+  const isSuperAdminUser = Boolean(user?.is_super_admin || user?.role === UserRole.SUPER_ADMIN || (user?.role as any) === 'SUPER_ADMIN');
   const hasFutureSession = academicYears.some((y: any) => y.status === 'FUTURE');
   const futureYearObj = academicYears.find((y: any) => y.status === 'FUTURE');
   const activeYearObj = academicYears.find((y: any) => y.status === 'ACTIVE' || y.is_active);
@@ -264,6 +267,7 @@ export const SecretaryDashboardView: React.FC<SecretaryDashboardProps> = ({
              </motion.button>
 
              {/* 6. Vendre Fourniture (Amber) */}
+             {(isInventoryEnabled || isSuperAdminUser) && (
              <motion.button 
                 variants={itemVariants}
                 onClick={() => navigate('/economat/fournitures')} 
@@ -274,6 +278,7 @@ export const SecretaryDashboardView: React.FC<SecretaryDashboardProps> = ({
                 </div>
                 <span className="font-bold text-xs text-center">Vendre Fourniture</span>
              </motion.button>
+             )}
 
              {/* 7. Signatures des Cours (Teal) */}
              <motion.button 

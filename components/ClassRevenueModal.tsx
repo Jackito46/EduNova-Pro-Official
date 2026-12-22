@@ -5,13 +5,9 @@ import {
   X, 
   Search, 
   ArrowUpDown, 
-  Download, 
   Copy, 
   Check, 
   Layers, 
-  Award, 
-  Sparkles,
-  School,
   FileSpreadsheet
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -51,11 +47,9 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc' | 'alpha'>('desc');
   const [copied, setCopied] = useState(false);
 
-  // Libellés dynamiques respectant la terminologie d'établissement
   const optionLabel = terminology.option || 'Classe';
   const optionsLabel = terminology.options || 'Classes';
 
-  // Fermeture par touche Echap
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -70,7 +64,6 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
     };
   }, [isOpen, onClose]);
 
-  // Réinitialiser la recherche à l'ouverture
   useEffect(() => {
     if (isOpen) {
       setSearchTerm('');
@@ -78,31 +71,30 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
     }
   }, [isOpen]);
 
-  // Données filtrées et triées
   const processedData = useMemo(() => {
-    let result = data.filter(item => 
-      item.name.toLowerCase().includes(searchTerm.trim().toLowerCase())
+    const term = searchTerm.trim().toLowerCase();
+    const result = data.filter(item =>
+      item.name.toLowerCase().includes(term)
     );
 
     if (sortOrder === 'desc') {
       result.sort((a, b) => b.montant - a.montant);
     } else if (sortOrder === 'asc') {
       result.sort((a, b) => a.montant - b.montant);
-    } else if (sortOrder === 'alpha') {
+    } else {
       result.sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }));
     }
 
     return result;
   }, [data, searchTerm, sortOrder]);
 
-  // Métriques de synthèse compactes
   const metrics = useMemo(() => {
     const totalCount = data.length;
     const contributingCount = data.filter(d => d.montant > 0).length;
     const average = contributingCount > 0 ? Math.round(totalCollected / contributingCount) : 0;
     const topItem = [...data].sort((a, b) => b.montant - a.montant)[0];
-    const topPercentage = (totalCollected > 0 && topItem) 
-      ? ((topItem.montant / totalCollected) * 100).toFixed(1) 
+    const topPercentage = (totalCollected > 0 && topItem)
+      ? ((topItem.montant / totalCollected) * 100).toFixed(1)
       : '0.0';
     const maxMontant = data.length > 0 ? Math.max(...data.map(d => d.montant), 1) : 1;
 
@@ -116,7 +108,6 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
     };
   }, [data, totalCollected]);
 
-  // Export CSV
   const handleExportCSV = () => {
     if (data.length === 0) {
       toast.error("Aucune donnée à exporter.");
@@ -131,7 +122,7 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
 
     const csvContent = [
       `"Recettes par ${optionLabel} - ${schoolName || 'Établissement'}"`,
-      `"Total Général: ${totalCollected.toLocaleString()} HTG eq."`,
+      `"Total Général: ${totalCollected.toLocaleString()} HTG${hasUSD ? ' eq.' : ''}"`,
       `"Date: ${new Date().toLocaleDateString('fr-FR')}"`,
       '',
       headers.join(','),
@@ -151,12 +142,11 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
     toast.success("Fichier CSV exporté avec succès.");
   };
 
-  // Copier le résumé texte
   const handleCopySummary = () => {
     if (data.length === 0) return;
 
     const lines = [
-      `📊 Recettes par ${optionLabel} (Global) - ${schoolName || 'Établissement'}`,
+      `Recettes par ${optionLabel} (Global) - ${schoolName || 'Établissement'}`,
       `Total Général: ${totalCollected.toLocaleString()} HTG${hasUSD ? ' eq.' : ''}`,
       `Date: ${new Date().toLocaleDateString('fr-FR')}`,
       '----------------------------------------',
@@ -172,235 +162,263 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
     setTimeout(() => setCopied(false), 2500);
   };
 
+  const sortLabel = sortOrder === 'desc' ? 'Décroissant' : sortOrder === 'asc' ? 'Croissant' : 'Nom (A–Z)';
+
   return (
     <AnimatePresence>
       {isOpen && (
-        <div 
-          className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 md:p-6 bg-slate-900/60 backdrop-blur-sm"
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/60 backdrop-blur-[3px]"
           onClick={onClose}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 8 }}
+            initial={{ opacity: 0, scale: 0.97, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 8 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200/80 w-full max-w-2xl max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden text-slate-800"
+            exit={{ opacity: 0, scale: 0.97, y: 10 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200/80 w-full sm:max-w-2xl lg:max-w-[700px] max-h-[92vh] sm:max-h-[86vh] flex flex-col overflow-hidden text-slate-800"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* EN-TÊTE COMPACT ET MODERNE */}
-            <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-gradient-to-r from-emerald-50/50 via-teal-50/25 to-transparent flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 sm:w-11 sm:h-11 bg-emerald-100/80 text-emerald-700 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0 shadow-xs border border-emerald-200/60">
-                  <TrendingUp size={22} className="stroke-[2.2]" />
+            {/* EN-TÊTE ULTRA-COMPACT */}
+            <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-100 bg-white flex items-center justify-between gap-2.5 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center shrink-0 border border-emerald-200/60">
+                  <TrendingUp size={17} className="stroke-[2.2]" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate leading-tight">
-                      Recettes par {optionLabel} <span className="text-emerald-700 text-sm sm:text-base font-bold">(Global)</span>
+                  <div className="flex items-baseline gap-1.5 min-w-0">
+                    <h3 className="text-sm sm:text-[15px] font-black text-slate-900 tracking-tight truncate leading-tight">
+                      Recettes par {optionLabel}
                     </h3>
+                    <span className="text-[11px] font-bold text-emerald-600 shrink-0">Global</span>
                   </div>
-                  <p className="text-xs text-slate-500 break-words mt-0.5">
-                    {schoolName ? `${schoolName} • ` : ''}Détail consolidé des encaissements effectifs • {data.length} {optionsLabel.toLowerCase()}
+                  <p className="text-[11px] text-slate-500 truncate leading-snug">
+                    {schoolName ? `${schoolName} · ` : ''}Encaissements effectifs ({data.length})
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
+                  type="button"
                   onClick={handleExportCSV}
-                  title="Exporter au format CSV"
-                  className="p-2 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50/80 rounded-xl transition-colors hidden sm:inline-flex items-center justify-center"
+                  title="Exporter en CSV"
+                  aria-label="Exporter en CSV"
+                  className="h-8 px-2 sm:px-2.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors inline-flex items-center gap-1.5 text-[11px] font-semibold border border-transparent hover:border-emerald-200/60 cursor-pointer"
                 >
-                  <FileSpreadsheet size={18} />
+                  <FileSpreadsheet size={15} />
+                  <span className="hidden md:inline">CSV</span>
                 </button>
                 <button
+                  type="button"
                   onClick={handleCopySummary}
-                  title="Copier le résumé dans le presse-papier"
-                  className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50/80 rounded-xl transition-colors hidden sm:inline-flex items-center justify-center"
+                  title="Copier le résumé"
+                  aria-label="Copier le résumé"
+                  className="h-8 px-2 sm:px-2.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors inline-flex items-center gap-1.5 text-[11px] font-semibold border border-transparent hover:border-indigo-200/60 cursor-pointer"
                 >
-                  {copied ? <Check size={18} className="text-emerald-600" /> : <Copy size={18} />}
+                  {copied ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
+                  <span className="hidden md:inline">{copied ? 'Copié' : 'Copier'}</span>
                 </button>
-                <button 
+                <div className="w-px h-4 bg-slate-200 mx-0.5" />
+                <button
+                  type="button"
                   onClick={onClose}
-                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                  className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                   title="Fermer (Échap)"
+                  aria-label="Fermer"
                 >
-                  <X size={20} />
+                  <X size={17} />
                 </button>
               </div>
             </div>
 
-            {/* BANDEAU SYNTHÉTIQUE COMPACT (KPIs RAPIDES) */}
-            <div className="px-4 sm:px-6 py-2.5 bg-slate-50/70 border-b border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs shrink-0">
-              <div className="bg-white/80 p-2 rounded-xl border border-slate-200/60 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">Total Collecté</span>
-                <span className="text-xs sm:text-sm font-black text-emerald-700 font-mono block truncate">
-                  {totalCollected.toLocaleString()} <span className="text-[10px] font-normal text-slate-400">HTG</span>
+            {/* BANDEAU KPI DENSE (1 LIGNE SUR TABLETTE/DESKTOP, 2x2 COMPACT SUR MOBILE) */}
+            <div className="px-3.5 sm:px-5 py-2 bg-slate-50/80 border-b border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 shrink-0">
+              <div className="bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/60 min-w-0">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-1 truncate">
+                  Total Collecté
+                </span>
+                <span className="text-xs sm:text-[13px] font-black text-emerald-700 tabular-nums block truncate leading-tight">
+                  {totalCollected.toLocaleString()} <span className="text-[9.5px] font-semibold text-slate-400">HTG</span>
                 </span>
               </div>
-              <div className="bg-white/80 p-2 rounded-xl border border-slate-200/60 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">{optionsLabel} Actives</span>
-                <span className="text-xs sm:text-sm font-black text-slate-800 font-mono block truncate">
-                  {metrics.contributingCount} <span className="text-[10px] font-normal text-slate-400">/ {metrics.totalCount}</span>
+              <div className="bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/60 min-w-0">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-1 truncate">
+                  {optionsLabel} actives
+                </span>
+                <span className="text-xs sm:text-[13px] font-black text-slate-800 tabular-nums block truncate leading-tight">
+                  {metrics.contributingCount} <span className="text-[10px] font-semibold text-slate-400">/ {metrics.totalCount}</span>
                 </span>
               </div>
-              <div className="bg-white/80 p-2 rounded-xl border border-slate-200/60 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">Moyenne / {optionLabel}</span>
-                <span className="text-xs sm:text-sm font-black text-indigo-600 font-mono block truncate">
-                  {metrics.average.toLocaleString()} <span className="text-[10px] font-normal text-slate-400">HTG</span>
+              <div className="bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/60 min-w-0">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-1 truncate">
+                  Moy. / {optionLabel}
+                </span>
+                <span className="text-xs sm:text-[13px] font-black text-indigo-600 tabular-nums block truncate leading-tight">
+                  {metrics.average.toLocaleString()} <span className="text-[9.5px] font-semibold text-slate-400">HTG</span>
                 </span>
               </div>
-              <div className="bg-white/80 p-2 rounded-xl border border-slate-200/60 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">Leader Collecte</span>
-                <span className="text-xs sm:text-sm font-black text-slate-900 truncate block" title={metrics.topItem?.name}>
-                  {metrics.topItem ? metrics.topItem.name : '—'} <span className="text-[10px] text-emerald-600 font-bold font-mono">({metrics.topPercentage}%)</span>
+              <div className="bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/60 min-w-0">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-1 truncate">
+                  Leader
+                </span>
+                <span className="text-xs sm:text-[13px] font-black text-slate-900 truncate block leading-tight" title={metrics.topItem?.name}>
+                  {metrics.topItem ? metrics.topItem.name : '—'}{' '}
+                  <span className="text-[10px] text-emerald-600 font-bold tabular-nums">({metrics.topPercentage}%)</span>
                 </span>
               </div>
             </div>
 
             {/* BARRE D'OUTILS COMPACTE : RECHERCHE & TRI */}
-            <div className="px-4 sm:px-6 py-2.5 bg-white border-b border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shrink-0">
-              <div className="relative flex-1">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <div className="px-3.5 sm:px-5 py-2 bg-white border-b border-slate-100 flex items-center gap-2 shrink-0">
+              <div className="relative flex-1 min-w-0">
+                <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={`Rechercher une ${optionLabel.toLowerCase()}...`}
-                  className="w-full pl-9 pr-8 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all font-medium"
+                  placeholder={`Filtrer (${optionLabel.toLowerCase()})...`}
+                  className="w-full h-8 pl-8 pr-7 text-xs bg-slate-50/90 border border-slate-200/90 rounded-lg placeholder:text-slate-400 text-slate-800 focus:outline-none focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all font-medium"
                 />
                 {searchTerm && (
                   <button
+                    type="button"
                     onClick={() => setSearchTerm('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                    aria-label="Effacer la recherche"
                   >
-                    <X size={13} />
+                    <X size={12} />
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 justify-between sm:justify-end text-xs">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider hidden sm:inline">Tri:</span>
-                <button
-                  onClick={() => setSortOrder(sortOrder === 'desc' ? 'asc' : sortOrder === 'asc' ? 'alpha' : 'desc')}
-                  className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-xl border border-slate-200/80 font-bold text-[11px] transition-all flex items-center gap-1.5 shadow-2xs shrink-0"
-                  title="Changer l'ordre de tri"
-                >
-                  <ArrowUpDown size={12} className="text-slate-400" />
-                  <span>
-                    {sortOrder === 'desc' && 'Montant (Décroissant)'}
-                    {sortOrder === 'asc' && 'Montant (Croissant)'}
-                    {sortOrder === 'alpha' && 'Nom (A-Z)'}
-                  </span>
-                </button>
+              <button
+                type="button"
+                onClick={() => setSortOrder(sortOrder === 'desc' ? 'asc' : sortOrder === 'asc' ? 'alpha' : 'desc')}
+                className="h-8 px-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-200/90 font-semibold text-[11px] transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+                title={`Ordre de tri actuel : ${sortLabel} — cliquer pour changer`}
+              >
+                <ArrowUpDown size={12} className="text-slate-400" />
+                <span>{sortLabel}</span>
+              </button>
 
-                <span className="text-[11px] font-bold text-slate-500 bg-slate-100/80 px-2 py-1 rounded-lg">
-                  {processedData.length} {processedData.length > 1 ? optionsLabel.toLowerCase() : optionLabel.toLowerCase()}
-                </span>
-              </div>
+              <span className="hidden sm:inline-flex items-center h-8 px-2 rounded-lg bg-slate-100/80 text-[11px] font-bold text-slate-500 tabular-nums shrink-0 whitespace-nowrap">
+                {processedData.length}/{data.length}
+              </span>
             </div>
 
-            {/* CORPS DE TABLE DENSE, ERGONOMIQUE ET RESPONSIVE */}
-            <div className="flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-2.5 space-y-1.5 min-h-[180px]">
+            {/* TABLEAU COMPACT À LIGNES FINES & EN-TÊTE FIXE */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar min-h-[160px] bg-white">
               {processedData.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 space-y-2">
-                  <Layers size={32} className="mx-auto text-slate-300 stroke-[1.5]" />
-                  <p className="text-sm font-semibold">Aucune {optionLabel.toLowerCase()} trouvée</p>
-                  <p className="text-xs text-slate-400">Modifiez votre recherche ou réinitialisez le filtre.</p>
+                <div className="py-10 px-4 text-center text-slate-400 space-y-1.5">
+                  <Layers size={26} className="mx-auto text-slate-300 stroke-[1.6]" />
+                  <p className="text-xs font-bold text-slate-600">Aucun résultat</p>
+                  <p className="text-[11px] text-slate-400">Modifiez votre filtre pour afficher d&apos;autres entrées.</p>
                 </div>
               ) : (
                 <>
-                  {/* EN-TÊTE DE COLONNES (Visible sur écran moyen et large) */}
-                  <div className="hidden sm:grid sm:grid-cols-12 text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 py-1.5 border-b border-slate-100">
-                    <div className="col-span-1 text-center">Rang</div>
+                  {/* En-tête de colonnes fixe (tablette & desktop) */}
+                  <div className="hidden sm:grid sm:grid-cols-12 sticky top-0 z-10 bg-slate-50/95 backdrop-blur-sm border-b border-slate-200/70 px-5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    <div className="col-span-1 text-center">#</div>
                     <div className="col-span-4">{optionLabel}</div>
-                    <div className="col-span-3 text-center">Poids relatif</div>
+                    <div className="col-span-3 pl-2">Poids relatif</div>
                     <div className="col-span-2 text-right">Montant</div>
                     <div className="col-span-2 text-right">% Total</div>
                   </div>
 
-                  {/* LIGNES OPTIMISÉES DENSES */}
-                  <div className="space-y-1 sm:space-y-1">
+                  {/* Liste dense séparée par des filets fins */}
+                  <div className="divide-y divide-slate-100">
                     {processedData.map((item, idx) => {
-                      const percentage = totalCollected > 0 
-                        ? ((item.montant / totalCollected) * 100).toFixed(1) 
-                        : '0.0';
-                      const relativeWidth = metrics.maxMontant > 0 
-                        ? Math.min(100, Math.max(2, (item.montant / metrics.maxMontant) * 100))
+                      const pctValue = totalCollected > 0 ? (item.montant / totalCollected) * 100 : 0;
+                      const percentage = pctValue.toFixed(1);
+                      const relativeWidth = metrics.maxMontant > 0
+                        ? Math.min(100, item.montant > 0 ? Math.max(2, (item.montant / metrics.maxMontant) * 100) : 0)
                         : 0;
 
-                      // Badge de rang prestigieux pour le top 3
-                      const isTop1 = idx === 0 && sortOrder === 'desc';
-                      const isTop2 = idx === 1 && sortOrder === 'desc';
-                      const isTop3 = idx === 2 && sortOrder === 'desc';
+                      const isTop1 = idx === 0 && sortOrder === 'desc' && item.montant > 0;
+                      const isTop2 = idx === 1 && sortOrder === 'desc' && item.montant > 0;
+                      const isTop3 = idx === 2 && sortOrder === 'desc' && item.montant > 0;
+
+                      const rankBadge = isTop1
+                        ? 'bg-amber-100 text-amber-800 border-amber-300/80'
+                        : isTop2
+                        ? 'bg-slate-200/90 text-slate-700 border-slate-300/80'
+                        : isTop3
+                        ? 'bg-orange-100 text-orange-800 border-orange-200/80'
+                        : '';
+
+                      const pctBadge = pctValue >= 20
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
+                        : pctValue >= 5
+                        ? 'bg-sky-50 text-sky-700 border-sky-200/70'
+                        : 'bg-slate-50 text-slate-600 border-slate-200/70';
 
                       return (
                         <div
                           key={item.name}
-                          className="group bg-slate-50/40 hover:bg-emerald-50/40 border border-slate-100/80 hover:border-emerald-200/60 rounded-xl px-2.5 sm:px-3 py-2 transition-all flex flex-col sm:grid sm:grid-cols-12 sm:items-center gap-1.5 sm:gap-2"
+                          className="hover:bg-emerald-50/40 transition-colors px-3.5 sm:px-5 py-2 sm:py-2 flex flex-col sm:grid sm:grid-cols-12 sm:items-center gap-1.5 sm:gap-2"
                         >
-                          {/* VUE DESKTOP & TABLETTE */}
-                          <div className="sm:col-span-1 hidden sm:flex items-center justify-center">
-                            {isTop1 ? (
-                              <span className="w-5 h-5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black flex items-center justify-center border border-amber-300 shadow-2xs">
-                                1
-                              </span>
-                            ) : isTop2 ? (
-                              <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-800 text-[10px] font-black flex items-center justify-center border border-slate-300">
-                                2
-                              </span>
-                            ) : isTop3 ? (
-                              <span className="w-5 h-5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-black flex items-center justify-center border border-orange-200">
-                                3
+                          {/* Rang (desktop/tablette) */}
+                          <div className="hidden sm:flex sm:col-span-1 items-center justify-center">
+                            {rankBadge ? (
+                              <span className={`w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center border ${rankBadge}`}>
+                                {idx + 1}
                               </span>
                             ) : (
-                              <span className="text-[11px] font-bold text-slate-400 font-mono">
-                                #{idx + 1}
+                              <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                                {idx + 1}
                               </span>
                             )}
                           </div>
 
-                          <div className="sm:col-span-4 flex items-center justify-between sm:justify-start gap-2">
+                          {/* Nom + montant mobile sur la même ligne */}
+                          <div className="sm:col-span-4 flex items-center justify-between gap-2 min-w-0">
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="sm:hidden text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
-                                #{idx + 1}
+                              <span className={`sm:hidden w-5 h-5 rounded-full text-[9.5px] font-black flex items-center justify-center shrink-0 tabular-nums border ${rankBadge || 'bg-slate-100 text-slate-500 border-slate-200/70'}`}>
+                                {idx + 1}
                               </span>
-                              <span className="font-bold text-slate-800 text-xs sm:text-sm truncate" title={item.name}>
+                              <span className="font-bold text-slate-800 text-[12.5px] sm:text-[13px] truncate" title={item.name}>
                                 {item.name}
                               </span>
                             </div>
 
-                            {/* Montant mobile affiché en ligne */}
-                            <div className="sm:hidden text-right">
-                              <span className="font-black text-slate-900 text-xs font-mono">
-                                {item.montant.toLocaleString()} <span className="text-[9px] text-slate-400 font-normal">HTG</span>
+                            <div className="sm:hidden flex items-center gap-1.5 shrink-0 tabular-nums">
+                              <span className="font-black text-slate-900 text-xs whitespace-nowrap">
+                                {item.montant.toLocaleString()} <span className="text-[9.5px] text-slate-400 font-semibold">HTG</span>
+                              </span>
+                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${pctBadge}`}>
+                                {percentage}%
                               </span>
                             </div>
                           </div>
 
-                          {/* BARRE DE PROGRESSION VISUELLE FLUIDE */}
-                          <div className="sm:col-span-3 w-full">
-                            <div className="w-full bg-slate-200/70 h-1.5 rounded-full overflow-hidden">
+                          {/* Barre de progression fluide */}
+                          <div className="sm:col-span-3 sm:pl-2 w-full">
+                            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                               <div
                                 className={`h-full rounded-full transition-all duration-500 ${
-                                  isTop1 ? 'bg-gradient-to-r from-emerald-500 to-teal-400' : 'bg-emerald-500'
+                                  isTop1 ? 'bg-gradient-to-r from-emerald-500 to-teal-400' : item.montant > 0 ? 'bg-emerald-500/85' : 'bg-transparent'
                                 }`}
                                 style={{ width: `${relativeWidth}%` }}
                               />
                             </div>
                           </div>
 
-                          <div className="sm:col-span-2 hidden sm:block text-right font-black text-slate-900 text-xs font-mono">
-                            {item.montant.toLocaleString()} <span className="text-[10px] text-slate-400 font-normal">HTG</span>
+                          {/* Montant (desktop/tablette) */}
+                          <div className="hidden sm:block sm:col-span-2 text-right tabular-nums whitespace-nowrap">
+                            <span className="font-extrabold text-slate-900 text-[12.5px]">
+                              {item.montant.toLocaleString()}
+                            </span>
+                            <span className="text-[9.5px] text-slate-400 font-semibold ml-1">HTG</span>
                           </div>
 
-                          <div className="sm:col-span-2 flex items-center justify-between sm:justify-end gap-1.5">
-                            <span className="sm:hidden text-[10px] text-slate-400 font-medium">Part de la classe :</span>
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold font-mono border ${
-                              Number(percentage) >= 10 
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60'
-                                : 'bg-blue-50 text-blue-700 border-blue-200/60'
-                            }`}>
+                          {/* % Total (desktop/tablette) */}
+                          <div className="hidden sm:flex sm:col-span-2 items-center justify-end">
+                            <span className={`inline-flex items-center justify-center min-w-[48px] px-1.5 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums border ${pctBadge}`}>
                               {percentage}%
                             </span>
                           </div>
@@ -412,40 +430,38 @@ export const ClassRevenueModal: React.FC<ClassRevenueModalProps> = ({
               )}
             </div>
 
-            {/* PIED DE PAGE COMPACT & CONSOLIDÉ */}
-            <div className="px-4 sm:px-6 py-3 bg-slate-50/90 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0">
-              <div>
-                <span className="text-[11px] font-black text-slate-800 uppercase tracking-widest block">
+            {/* PIED DE PAGE COMPACT SUR UNE SEULE LIGNE */}
+            <div className="px-3.5 sm:px-5 py-2.5 bg-slate-50/90 border-t border-slate-200/70 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 shrink-0">
+              <div className="min-w-0">
+                <span className="text-[10px] font-black text-slate-700 uppercase tracking-wider block leading-tight">
                   Total Général Encaissé
                 </span>
-                <p className="text-[10px] text-slate-400 font-medium">
-                  Versements effectifs validés • {schoolName ? `${schoolName} • ` : ''}Système de gestion comptable
+                <p className="text-[10px] text-slate-400 truncate leading-snug">
+                  Versements validés{hasUSD ? ' · Équivalence HTG' : ''}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between sm:justify-end gap-3">
-                <div className="text-right">
-                  <div className="text-base sm:text-lg font-black text-emerald-600 font-mono tracking-tight leading-none">
-                    {totalCollected.toLocaleString()} <span className="text-xs font-bold text-slate-500">HTG{hasUSD ? ' eq.' : ''}</span>
-                  </div>
-                  {hasUSD && (
-                    <span className="text-[9px] text-slate-400 font-semibold block uppercase tracking-wider">
-                      Équivalence HTG
-                    </span>
-                  )}
+              <div className="flex items-center gap-3 shrink-0 ml-auto">
+                <div className="text-right tabular-nums whitespace-nowrap leading-none">
+                  <span className="text-base sm:text-[17px] font-black text-emerald-600 tracking-tight">
+                    {totalCollected.toLocaleString()}
+                  </span>
+                  <span className="text-[10.5px] font-bold text-slate-500 ml-1">
+                    HTG{hasUSD ? ' eq.' : ''}
+                  </span>
                 </div>
 
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer shrink-0"
+                  className="h-8 px-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors active:scale-95 cursor-pointer shrink-0"
                 >
                   Fermer
                 </button>
               </div>
             </div>
           </motion.div>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );

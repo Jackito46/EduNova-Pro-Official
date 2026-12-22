@@ -69,7 +69,7 @@ import { isLocalDeploymentMode } from '../supabase';
 import { toast } from 'sonner';
 
 interface SidebarNavLinkProps {
-  item: { name: string; path: string; icon?: any };
+  item: { name: string; path: string; icon?: any; badge?: string; tooltip?: string };
   isSubItem?: boolean;
   icon?: any;
   isActive: boolean;
@@ -98,7 +98,7 @@ const SidebarNavLink = React.memo<SidebarNavLinkProps>(({ item, isSubItem = fals
       onMouseEnter={() => prefetchRouteChunk(item.path)}
       onFocus={() => prefetchRouteChunk(item.path)}
       onTouchStart={() => prefetchRouteChunk(item.path)}
-      title={item.name}
+      title={item.tooltip || item.name}
     >
       <div className={`relative z-10 flex items-center gap-2 w-full min-w-0 ${isNarrow ? 'justify-center' : ''}`}>
         {IconComponent && (
@@ -108,12 +108,25 @@ const SidebarNavLink = React.memo<SidebarNavLinkProps>(({ item, isSubItem = fals
           />
         )}
         {!isNarrow && (
-          <span 
-            className={`${isSubItem ? 'font-medium' : 'font-bold tracking-tight'} text-left truncate flex-1 min-w-0 whitespace-nowrap`} 
-            title={item.name}
-          >
-            {item.name}
-          </span>
+          <>
+            <span 
+              className={`${isSubItem ? 'font-medium' : 'font-bold tracking-tight'} text-left truncate flex-1 min-w-0 whitespace-nowrap`} 
+              title={item.tooltip || item.name}
+            >
+              {item.name}
+            </span>
+            {item.badge && (
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider shrink-0 ${
+                  isActive
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-100 text-amber-800 border border-amber-200/80'
+                }`}
+              >
+                {item.badge}
+              </span>
+            )}
+          </>
         )}
       </div>
     </Link>
@@ -187,14 +200,15 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
   
   const [openMenus, setOpenMenus] = useState<{ [key: string]: boolean }>(() => {
     const p = (typeof window !== 'undefined' ? (window.location.hash || window.location.pathname) : '') || '';
+    const isPlanification = p.includes('/economat/planification') || p.includes('/economat/planning');
     return {
       espaceEtudiant: p.includes('/profil') || p.includes('/mes-cours') || p.includes('/mon-horaire') || p.includes('/mes-notes') || p.includes('/mon-economat'),
       vieAcademique: p.includes('/eleves') || p.includes('/notes') || p.includes('/presences') || p.includes('/bulletins') || p.includes('/discipline') || p.includes('/horaire') || p.includes('/syllabus'),
-      finance: p.includes('/economat'),
+      finance: (p.includes('/economat') && !isPlanification) || p.includes('/fees'),
       rh: p.includes('/personnel') || p.includes('/pointage'),
       rapports: p.includes('/rapports') || p.includes('/supervision-annexes'),
       communication: p.includes('/communication'),
-      config: p.includes('/settings') || p.includes('/classes'),
+      config: p.includes('/settings') || p.includes('/classes') || isPlanification,
       superAdmin: p.includes('/super-admin') || p.includes('/system-health') || p.includes('/offline')
     };
   });
@@ -262,7 +276,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
     setMobileOpen(false);
   }, []);
 
-  const renderNavLink = React.useCallback((item: { name: string; path: string; icon?: any }, isSubItem = false, icon?: any) => {
+  const renderNavLink = React.useCallback((item: { name: string; path: string; icon?: any; badge?: string; tooltip?: string }, isSubItem = false, icon?: any) => {
     const fullCurrent = location.pathname + location.search;
     const isActive = item.path.includes('?')
       ? fullCurrent === item.path
@@ -561,7 +575,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
             </div>
           )}
 
-          {hasAccess(cashierRoles) && isFinanceEnabled && (
+          {hasAccess(cashierRoles) && (isFinanceEnabled || isSuperAdmin) && (
             <div className="space-y-1">
               {renderMenuHeader("finance", "Finance", CircleDollarSign)}
               {openMenus.finance && (
@@ -573,7 +587,14 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Registre & Validations', path: '/economat/liste' }, true, History)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Registre Dépenses', path: '/economat/depenses' }, true, ArrowRight)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Gestion Payroll', path: '/economat/paie' }, true, Wallet)}
-                  {isInventoryEnabled && renderNavLink({ name: 'Fournitures & Stocks', path: '/economat/fournitures' }, true, Package)}
+                  {(isInventoryEnabled || isSuperAdmin) && renderNavLink({
+                    name: 'Fournitures & Stocks',
+                    path: '/economat/fournitures',
+                    tooltip: isInventoryEnabled
+                      ? 'Fournitures, livres, uniformes, accessoires & gestion des stocks'
+                      : 'Module désactivé dans Super Admin > Configuration > Modules (accès Super Admin conservé)',
+                    badge: !isInventoryEnabled && isSuperAdmin ? 'Off' : undefined
+                  }, true, Package)}
                   {hasAccess(adminRoles) && renderNavLink({ name: 'Réévaluations', path: '/economat/derogations' }, true, RefreshCcw)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Diagnostic Barème & Devises', path: '/economat/diagnostic' }, true, Activity)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Campagnes & Événements', path: '/economat/frais-occasionnels' }, true, Rocket)}

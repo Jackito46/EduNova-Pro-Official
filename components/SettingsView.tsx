@@ -113,7 +113,7 @@ interface SettingsViewProps {
 }
 
 const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
-  const { terminology, campuses, refreshCampuses, school, refreshSchool } = useSchool();
+  const { terminology, campuses, refreshCampuses, school, refreshSchool, isModuleEnabled } = useSchool();
   const userCampus = user.campus_id ? campuses.find(c => c.id === user.campus_id) : null;
   const canManageAllCampuses = checkCanAccessAllCampuses(user, campuses);
   const isSuperAdmin = Boolean(user.is_super_admin || (user.role as any) === UserRole.SUPER_ADMIN || (user.role as any) === 'SUPER_ADMIN');
@@ -1181,7 +1181,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
     }
   };
 
-  const handleToggleModule = async (moduleName: 'presences' | 'discipline', checked: boolean) => {
+  const handleToggleModule = async (moduleName: 'presences' | 'discipline' | 'inventory', checked: boolean) => {
     if (!canManageAllCampuses) {
       toast.error("Action interdite : vous n'avez pas les droits de modifier la configuration globale.");
       return;
@@ -2850,6 +2850,39 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                        <p className="text-[11px] text-slate-600 mt-0.5 font-medium leading-relaxed">
                          Activer le suivi disciplinaire, blâmes, retenues, suspensions et incidents.
                        </p>
+                     </div>
+                   </div>
+
+                   {/* Module Fournitures, Livres, Uniformes & Stocks */}
+                   <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200 flex items-start gap-2.5 md:col-span-2">
+                     <div className="relative inline-flex items-center mt-0.5 shrink-0">
+                       <input 
+                         type="checkbox" 
+                         id="module_inventory_toggle"
+                         className="sr-only peer" 
+                         checked={schoolData.global_settings?.modules?.inventory ?? true}
+                         onChange={e => handleToggleModule('inventory', e.target.checked)}
+                         disabled={!canManageAllCampuses}
+                       />
+                       <div onClick={() => {
+                         if (canManageAllCampuses) {
+                           const currentVal = schoolData.global_settings?.modules?.inventory ?? true;
+                           handleToggleModule('inventory', !currentVal);
+                         }
+                       }} className={`w-9 h-5 rounded-full cursor-pointer relative transition-all duration-300 ${(schoolData.global_settings?.modules?.inventory ?? true) ? 'bg-indigo-600' : 'bg-slate-200'} ${!canManageAllCampuses ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                         <div className={`w-4 h-4 bg-white rounded-full absolute top-[2px] transition-all duration-300 shadow-xs ${(schoolData.global_settings?.modules?.inventory ?? true) ? 'left-[18px]' : 'left-[2px]'}`}></div>
+                       </div>
+                     </div>
+                     <div>
+                       <label htmlFor="module_inventory_toggle" className="text-xs font-bold text-slate-900 cursor-pointer block">Module Fournitures, Livres, Uniformes & Stocks</label>
+                       <p className="text-[11px] text-slate-600 mt-0.5 font-medium leading-relaxed">
+                         Activer le catalogue annuel, la boutique (POS) et la gestion des stocks pour les manuels, accessoires, fournitures et uniformes.
+                       </p>
+                       {(schoolData.global_settings?.modules?.inventory ?? true) && !isModuleEnabled('inventory') && (
+                         <p className="text-[10.5px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-1 mt-1.5 font-semibold inline-block">
+                           Actuellement suspendu au niveau plateforme (Super Admin → Configuration → Modules).
+                         </p>
+                       )}
                      </div>
                    </div>
                  </div>

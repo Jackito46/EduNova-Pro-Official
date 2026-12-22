@@ -61,7 +61,9 @@ import Modal from './Modal';
 
 const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
-  const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear, academicYears, selectedAcademicYearId, setSelectedAcademicYearId } = useSchool();
+  const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear, academicYears, selectedAcademicYearId, setSelectedAcademicYearId, isModuleEnabled } = useSchool();
+  const isInventoryEnabled = isModuleEnabled('inventory');
+  const isSuperAdminUser = Boolean(user?.is_super_admin || user?.role === UserRole.SUPER_ADMIN || (user?.role as any) === 'SUPER_ADMIN');
   const targetContextYear = selectedAcademicYear || activeAcademicYear;
   const [localAcademicYears, setLocalAcademicYears] = useState<any[]>([]);
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
@@ -1271,13 +1273,17 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       allowedRoles: [UserRole.SUPER_ADMIN, UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR, UserRole.ACCOUNTANT]
     },
     { 
-      title: 'Fournitures', 
-      desc: 'Vente de manuels & kits', 
+      title: 'Fournitures & Boutique', 
+      desc: !isInventoryEnabled && isSuperAdminUser
+        ? 'Module désactivé (accès Super Admin)'
+        : 'Livres, uniformes, accessoires & stocks', 
       icon: Package, 
       path: '/economat/fournitures', 
       color: 'bg-amber-600', 
       shadow: 'shadow-amber-200',
-      allowedRoles: [UserRole.SUPER_ADMIN, UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR, UserRole.ACCOUNTANT, UserRole.SECRETARY]
+      allowedRoles: (isInventoryEnabled || isSuperAdminUser)
+        ? [UserRole.SUPER_ADMIN, UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR, UserRole.ACCOUNTANT, UserRole.SECRETARY]
+        : []
     },
     { 
       title: 'Campagnes & Événements', 

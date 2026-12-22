@@ -196,7 +196,7 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
       `_Conservez ce reçu pour toute réclamation. Merci !_`
     ];
     return lines.join('\n');
-  }, [schoolDetails, transactionRef, formattedDate, formattedTime, studentName, studentClass, items, totalAmount, currency, paymentMethod, bankName, cashierName]);
+  }, [schoolDetails, transactionRef, formattedDate, formattedTime, studentName, studentClass, items, totalAmount, currency, paymentMethod, bankName, cashierName, terminology.student, terminology.class]);
 
   const handleCopy = async () => {
     try {
@@ -218,7 +218,7 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
     const element = document.createElement("a");
     const file = new Blob([receiptText], { type: 'text/plain;charset=utf-8' });
     element.href = URL.createObjectURL(file);
-    element.download = `Recu_Vente_Epson80mm_${transactionRef}.txt`;
+    element.download = `Recu_Vente_${posFormat}_${transactionRef}.txt`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
@@ -234,122 +234,126 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
   return (
     <>
       {/* SCREEN MODAL DIALOG */}
-      <div className="fixed inset-0 z-[200] bg-slate-950/85 backdrop-blur-xl flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto print:hidden animate-in fade-in duration-200">
-        <div className="bg-white rounded-3xl shadow-2xl overflow-hidden max-w-2xl w-full max-h-[94vh] flex flex-col border border-slate-200/90 my-auto transition-all">
+      <div className={`fixed inset-0 z-[200] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-1.5 sm:p-3 md:p-4 overflow-y-auto animate-in fade-in duration-150 ${activeTab === 'invoice' ? 'print:static print:inset-auto print:bg-white print:backdrop-blur-none print:p-0 print:block print:overflow-visible' : 'print:hidden'}`}>
+        <div className={`bg-white rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden w-full max-h-[96dvh] flex flex-col border border-slate-200/90 my-auto transition-all ${activeTab === 'invoice' ? 'max-w-3xl print:max-w-none print:max-h-none print:rounded-none print:border-0 print:shadow-none print:overflow-visible print:block' : 'max-w-2xl'}`}>
           
-          {/* TOP MODERN DARK BANNER */}
-          <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white p-4 sm:p-5 relative overflow-hidden shrink-0 border-b border-slate-800">
-            {/* Ambient Background Accents */}
-            <div className="absolute top-0 right-0 transform translate-x-8 -translate-y-8 w-48 h-48 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none"></div>
-            <div className="absolute bottom-0 left-0 transform -translate-x-8 translate-y-8 w-48 h-48 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none"></div>
-            
-            <div className="relative z-10 flex items-center justify-between gap-3 pb-3 border-b border-white/10">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-gradient-to-tr from-emerald-500 to-teal-400 text-slate-950 rounded-2xl flex items-center justify-center font-black shadow-lg shadow-emerald-500/20 shrink-0">
-                  <Printer size={20} className="stroke-[2.5]" />
+          {/* COMPACT MODERN DARK HEADER */}
+          <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white px-3 sm:px-4 py-2.5 relative overflow-hidden shrink-0 border-b border-slate-800 print:hidden">
+            <div className="absolute top-0 right-0 translate-x-10 -translate-y-10 w-36 h-36 bg-emerald-500/15 rounded-full blur-2xl pointer-events-none"></div>
+
+            {/* Row 1: Title, Status, Year & Close */}
+            <div className="relative z-10 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 bg-gradient-to-tr from-emerald-500 to-teal-400 text-slate-950 rounded-xl flex items-center justify-center shrink-0 shadow-sm shadow-emerald-500/20">
+                  <Printer size={16} className="stroke-[2.5]" />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                      Prêt pour Impression Epson 80mm
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {formattedDate} • {formattedTime}
-                    </span>
-                  </div>
-                  <h2 className="text-base sm:text-lg font-black text-white tracking-tight mt-0.5 flex items-center gap-2">
-                    <span>Fiche de Vente & Reçu</span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h2 className="text-sm sm:text-base font-black text-white tracking-tight leading-none truncate">
+                      Fiche de Vente & Reçu
+                    </h2>
                     {academicYearLabel && (
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 leading-none shrink-0">
                         {academicYearLabel}
                       </span>
                     )}
-                  </h2>
+                    <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 leading-none shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                      {activeTab === 'invoice' ? 'Format A4' : `POS ${posFormat}`}
+                    </span>
+                  </div>
+                  <p className="text-[10px] font-mono text-slate-400 mt-0.5 leading-none truncate">
+                    {formattedDate} • {formattedTime}
+                    {cashierName ? ` • ${cashierName}` : ''}
+                  </p>
                 </div>
               </div>
 
-              {/* Close Icon */}
-              <button 
+              <button
+                type="button"
                 onClick={onClose}
-                className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition-all"
+                className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors shrink-0"
                 title="Fermer"
+                aria-label="Fermer"
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
 
-            {/* Quick Metadata summary strip */}
-            <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 text-[11px]">
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <span className="text-[9px] uppercase font-bold text-slate-400 block">Ticket N°</span>
-                <span className="font-mono font-black text-emerald-400 truncate block">#{transactionRef}</span>
+            {/* Row 2: Unified Slim Metadata Strip */}
+            <div className="relative z-10 mt-2 grid grid-cols-2 sm:grid-cols-4 bg-white/[0.06] border border-white/10 rounded-xl px-2.5 py-1.5 gap-x-3 gap-y-1 text-[11px]">
+              <div className="min-w-0">
+                <span className="text-[9px] uppercase font-bold text-slate-400 tracking-wide block leading-tight">Ticket N°</span>
+                <span className="font-mono font-black text-emerald-400 truncate block leading-tight">#{transactionRef}</span>
               </div>
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <span className="text-[9px] uppercase font-bold text-slate-400 block">{terminology.student} / Acheteur</span>
-                <span className="font-black text-white truncate block">{studentName}</span>
+              <div className="min-w-0 sm:border-l sm:border-white/10 sm:pl-3">
+                <span className="text-[9px] uppercase font-bold text-slate-400 tracking-wide block leading-tight">{terminology.student} / Acheteur</span>
+                <span className="font-bold text-white truncate block leading-tight">{studentName}</span>
               </div>
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <span className="text-[9px] uppercase font-bold text-slate-400 block">Règlement</span>
-                <span className="font-bold text-slate-200 truncate block">{paymentMethod}</span>
+              <div className="min-w-0 sm:border-l sm:border-white/10 sm:pl-3">
+                <span className="text-[9px] uppercase font-bold text-slate-400 tracking-wide block leading-tight">Règlement</span>
+                <span className="font-bold text-slate-200 truncate block leading-tight">{paymentMethod}</span>
               </div>
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10 text-right">
-                <span className="text-[9px] uppercase font-bold text-slate-400 block">Net Encaissé</span>
-                <span className="font-mono font-black text-emerald-300 block">{totalAmount.toLocaleString()} {currency}</span>
+              <div className="min-w-0 sm:border-l sm:border-white/10 sm:pl-3 text-right">
+                <span className="text-[9px] uppercase font-bold text-slate-400 tracking-wide block leading-tight">Net Encaissé</span>
+                <span className="font-mono font-black text-emerald-300 tabular-nums whitespace-nowrap block leading-tight">
+                  {totalAmount.toLocaleString()} {currency}
+                </span>
               </div>
             </div>
 
-            {/* FORMAT / VIEW MODE TABS (SOUPLESSE) */}
-            <div className="relative z-10 flex items-center justify-between gap-2 mt-3 pt-3 border-t border-white/10 flex-wrap">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="flex bg-slate-900/90 p-1 rounded-xl border border-slate-800 shadow-inner">
+            {/* Row 3: Single Compact Mode & Share Toolbar */}
+            <div className="relative z-10 mt-2 flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
+                <div className="flex bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0">
                   <button
                     type="button"
                     onClick={() => setActiveTab('thermal')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-black transition-all flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                       activeTab === 'thermal'
-                        ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-md'
+                        ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-sm'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <Smartphone size={13} />
-                    <span>Ticket POS ({posFormat})</span>
+                    <Smartphone size={12} />
+                    <span>Ticket</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTab('card')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-black transition-all flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                       activeTab === 'card'
-                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md'
+                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <Eye size={13} />
-                    <span>Vue Écran</span>
+                    <Eye size={12} />
+                    <span className="hidden sm:inline">Vue Écran</span>
+                    <span className="sm:hidden">Écran</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTab('invoice')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-black transition-all flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                       activeTab === 'invoice'
-                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md'
+                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <FileText size={13} />
-                    <span>Facture A4</span>
+                    <FileText size={12} />
+                    <span className="hidden sm:inline">Facture A4</span>
+                    <span className="sm:hidden">A4</span>
                   </button>
                 </div>
 
-                {/* SÉLECTEUR RAPIDE 80MM / 58MM POUR LE MODE TICKET THERMIQUE */}
                 {activeTab === 'thermal' && (
-                  <div className="flex items-center gap-1 bg-white/10 p-1 rounded-xl border border-white/10 shadow-inner">
+                  <div className="flex items-center bg-white/10 p-0.5 rounded-lg border border-white/10 shrink-0">
                     <button
                       type="button"
                       onClick={() => handlePosFormatChange('80mm')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer ${
+                      className={`px-2 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer whitespace-nowrap ${
                         posFormat === '80mm'
-                          ? 'bg-emerald-400 text-slate-950 shadow-xs'
+                          ? 'bg-emerald-400 text-slate-950'
                           : 'text-slate-300 hover:text-white'
                       }`}
                       title="Format Standard POS 80mm"
@@ -359,9 +363,9 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handlePosFormatChange('58mm')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer ${
+                      className={`px-2 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer whitespace-nowrap ${
                         posFormat === '58mm'
-                          ? 'bg-emerald-400 text-slate-950 shadow-xs'
+                          ? 'bg-emerald-400 text-slate-950'
                           : 'text-slate-300 hover:text-white'
                       }`}
                       title="Format Compact Mobile POS 58mm"
@@ -372,33 +376,34 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                 )}
               </div>
 
-              {/* Utility Quick Buttons */}
-              <div className="flex items-center gap-1.5">
+              {/* Compact Utility Share Buttons */}
+              <div className="flex items-center gap-1 shrink-0">
                 <button
+                  type="button"
                   onClick={handleWhatsApp}
                   title="Partager sur WhatsApp"
-                  className="p-1.5 sm:px-2.5 sm:py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-xl border border-emerald-500/30 transition-all active:scale-95 flex items-center gap-1.5 text-xs font-bold"
+                  className="h-7 px-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-lg border border-emerald-500/30 transition-all active:scale-95 flex items-center gap-1 text-[11px] font-bold cursor-pointer"
                 >
-                  <MessageSquare size={13} />
-                  <span className="hidden sm:inline">WhatsApp</span>
+                  <MessageSquare size={12} />
+                  <span className="hidden md:inline">WhatsApp</span>
                 </button>
-
                 <button
+                  type="button"
                   onClick={handleCopy}
                   title="Copier le récapitulatif"
-                  className="p-1.5 sm:px-2.5 sm:py-1.5 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white rounded-xl border border-white/10 transition-all active:scale-95 flex items-center gap-1.5 text-xs font-bold"
+                  className="h-7 px-2 bg-white/5 hover:bg-white/15 text-slate-200 rounded-lg border border-white/10 transition-all active:scale-95 flex items-center gap-1 text-[11px] font-bold cursor-pointer"
                 >
-                  {copied ? <CheckCheck size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                  <span className="hidden sm:inline">{copied ? 'Copié' : 'Copier'}</span>
+                  {copied ? <CheckCheck size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                  <span className="hidden md:inline">{copied ? 'Copié' : 'Copier'}</span>
                 </button>
-
                 <button
+                  type="button"
                   onClick={handleDownloadTxt}
-                  title="Télécharger fichier ticket"
-                  className="p-1.5 sm:px-2.5 sm:py-1.5 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white rounded-xl border border-white/10 transition-all active:scale-95 flex items-center gap-1.5 text-xs font-bold"
+                  title="Télécharger le ticket TXT"
+                  className="h-7 px-2 bg-white/5 hover:bg-white/15 text-slate-200 rounded-lg border border-white/10 transition-all active:scale-95 flex items-center gap-1 text-[11px] font-bold cursor-pointer"
                 >
-                  <Download size={13} />
-                  <span className="hidden sm:inline">Ticket TXT</span>
+                  <Download size={12} />
+                  <span className="hidden md:inline">TXT</span>
                 </button>
               </div>
             </div>
@@ -406,91 +411,93 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
 
           {/* TAB 1: THERMAL RECEIPT (SUPPORT DUAL POS 80MM & 58MM) */}
           {activeTab === 'thermal' && (
-            <div className="p-4 sm:p-6 bg-slate-200/70 overflow-y-auto flex-1 flex flex-col items-center justify-start">
+            <div className="p-2.5 sm:p-4 bg-slate-200/75 overflow-y-auto flex-1 flex flex-col items-center justify-start">
               
               {/* POS THERMAL PAPER SIMULATOR CONTAINER (80MM / 58MM) */}
-              <div className={`w-full ${posFormat === '58mm' ? 'max-w-[58mm] w-[58mm] p-2.5 sm:p-3 text-[9px]' : 'max-w-[360px] w-full p-4 sm:p-5 text-[11px]'} transition-all duration-200 bg-white text-black font-mono leading-tight shadow-2xl border border-slate-300 rounded-2xl relative`}>
+              <div className={`w-full ${posFormat === '58mm' ? 'max-w-[250px] p-2.5 text-[9.5px]' : 'max-w-[348px] p-3 sm:p-4 text-[10.5px]'} transition-all duration-200 bg-white text-black font-mono leading-tight shadow-xl border border-slate-300/90 rounded-xl relative`}>
                 
                 {/* Paper Top Jagged/Cutter Marker */}
-                <div className="flex items-center justify-between text-[8px] text-slate-600 uppercase font-black tracking-widest pb-2 mb-2 border-b border-dashed border-slate-400">
+                <div className="flex items-center justify-between text-[8px] text-slate-600 uppercase font-black tracking-wider pb-1.5 mb-1.5 border-b border-dashed border-slate-400">
                   <span className="flex items-center gap-1">
-                    <Scissors size={10} /> Rouleau Thermique {posFormat}
+                    <Scissors size={9} /> Thermique {posFormat}
                   </span>
-                  <span>{posFormat === '58mm' ? 'Mobile POS (32 col)' : 'Epson POS (48 col)'}</span>
+                  <span>{posFormat === '58mm' ? 'Mobile (32 col)' : 'Epson (48 col)'}</span>
                 </div>
 
                 {/* 1. INSTITUTIONAL HEADER */}
-                <div className="text-center space-y-1 pb-2.5 border-b-2 border-black">
+                <div className="text-center space-y-0.5 pb-2 border-b-2 border-black">
                   {schoolDetails?.logo_url ? (
                     <img 
                       src={schoolDetails.logo_url} 
                       alt="Logo" 
-                      className="h-10 mx-auto mb-1 object-contain grayscale contrast-200" 
+                      className="h-8 mx-auto mb-1 object-contain grayscale contrast-200" 
                       referrerPolicy="no-referrer" 
                     />
                   ) : (
-                    <div className="w-8 h-8 mx-auto bg-black text-white font-black text-xs flex items-center justify-center rounded mb-1">
+                    <div className="w-7 h-7 mx-auto bg-black text-white font-black text-xs flex items-center justify-center rounded mb-1">
                       {schoolDetails?.name?.charAt(0) || 'E'}
                     </div>
                   )}
 
-                  <h1 className="font-black text-[13px] tracking-tight uppercase leading-snug text-black">
+                  <h1 className="font-black text-[12px] tracking-tight uppercase leading-tight text-black">
                     {schoolDetails?.name || 'INSTITUTION SCOLAIRE'}
                   </h1>
 
                   {schoolDetails?.slogan && (
-                    <p className="text-[9px] font-sans italic text-slate-700">« {schoolDetails.slogan} »</p>
+                    <p className="text-[8.5px] font-sans italic text-slate-700 leading-tight">« {schoolDetails.slogan} »</p>
                   )}
 
-                  <div className="text-[9px] text-slate-800 space-y-0.2 font-sans font-medium">
-                    {schoolDetails?.address && <p>{schoolDetails.address}</p>}
-                    {schoolDetails?.phone && <p>Tél: {schoolDetails.phone}</p>}
-                    {schoolDetails?.email && <p>Email: {schoolDetails.email}</p>}
-                  </div>
+                  {(schoolDetails?.address || schoolDetails?.phone || schoolDetails?.email) && (
+                    <div className="text-[8.5px] text-slate-800 font-sans font-medium leading-tight">
+                      {schoolDetails?.address && <p>{schoolDetails.address}</p>}
+                      {schoolDetails?.phone && <p>Tél: {schoolDetails.phone}</p>}
+                      {schoolDetails?.email && <p>Email: {schoolDetails.email}</p>}
+                    </div>
+                  )}
                 </div>
 
                 {/* 2. RECEIPT TITLE & BARCODE BADGE */}
-                <div className="my-2 py-1 text-center bg-slate-100 border border-black rounded">
-                  <p className="font-black text-xs tracking-widest uppercase text-black">
+                <div className="my-1.5 py-1 text-center bg-slate-100 border border-black rounded">
+                  <p className="font-black text-[11px] tracking-widest uppercase text-black leading-tight">
                     REÇU DE VENTE & FOURNITURES
                   </p>
-                  <p className="text-[10px] font-bold text-black tracking-wider">
+                  <p className="text-[9.5px] font-bold text-black tracking-wider leading-tight">
                     TICKET N° #{transactionRef}
                   </p>
                 </div>
 
                 {/* 3. TRANSACTION CONTEXT METADATA */}
-                <div className="grid grid-cols-2 gap-2 text-[9.5px] py-1.5 border-b border-dashed border-black">
-                  <div className="space-y-0.5">
+                <div className="grid grid-cols-2 gap-1.5 text-[9px] py-1.5 border-b border-dashed border-black">
+                  <div className="space-y-0.5 min-w-0">
                     <div>
-                      <span className="text-slate-600 uppercase text-[8px] font-bold block">Date & Heure :</span>
-                      <span className="font-black text-black">{formattedDate} {formattedTime}</span>
+                      <span className="text-slate-600 uppercase text-[7.5px] font-bold block leading-tight">Date & Heure :</span>
+                      <span className="font-black text-black leading-tight">{formattedDate} {formattedTime}</span>
                     </div>
                     <div>
-                      <span className="text-slate-600 uppercase text-[8px] font-bold block">Caissier :</span>
-                      <span className="font-black text-black">{cashierName || 'Boutique / Économat'}</span>
+                      <span className="text-slate-600 uppercase text-[7.5px] font-bold block leading-tight">Caissier :</span>
+                      <span className="font-black text-black truncate block leading-tight">{cashierName || 'Boutique / Économat'}</span>
                     </div>
                     {academicYearLabel && (
                       <div>
-                        <span className="text-slate-600 uppercase text-[8px] font-bold block">Session :</span>
-                        <span className="font-bold text-black">{academicYearLabel}</span>
+                        <span className="text-slate-600 uppercase text-[7.5px] font-bold block leading-tight">{terminology.academicYear} :</span>
+                        <span className="font-bold text-black leading-tight">{academicYearLabel}</span>
                       </div>
                     )}
                   </div>
 
-                  <div className="space-y-0.5 text-right border-l border-dashed border-slate-300 pl-2">
+                  <div className="space-y-0.5 text-right border-l border-dashed border-slate-300 pl-1.5 min-w-0">
                     <div>
-                      <span className="text-slate-600 uppercase text-[8px] font-bold block">Acheteur / {terminology.student} :</span>
-                      <span className="font-black text-black block truncate">{studentName}</span>
+                      <span className="text-slate-600 uppercase text-[7.5px] font-bold block leading-tight">Acheteur / {terminology.student} :</span>
+                      <span className="font-black text-black block truncate leading-tight">{studentName}</span>
                     </div>
                     <div>
-                      <span className="text-slate-600 uppercase text-[8px] font-bold block">{terminology.class} / Section :</span>
-                      <span className="font-bold text-black block truncate">{studentClass}</span>
+                      <span className="text-slate-600 uppercase text-[7.5px] font-bold block leading-tight">{terminology.class} :</span>
+                      <span className="font-bold text-black block truncate leading-tight">{studentClass}</span>
                     </div>
                     {student?.id && (
                       <div>
-                        <span className="text-slate-600 uppercase text-[8px] font-bold block">Matricule :</span>
-                        <span className="font-mono text-black">ID-{student.id.substring(0, 8)}</span>
+                        <span className="text-slate-600 uppercase text-[7.5px] font-bold block leading-tight">Matricule :</span>
+                        <span className="font-mono text-black leading-tight">ID-{student.id.substring(0, 8)}</span>
                       </div>
                     )}
                   </div>
@@ -600,8 +607,8 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                 </div>
 
                 {/* 8. PAPER CUTTER MARGIN (EPSON AUTO-CUTTER SAFETY ZONE) */}
-                <div className="h-6 flex items-center justify-center text-[7px] text-slate-600 uppercase tracking-widest pt-2">
-                  - - - - - - - - - - - - - - - - - - - - - - -
+                <div className="h-4 flex items-center justify-center text-[7px] text-slate-500 uppercase tracking-widest pt-1">
+                  - - - - - - - - - - - - - - - - - - - - -
                 </div>
               </div>
             </div>
@@ -609,19 +616,19 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
 
           {/* TAB 2: MODERN CARD VIEW */}
           {activeTab === 'card' && (
-            <div className="p-4 sm:p-6 space-y-4 bg-slate-50/70 overflow-y-auto flex-1">
+            <div className="p-3 sm:p-4 space-y-3 bg-slate-50/80 overflow-y-auto flex-1">
               
               {/* ARTICLES LIST */}
-              <div className="space-y-2">
-                <div className="flex justify-between items-center text-xs font-black text-slate-500 uppercase tracking-wider px-1">
+              <div className="space-y-1.5">
+                <div className="flex justify-between items-center text-[11px] font-black text-slate-500 uppercase tracking-wider px-1">
                   <span className="flex items-center gap-1.5">
-                    <Layers size={14} className="text-indigo-500" />
+                    <Layers size={13} className="text-indigo-500" />
                     Articles & Fournitures ({totalQuantity})
                   </span>
                   <span>Total Ligne</span>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200/90 divide-y divide-slate-100 max-h-56 overflow-y-auto shadow-xs">
+                <div className="bg-white rounded-2xl border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden">
                   {items.map((item, idx) => {
                     const itemLabel = item.label || item.description || 'Article';
                     const qty = item.quantity || 1;
@@ -630,33 +637,33 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                     const itemCurr = item.currency || currency;
 
                     return (
-                      <div key={idx} className="p-3.5 flex items-center justify-between text-xs sm:text-sm font-bold text-slate-800 hover:bg-slate-50/80 transition-colors">
-                        <div className="flex items-center gap-3">
-                          <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 font-mono text-xs flex items-center justify-center font-black border border-slate-200/80 shrink-0">
-                            {qty} {item.unit_measure || 'Pièce'}
+                      <div key={idx} className="px-3 py-2.5 flex items-center justify-between gap-2.5 text-xs sm:text-sm font-bold text-slate-800 hover:bg-slate-50/80 transition-colors">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 font-mono text-[11px] font-black border border-slate-200/80 shrink-0 whitespace-nowrap tabular-nums">
+                            {qty} {item.unit_measure || 'U'}
                           </span>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <p className="font-black text-slate-900 leading-snug">{itemLabel}</p>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-black text-slate-900 leading-snug truncate">{itemLabel}</p>
                               {item.is_deferred && (
-                                <span className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-md text-[9px] font-black tracking-tight flex items-center gap-1">
-                                  <Clock size={10} /> Livraison Différée
+                                <span className="px-1.5 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded text-[9px] font-black tracking-tight inline-flex items-center gap-1 shrink-0">
+                                  <Clock size={9} /> Différé
                                 </span>
                               )}
                               {item.category && (
-                                <span className="px-1.5 py-0.2 bg-slate-100 text-slate-600 text-[9px] font-bold rounded">
+                                <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 text-[9px] font-bold rounded shrink-0">
                                   {item.category}
                                 </span>
                               )}
                             </div>
-                            <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                            <p className="text-[10px] font-mono text-slate-400 mt-0.5 tabular-nums">
                               PU: {unitP.toLocaleString()} {itemCurr} / {item.unit_measure || 'Pièce'}
                             </p>
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <span className="font-mono font-black text-slate-900 text-sm sm:text-base">
-                            {lineTotal.toLocaleString()} <span className="text-xs font-bold text-slate-500">{itemCurr}</span>
+                          <span className="font-mono font-black text-slate-900 text-xs sm:text-sm whitespace-nowrap tabular-nums">
+                            {lineTotal.toLocaleString()} <span className="text-[10px] font-bold text-slate-500">{itemCurr}</span>
                           </span>
                         </div>
                       </div>
@@ -665,21 +672,45 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                 </div>
               </div>
 
+              {/* COMPACT CONTEXT DETAILS */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2">
+                  <span className="text-[9px] font-black uppercase text-slate-400 block">{terminology.class}</span>
+                  <span className="font-bold text-slate-800 truncate block">{studentClass}</span>
+                </div>
+                <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2">
+                  <span className="text-[9px] font-black uppercase text-slate-400 block">Mode de Règlement</span>
+                  <span className="font-bold text-slate-800 truncate block">{paymentMethod}{bankName ? ` (${bankName})` : ''}</span>
+                </div>
+                {referenceNumber ? (
+                  <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2 col-span-2 sm:col-span-1">
+                    <span className="text-[9px] font-black uppercase text-slate-400 block">Réf. Paiement</span>
+                    <span className="font-mono font-bold text-slate-800 truncate block">{referenceNumber}</span>
+                  </div>
+                ) : (
+                  <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2 col-span-2 sm:col-span-1">
+                    <span className="text-[9px] font-black uppercase text-slate-400 block">Caissier</span>
+                    <span className="font-bold text-slate-800 truncate block">{cashierName || 'Boutique / Économat'}</span>
+                  </div>
+                )}
+              </div>
+
               {/* FINANCIAL SUMMARY / TOTAL NET DISPLAY */}
-              <div className="bg-slate-950 text-white p-4.5 rounded-2xl border border-slate-800 flex items-center justify-between shadow-xl shrink-0 relative overflow-hidden">
-                <div className="absolute right-0 top-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none"></div>
-                <div className="relative z-10">
+              <div className="bg-slate-950 text-white px-4 py-3 rounded-2xl border border-slate-800 flex items-center justify-between gap-3 shadow-lg relative overflow-hidden">
+                <div className="absolute right-0 top-0 w-28 h-28 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none"></div>
+                <div className="relative z-10 min-w-0">
                   <span className="text-[10px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1.5">
-                    <Sparkles size={13} />
-                    Net Total Perçu & Encaissé
+                    <Sparkles size={12} />
+                    Net Total Perçu
                   </span>
-                  <p className="text-xs text-slate-400 font-bold mt-0.5">
-                    Règlement intégral • Statut : <span className="text-emerald-400 font-bold">Acquitté</span>
+                  <p className="text-[11px] text-slate-400 font-bold mt-0.5 truncate">
+                    Statut : <span className="text-emerald-400">Acquitté</span>
+                    {changeDue !== undefined && changeDue > 0 && ` • Monnaie : ${changeDue.toLocaleString()} ${currency}`}
                   </p>
                 </div>
-                <div className="text-right relative z-10">
-                  <span className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-emerald-400">
-                    {totalAmount.toLocaleString()} <span className="text-base text-white">{currency}</span>
+                <div className="text-right relative z-10 shrink-0">
+                  <span className="text-xl sm:text-2xl font-black font-mono tracking-tight text-emerald-400 whitespace-nowrap tabular-nums">
+                    {totalAmount.toLocaleString()} <span className="text-sm text-white">{currency}</span>
                   </span>
                 </div>
               </div>
@@ -688,17 +719,19 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
 
           {/* TAB 3: FORMAL INVOICE A4 VIEW */}
           {activeTab === 'invoice' && (
-            <div className="p-4 sm:p-6 bg-slate-100/90 overflow-y-auto flex-1 flex justify-center">
-              <div className="bg-white p-6 w-full max-w-xl text-slate-900 font-sans text-xs shadow-xl border border-slate-300 rounded-2xl space-y-4">
-                
+            <div className="p-2.5 sm:p-4 bg-slate-100/90 overflow-y-auto flex-1 flex justify-center print:p-0 print:bg-white print:overflow-visible print:block">
+              <div
+                id="a4-sale-invoice"
+                className="bg-white p-4 sm:p-5 w-full max-w-2xl text-slate-900 font-sans text-xs shadow-lg border border-slate-200 rounded-2xl space-y-3 my-auto print:shadow-none print:border-0 print:rounded-none print:max-w-none print:w-full print:p-6"
+              >
                 {/* Institutional Header */}
-                <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 border-b-2 border-slate-900 pb-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     {schoolDetails?.logo_url ? (
                       <img
                         src={schoolDetails.logo_url}
                         alt="Logo"
-                        className="h-12 w-12 object-contain"
+                        className="h-10 w-10 sm:h-11 sm:w-11 object-contain shrink-0"
                         referrerPolicy="no-referrer"
                         onError={(e) => {
                           const img = e.currentTarget;
@@ -709,51 +742,58 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                         }}
                       />
                     ) : (
-                      <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-base">
+                      <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-sm shrink-0">
                         {schoolDetails?.name?.charAt(0) || 'E'}
                       </div>
                     )}
-                    <div>
-                      <h3 className="font-black text-sm uppercase tracking-tight text-slate-950">
+                    <div className="min-w-0">
+                      <h3 className="font-black text-sm uppercase tracking-tight text-slate-950 truncate">
                         {schoolDetails?.name || 'INSTITUTION SCOLAIRE'}
                       </h3>
-                      <p className="text-[10px] text-slate-500 font-medium">République d'Haïti • Ministère de l'Éducation Nationale</p>
-                      <p className="text-[10px] text-slate-500">{schoolDetails?.address || 'Port-au-Prince, Haïti'} • Tél: {schoolDetails?.phone || 'N/A'}</p>
+                      {schoolDetails?.slogan && (
+                        <p className="text-[10px] text-slate-500 italic truncate">{schoolDetails.slogan}</p>
+                      )}
+                      <p className="text-[10px] text-slate-500 truncate">
+                        {[schoolDetails?.address, schoolDetails?.phone ? `Tél: ${schoolDetails.phone}` : null, schoolDetails?.email].filter(Boolean).join(' • ') || 'Facture Officielle Économat'}
+                      </p>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 font-black text-[10px] rounded-lg border border-emerald-200 uppercase">
+                  <div className="sm:text-right flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 font-black text-[9.5px] rounded-md border border-emerald-200 uppercase">
                       Payé & Acquitté
                     </span>
-                    <p className="text-xs font-mono font-black text-slate-900 mt-1">Facture #{transactionRef}</p>
+                    <p className="text-xs font-mono font-black text-slate-900">Facture #{transactionRef}</p>
+                    {academicYearLabel && (
+                      <p className="text-[10px] text-slate-500 font-medium">{terminology.academicYear} : {academicYearLabel}</p>
+                    )}
                   </div>
                 </div>
 
                 {/* Client / Sale Info */}
-                <div className="grid grid-cols-2 gap-4 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
-                  <div>
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Facturé à :</span>
-                    <strong className="text-slate-900 text-xs block mt-0.5">{studentName}</strong>
-                    <span className="text-slate-600 block text-[11px]">Classe : {studentClass}</span>
-                    {student?.id && <span className="font-mono text-[10px] text-slate-400">Matricule : {student.id.substring(0,8)}</span>}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 p-2.5 sm:p-3 rounded-xl border border-slate-200 text-xs">
+                  <div className="min-w-0">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider block">Facturé à ({terminology.student} / Acheteur) :</span>
+                    <strong className="text-slate-900 text-xs block mt-0.5 truncate">{studentName}</strong>
+                    <span className="text-slate-600 block text-[11px] truncate">{terminology.class} : {studentClass}</span>
+                    {student?.id && <span className="font-mono text-[10px] text-slate-400">Matricule : {student.id.substring(0, 8)}</span>}
                   </div>
-                  <div className="text-right">
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Détails Règlement :</span>
-                    <strong className="text-slate-900 text-xs block mt-0.5">{paymentMethod} {bankName ? `(${bankName})` : ''}</strong>
+                  <div className="sm:text-right min-w-0">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider block">Détails Règlement :</span>
+                    <strong className="text-slate-900 text-xs block mt-0.5 truncate">{paymentMethod} {bankName ? `(${bankName})` : ''}</strong>
                     <span className="text-slate-600 block text-[11px]">Date : {formattedDate} à {formattedTime}</span>
-                    <span className="text-slate-500 text-[10px] block">Caissier : {cashierName || 'Boutique'}</span>
+                    <span className="text-slate-500 text-[10px] block truncate">Caissier : {cashierName || 'Boutique / Économat'}</span>
                   </div>
                 </div>
 
                 {/* Items Table */}
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <table className="w-full text-left text-xs border-collapse">
+                <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse min-w-[380px]">
                     <thead className="bg-slate-100 text-slate-700 font-black text-[10px] uppercase border-b border-slate-200">
                       <tr>
-                        <th className="p-2.5">Désignation</th>
-                        <th className="p-2.5 text-center">Quantité</th>
-                        <th className="p-2.5 text-right">P.U. ({currency})</th>
-                        <th className="p-2.5 text-right">Total ({currency})</th>
+                        <th className="px-2.5 py-2">Désignation</th>
+                        <th className="px-2.5 py-2 text-center whitespace-nowrap">Qté</th>
+                        <th className="px-2.5 py-2 text-right whitespace-nowrap">P.U.</th>
+                        <th className="px-2.5 py-2 text-right whitespace-nowrap">Total</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -762,19 +802,26 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                         const qty = item.quantity || 1;
                         const unitP = item.unit_price || 0;
                         const lineTotal = item.total_amount || (unitP * qty);
+                        const itemCurr = item.currency || currency;
                         return (
                           <tr key={idx} className="hover:bg-slate-50">
-                            <td className="p-2.5 font-bold text-slate-900">
+                            <td className="px-2.5 py-2 font-bold text-slate-900">
                               {itemLabel}
                               {item.is_deferred && (
-                                <span className="ml-2 text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
+                                <span className="ml-1.5 text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
                                   Différé
                                 </span>
                               )}
                             </td>
-                            <td className="p-2.5 text-center font-mono text-slate-700">{qty} {item.unit_measure || 'Pièce'}</td>
-                            <td className="p-2.5 text-right font-mono text-slate-700">{unitP.toLocaleString()}</td>
-                            <td className="p-2.5 text-right font-mono font-bold text-slate-900">{lineTotal.toLocaleString()}</td>
+                            <td className="px-2.5 py-2 text-center font-mono text-slate-700 whitespace-nowrap tabular-nums">
+                              {qty} {item.unit_measure || 'Pièce'}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono text-slate-700 whitespace-nowrap tabular-nums">
+                              {unitP.toLocaleString()} {itemCurr}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                              {lineTotal.toLocaleString()} {itemCurr}
+                            </td>
                           </tr>
                         );
                       })}
@@ -783,21 +830,23 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                 </div>
 
                 {/* Total Row */}
-                <div className="flex justify-end pt-1">
-                  <div className="w-1/2 bg-slate-900 text-white p-3 rounded-xl flex items-center justify-between">
-                    <span className="text-xs font-black uppercase tracking-wider text-emerald-400">Total Net Perçu :</span>
-                    <span className="text-lg font-black font-mono text-white">{totalAmount.toLocaleString()} {currency}</span>
+                <div className="flex justify-end">
+                  <div className="w-full sm:w-auto sm:min-w-[260px] bg-slate-900 text-white px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-4">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">Total Net Perçu :</span>
+                    <span className="text-base sm:text-lg font-black font-mono text-white whitespace-nowrap tabular-nums">
+                      {totalAmount.toLocaleString()} {currency}
+                    </span>
                   </div>
                 </div>
 
                 {/* Signatures */}
-                <div className="grid grid-cols-2 gap-6 pt-4 border-t border-slate-200 text-center text-[10px]">
+                <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200 text-center text-[10px]">
                   <div>
-                    <p className="font-bold text-slate-600 uppercase mb-6">Le Caissier</p>
-                    <p className="font-bold text-slate-900">{cashierName || 'Service Économat'}</p>
+                    <p className="font-bold text-slate-600 uppercase mb-5">Le Caissier</p>
+                    <p className="font-bold text-slate-900 truncate">{cashierName || terminology.accountant}</p>
                   </div>
                   <div>
-                    <p className="font-bold text-slate-600 uppercase mb-6">Direction / Économat</p>
+                    <p className="font-bold text-slate-600 uppercase mb-5">{terminology.directionSignature}</p>
                     <p className="font-bold text-slate-400 italic">Cachet & Signature</p>
                   </div>
                 </div>
@@ -805,43 +854,41 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
             </div>
           )}
 
-          {/* ACTION BUTTONS BAR */}
-          <div className="p-3 sm:p-4 bg-white border-t border-slate-200/90 grid grid-cols-1 sm:grid-cols-3 gap-2 shrink-0">
-            <button 
+          {/* COMPACT SINGLE-ROW ACTION BAR */}
+          <div className="px-3 sm:px-4 py-2.5 bg-white border-t border-slate-200/90 flex items-center justify-between gap-2 shrink-0 print:hidden">
+            <button
               type="button"
-              onClick={handlePrint} 
-              className="col-span-1 sm:col-span-2 py-3.5 bg-slate-950 hover:bg-slate-900 text-white rounded-2xl font-black text-xs sm:text-sm shadow-xl shadow-slate-950/20 transition-all active:scale-98 flex items-center justify-center gap-2 min-h-[48px]"
+              onClick={onClose}
+              className="hidden sm:inline-flex h-9 px-3 items-center justify-center rounded-xl text-xs font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
             >
-              <Printer size={18} className="text-emerald-400" /> 
-              <span>Imprimer Reçu ({posFormat} ESC/POS)</span>
+              Fermer
             </button>
-            
-            {onNewSale ? (
-              <button 
-                type="button"
-                onClick={onNewSale} 
-                className="py-3.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 rounded-2xl font-black text-xs sm:text-sm shadow-lg shadow-emerald-500/20 transition-all active:scale-98 flex items-center justify-center gap-1.5 min-h-[48px]"
-              >
-                <Plus size={18} /> 
-                <span>Nouvelle Vente</span>
-              </button>
-            ) : (
-              <button 
-                type="button"
-                onClick={onClose} 
-                className="py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-2xl font-black text-xs sm:text-sm transition-all active:scale-98 flex items-center justify-center gap-1.5 min-h-[48px]"
-              >
-                <span>Fermer</span>
-              </button>
-            )}
 
-            <button 
-              type="button"
-              onClick={onClose} 
-              className="col-span-full py-0.5 text-slate-400 hover:text-slate-600 text-[11px] font-bold transition-colors flex items-center justify-center gap-1.5"
-            >
-              Fermer cet aperçu
-            </button>
+            <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+              {onNewSale && (
+                <button
+                  type="button"
+                  onClick={onNewSale}
+                  className="h-9 sm:h-10 px-3 sm:px-4 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 rounded-xl font-black text-xs shadow-sm shadow-emerald-500/20 transition-all active:scale-[0.98] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  <Plus size={15} />
+                  <span>Nouvelle Vente</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="h-9 sm:h-10 px-3.5 sm:px-5 flex-1 sm:flex-initial bg-slate-950 hover:bg-slate-800 text-white rounded-xl font-black text-xs shadow-sm transition-all active:scale-[0.98] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Printer size={15} className="text-emerald-400 shrink-0" />
+                <span>
+                  {activeTab === 'invoice'
+                    ? 'Imprimer Facture A4'
+                    : `Imprimer Reçu (${posFormat})`}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -901,7 +948,7 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
             </div>
             {academicYearLabel && (
               <div>
-                <p className="text-[7.5px] uppercase font-black text-gray-700">Année Scolaire</p>
+                <p className="text-[7.5px] uppercase font-black text-gray-700">{terminology.academicYear}</p>
                 <p className="font-bold leading-none">{academicYearLabel}</p>
               </div>
             )}
@@ -983,37 +1030,62 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
         </div>
       </div>
 
-      {/* STYLES D'IMPRESSION DÉDIÉS AUX IMPRIMANTES THERMIQUES (58MM & 80MM) */}
+      {/* STYLES D'IMPRESSION DÉDIÉS (THERMIQUE 58MM/80MM OU FACTURE A4) */}
       <style>{`
         @media print {
-          @page {
-            size: ${posFormat === '58mm' ? '58mm auto' : '80mm auto'};
-            margin: 0;
-          }
-          body * {
-            visibility: hidden !important;
-          }
-          #thermal-pos-receipt, #thermal-pos-receipt * {
-            visibility: visible !important;
-          }
-          #thermal-pos-receipt {
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: ${posFormat === '58mm' ? '54mm' : '76mm'} !important;
-            max-width: ${posFormat === '58mm' ? '54mm' : '76mm'} !important;
-            margin: 0 auto !important;
-            padding: ${posFormat === '58mm' ? '1.5mm' : '2mm'} !important;
-            box-shadow: none !important;
-            border: none !important;
-            font-family: 'Courier New', Courier, monospace, sans-serif !important;
-            color: #000000 !important;
-            background-color: #ffffff !important;
-            display: flex !important;
-            flex-direction: column !important;
-            page-break-after: always !important;
-            break-after: page !important;
-          }
+          ${activeTab === 'invoice' ? `
+            @page {
+              size: A4 portrait;
+              margin: 10mm;
+            }
+            body * {
+              visibility: hidden !important;
+            }
+            #a4-sale-invoice, #a4-sale-invoice * {
+              visibility: visible !important;
+            }
+            #a4-sale-invoice {
+              position: absolute !important;
+              left: 0 !important;
+              top: 0 !important;
+              width: 100% !important;
+              max-width: none !important;
+              margin: 0 !important;
+              box-shadow: none !important;
+              border: none !important;
+              background: #ffffff !important;
+              color: #000000 !important;
+            }
+          ` : `
+            @page {
+              size: ${posFormat === '58mm' ? '58mm auto' : '80mm auto'};
+              margin: 0;
+            }
+            body * {
+              visibility: hidden !important;
+            }
+            #thermal-pos-receipt, #thermal-pos-receipt * {
+              visibility: visible !important;
+            }
+            #thermal-pos-receipt {
+              position: absolute !important;
+              left: 0 !important;
+              top: 0 !important;
+              width: ${posFormat === '58mm' ? '54mm' : '76mm'} !important;
+              max-width: ${posFormat === '58mm' ? '54mm' : '76mm'} !important;
+              margin: 0 auto !important;
+              padding: ${posFormat === '58mm' ? '1.5mm' : '2mm'} !important;
+              box-shadow: none !important;
+              border: none !important;
+              font-family: 'Courier New', Courier, monospace, sans-serif !important;
+              color: #000000 !important;
+              background-color: #ffffff !important;
+              display: flex !important;
+              flex-direction: column !important;
+              page-break-after: always !important;
+              break-after: page !important;
+            }
+          `}
         }
       `}</style>
     </>
