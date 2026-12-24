@@ -662,7 +662,6 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
               {openMenus.superAdmin && (
                 <div className="space-y-0.5 animate-in slide-in-from-top-2 duration-200 border-l-2 border-slate-200/80 ml-2.5 pl-1">
                   {renderNavLink({ name: 'Console Super Admin', path: '/super-admin' }, true, ShieldAlert)}
-                  {renderNavLink({ name: 'Santé & Diagnostic BD', path: '/super-admin/system-health' }, true, Activity)}
                   {renderNavLink({ name: 'Mode Local & LAN', path: '/offline' }, true, Database)}
                 </div>
               )}

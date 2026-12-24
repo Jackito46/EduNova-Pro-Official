@@ -448,12 +448,12 @@ export const SystemAlertsView: React.FC<SystemAlertsViewProps> = ({ user }) => {
   }, [alerts]);
 
   return (
-    <div className="space-y-4 animate-in fade-in duration-300">
+    <div className="space-y-3 animate-in fade-in duration-300">
       {/* HEADER SECTION - Modern & Compact */}
-      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3.5">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 bg-rose-50 border border-rose-100 text-rose-600 rounded-xl flex items-center justify-center shrink-0">
-            <ShieldAlert size={20} />
+      <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200 shadow-2xs flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 bg-rose-50 border border-rose-100 text-rose-600 rounded-xl flex items-center justify-center shrink-0">
+            <ShieldAlert size={18} />
           </div>
           <div>
             <div className="flex items-center gap-2">

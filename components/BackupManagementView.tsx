@@ -419,71 +419,71 @@ WITH CHECK (bucket_id = 'database_backups');`;
   ];
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Modern Compact Header & Controls */}
-      <div className="bg-slate-900 rounded-2xl p-5 md:p-6 text-white shadow-md border border-slate-800 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5">
-            <div className="w-11 h-11 bg-indigo-500/20 border border-indigo-400/30 rounded-xl flex items-center justify-center text-indigo-400 shrink-0 shadow-sm">
-              <Database size={22} />
+    <div className="space-y-3.5 animate-in fade-in duration-300">
+      {/* Modern Compact Light Header & Controls */}
+      <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200 shadow-2xs space-y-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-indigo-600 shrink-0">
+              <Database size={18} />
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2 mb-1">
-                <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide ${
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900 truncate">Sauvegardes & Restauration</h2>
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
                   settings.is_auto_backup_enabled
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-700 border-amber-200'
                 }`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${settings.is_auto_backup_enabled ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full ${settings.is_auto_backup_enabled ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
                   {settings.is_auto_backup_enabled
                     ? settings.frequency === 'WEEKLY'
-                      ? `Auto: Chaque ${['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'][settings.scheduled_day ?? 0]} à ${settings.scheduled_time || '02:00'}`
-                      : `Auto: ${settings.frequency} à ${settings.scheduled_time || '02:00'}`
+                      ? `Auto · ${['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'][settings.scheduled_day ?? 0]} ${settings.scheduled_time || '02:00'}`
+                      : `Auto · ${settings.frequency} ${settings.scheduled_time || '02:00'}`
                     : 'Auto Pause'}
                 </span>
-                <span className="text-[10px] font-semibold text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded-full">
-                  Bucket: {settings.storage_bucket}
+                <span className="hidden sm:inline-flex text-[10px] font-semibold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md font-mono">
+                  {settings.storage_bucket}
                 </span>
               </div>
-              <h2 className="text-lg md:text-xl font-black tracking-tight text-white">Sauvegardes & Restauration</h2>
-              <p className="text-xs text-slate-300 font-normal">Instantanés de la base de données, miroir sécurisé et restauration.</p>
+              <p className="text-[11px] text-slate-500 font-medium truncate">Instantanés de la base, miroir cloud et restauration</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               onClick={() => setIsCreateModalOpen(true)}
-              className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center gap-2 active:scale-95"
+              className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl transition-all shadow-2xs flex items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap"
             >
-              <Plus size={15} />
-              <span>Créer une Sauvegarde</span>
+              <Plus size={14} />
+              <span>Sauvegarde</span>
             </button>
 
             <button
               onClick={handleSyncToSupabaseStorage}
               disabled={isSyncingStorage}
-              className="px-3 py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 font-bold text-xs rounded-xl transition-all border border-emerald-500/30 flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+              className="px-2.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs rounded-xl transition-all border border-emerald-200 flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
               title="Pousser les sauvegardes locales vers le bucket Supabase Storage"
             >
-              <CloudUpload size={15} className={isSyncingStorage ? 'animate-bounce text-emerald-400' : 'text-emerald-400'} />
-              <span className="hidden sm:inline">{isSyncingStorage ? 'Synchronisation...' : 'Sync vers Supabase'}</span>
+              <CloudUpload size={14} className={isSyncingStorage ? 'animate-bounce' : ''} />
+              <span className="hidden sm:inline">{isSyncingStorage ? 'Sync...' : 'Sync Cloud'}</span>
             </button>
 
             <button
               onClick={() => setIsStorageHelpOpen(true)}
-              className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs rounded-xl transition-all border border-slate-700 flex items-center gap-1.5 active:scale-95"
+              className="px-2.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs rounded-xl transition-all border border-amber-200 flex items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap"
               title="Guide de configuration et script SQL pour Supabase Storage"
             >
-              <HelpCircle size={15} />
-              <span className="hidden sm:inline">Guide Storage</span>
+              <HelpCircle size={14} />
+              <span className="hidden sm:inline">Guide</span>
             </button>
 
             <button
               onClick={() => setIsSettingsModalOpen(true)}
-              className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-xl transition-all border border-slate-700 flex items-center gap-1.5 active:scale-95"
+              className="px-2.5 py-2 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl transition-all border border-slate-200 flex items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap"
               title="Configurer l'automatisation et le stockage"
             >
-              <Settings size={15} className="text-indigo-400" />
+              <Settings size={14} className="text-indigo-600" />
               <span className="hidden sm:inline">Paramètres</span>
             </button>
 
@@ -498,82 +498,82 @@ WITH CHECK (bucket_id = 'database_backups');`;
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-xl transition-all border border-slate-700 flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+              className="px-2.5 py-2 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl transition-all border border-slate-200 flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
               title="Importer un fichier snapshot (.json)"
             >
-              <Upload size={15} className="text-emerald-400" />
+              <Upload size={14} className="text-emerald-600" />
               <span className="hidden sm:inline">{isUploading ? 'Import...' : 'Importer'}</span>
             </button>
 
             <button
               onClick={() => fetchData()}
               disabled={loading}
-              className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition-all active:scale-95"
+              className="p-2 bg-white hover:bg-slate-50 text-slate-600 rounded-xl border border-slate-200 transition-all active:scale-95 cursor-pointer disabled:opacity-50"
               title="Actualiser la liste"
             >
-              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             </button>
           </div>
         </div>
 
-        {/* Live Metrics Grid - Sleek & Responsive */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-3 border-t border-slate-800">
-          <div className="bg-slate-800/50 p-3 rounded-xl border border-slate-700/50 flex flex-col justify-between">
-            <div className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Instantanés</div>
-            <div className="text-sm md:text-base font-extrabold text-white mt-1 flex items-center gap-1.5">
-              <Database size={15} className="text-indigo-400" />
+        {/* Live Metrics Grid - Crisp Light Tiles */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-3 border-t border-slate-100">
+          <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200/80 flex flex-col justify-between">
+            <div className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">Instantanés</div>
+            <div className="text-sm sm:text-base font-black text-slate-900 mt-1 flex items-center gap-1.5">
+              <Database size={14} className="text-indigo-600" />
               <span>{stats.totalBackups}</span>
             </div>
-            <div className="text-[10px] text-slate-400 mt-1 font-mono">
-              {stats.autoBackups} auto · {stats.manualBackups} manuels · {stats.safetyBackups} sécurité
+            <div className="text-[10px] text-slate-500 mt-0.5 font-mono truncate">
+              {stats.autoBackups} auto · {stats.manualBackups} manuels · {stats.safetyBackups} séc.
             </div>
           </div>
 
-          <div className="bg-slate-800/50 p-3 rounded-xl border border-slate-700/50 flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Espace & Quota Free</span>
-              <span className="text-[9px] font-semibold text-emerald-400 bg-emerald-950/60 px-1.5 py-0.2 rounded border border-emerald-800/60">
+          <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200/80 flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-500 tracking-wider truncate">Quota Free</span>
+              <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
                 {stats.quotaPercentage}% / 1 Go
               </span>
             </div>
-            <div className="text-sm md:text-base font-extrabold text-emerald-400 mt-1 flex items-center gap-1.5">
-              <HardDrive size={15} />
+            <div className="text-sm sm:text-base font-black text-emerald-700 mt-1 flex items-center gap-1.5">
+              <HardDrive size={14} />
               <span>{stats.totalSizeMb} Mo</span>
-              <span className="text-[10px] font-normal text-slate-400">/ 1000 Mo</span>
+              <span className="text-[10px] font-medium text-slate-400">/ 1000</span>
             </div>
             <div className="mt-1 space-y-1">
-              <div className="w-full bg-slate-700/60 h-1.5 rounded-full overflow-hidden">
+              <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
                 <div 
-                  className="bg-emerald-400 h-full rounded-full transition-all duration-500"
+                  className="bg-emerald-500 h-full rounded-full transition-all duration-500"
                   style={{ width: `${Math.max(1, Math.min(100, parseFloat(stats.quotaPercentage)))}%` }}
                 />
               </div>
-              <div className="text-[9px] text-slate-400 font-mono flex items-center justify-between">
+              <div className="text-[9px] text-slate-500 font-mono flex items-center justify-between">
                 <span>Rétention : {settings.retention_count} max</span>
-                <span>Quota Supabase OK</span>
+                <span className="text-emerald-700 font-bold">OK</span>
               </div>
             </div>
           </div>
 
-          <div className="bg-slate-800/50 p-3 rounded-xl border border-slate-700/50 flex flex-col justify-between">
-            <div className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Dernier Succès</div>
-            <div className="text-xs md:text-sm font-extrabold text-indigo-300 mt-1 flex items-center gap-1.5 truncate" title={stats.lastBackupName}>
-              <Clock size={14} className="shrink-0" />
+          <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200/80 flex flex-col justify-between">
+            <div className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">Dernier Succès</div>
+            <div className="text-xs sm:text-sm font-black text-indigo-700 mt-1 flex items-center gap-1.5 truncate" title={stats.lastBackupName}>
+              <Clock size={14} className="shrink-0 text-indigo-600" />
               <span className="truncate">{stats.lastBackupDate}</span>
             </div>
-            <div className="text-[10px] text-slate-400 mt-1 font-mono truncate">{stats.lastBackupName}</div>
+            <div className="text-[10px] text-slate-500 mt-0.5 font-mono truncate">{stats.lastBackupName}</div>
           </div>
 
-          <div className="bg-slate-800/50 p-3 rounded-xl border border-slate-700/50 flex flex-col justify-between">
-            <div className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Liaison Stockage</div>
-            <div className="text-xs md:text-sm font-extrabold text-emerald-300 mt-1 flex items-center justify-between gap-1.5">
+          <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200/80 flex flex-col justify-between">
+            <div className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">Liaison Stockage</div>
+            <div className="text-xs sm:text-sm font-black text-slate-900 mt-1 flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5 truncate">
-                <ShieldCheck size={15} className="shrink-0" />
-                <span className="truncate">{settings.storage_bucket}</span>
+                <ShieldCheck size={14} className="shrink-0 text-emerald-600" />
+                <span className="truncate font-mono text-xs">{settings.storage_bucket}</span>
               </div>
               <button
                 onClick={() => setIsStorageHelpOpen(true)}
-                className="text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-bold hover:bg-amber-500/30"
+                className="text-[9px] bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded font-bold hover:bg-amber-100 shrink-0 cursor-pointer"
               >
                 Aide
               </button>
@@ -582,19 +582,19 @@ WITH CHECK (bucket_id = 'database_backups');`;
               <button
                 onClick={handleTestStorage}
                 disabled={isTestingStorage}
-                className="text-[10px] text-amber-300 hover:text-amber-200 inline-flex items-center gap-1 font-semibold transition-colors disabled:opacity-50"
+                className="text-[10px] text-amber-700 hover:text-amber-900 inline-flex items-center gap-1 font-bold transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <Zap size={10} className={isTestingStorage ? 'animate-spin' : ''} />
                 <span>{isTestingStorage ? 'Test...' : 'Tester'}</span>
               </button>
-              <span className="text-slate-600 text-xs">·</span>
+              <span className="text-slate-300 text-xs">·</span>
               <button
                 onClick={handleSyncToSupabaseStorage}
                 disabled={isSyncingStorage}
-                className="text-[10px] text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1 font-semibold transition-colors disabled:opacity-50"
+                className="text-[10px] text-emerald-700 hover:text-emerald-900 inline-flex items-center gap-1 font-bold transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <CloudUpload size={10} className={isSyncingStorage ? 'animate-bounce' : ''} />
-                <span>{isSyncingStorage ? 'Syncing...' : 'Sync Cloud'}</span>
+                <span>{isSyncingStorage ? 'Sync...' : 'Sync Cloud'}</span>
               </button>
             </div>
           </div>

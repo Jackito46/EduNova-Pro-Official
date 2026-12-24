@@ -42,6 +42,8 @@ import DatabaseLatencyDiagnostic from './DatabaseLatencyDiagnostic';
 
 interface SystemHealthViewProps {
   user: UserProfile;
+  embedded?: boolean;
+  initialTab?: 'overview' | 'api' | 'database' | 'pwa' | 'infrastructure';
 }
 
 interface TelemetryData {
@@ -144,21 +146,57 @@ interface TelemetryData {
   };
 }
 
-export const SystemHealthView: React.FC<SystemHealthViewProps> = ({ user }) => {
+export const SystemHealthView: React.FC<SystemHealthViewProps> = ({ user, embedded = false, initialTab }) => {
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
   const [, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(30);
   const [activeTab, setActiveTab] = useState<'overview' | 'api' | 'database' | 'pwa' | 'infrastructure'>(() => {
+    if (initialTab) return initialTab;
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const tab = params.get('tab');
+      const tab = params.get('healthTab') || params.get('tab');
       if (tab === 'database' || tab === 'api' || tab === 'pwa' || tab === 'infrastructure') {
         return tab;
       }
     }
     return 'overview';
   });
+
+  useEffect(() => {
+    if (initialTab && initialTab !== activeTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  const getLatencyMeta = (ms?: number | null) => {
+    const val = typeof ms === 'number' && !Number.isNaN(ms) ? ms : 32;
+    if (val < 150) {
+      return {
+        label: 'Rapide',
+        badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dot: 'bg-emerald-500',
+        text: 'text-emerald-700',
+        borderHover: 'hover:border-emerald-300',
+      };
+    }
+    if (val <= 400) {
+      return {
+        label: 'Moyen',
+        badge: 'bg-amber-50 text-amber-700 border-amber-200',
+        dot: 'bg-amber-500',
+        text: 'text-amber-700',
+        borderHover: 'hover:border-amber-300',
+      };
+    }
+    return {
+      label: 'Lent',
+      badge: 'bg-rose-50 text-rose-700 border-rose-200',
+      dot: 'bg-rose-500',
+      text: 'text-rose-700',
+      borderHover: 'hover:border-rose-300',
+    };
+  };
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   
   // Interactive diagnostic states
@@ -614,378 +652,377 @@ export const SystemHealthView: React.FC<SystemHealthViewProps> = ({ user }) => {
     );
   }
 
-  return (
-    <div id="system-health-root" className="max-w-7xl mx-auto space-y-2.5 sm:space-y-3 pb-8 font-sans animate-in fade-in duration-300">
-      
-      {/* MODERN ERGONOMIC COMPACT HEADER */}
-      <div id="health-header-card" className="bg-white p-3 sm:p-3.5 md:p-4 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-all">
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 bg-slate-900 text-emerald-400 rounded-xl flex items-center justify-center shadow-2xs shrink-0 ring-2 ring-slate-100">
-            <Activity size={18} className="animate-pulse" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-                Santé Système, Quotas & Diagnostics BD
-              </h1>
-              <span className="inline-flex items-center gap-1 px-2 py-0.2 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-full text-[10px] font-bold">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping"></span>
-                Opérationnel
-              </span>
-              <span className="hidden sm:inline-flex items-center px-1.5 py-0.2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-extrabold uppercase tracking-wide">
-                Super Admin
-              </span>
-            </div>
-            <p className="text-slate-500 text-xs font-medium mt-0.5 leading-snug">
-              Supervision temps réel : Moteur IA Gemini, cluster Supabase & latence des requêtes, infrastructure cloud et PWA.
-            </p>
-          </div>
-        </div>
+  const dbLatency = telemetry?.database.latencyMs ?? 32;
+  const dbLatencyMeta = getLatencyMeta(dbLatency);
+  const healthTabs = [
+    { id: 'overview', label: "Vue d'ensemble", icon: Gauge },
+    { id: 'api', label: 'Quotas IA', icon: Sparkles },
+    { id: 'database', label: 'Base BD', icon: Database },
+    { id: 'pwa', label: 'PWA & Cache', icon: Smartphone },
+    { id: 'infrastructure', label: 'Infrastructure', icon: Server },
+  ] as const;
 
-        {/* COMPACT ERGONOMIC TOOLBAR */}
-        <div id="health-actions-toolbar" className="flex flex-wrap items-center gap-2 w-full lg:w-auto pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-          {/* Auto-Refresh Select */}
-          <div className="flex items-center bg-slate-50 hover:bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200/80 text-xs font-semibold text-slate-700 h-8">
-            <span className="text-[10px] text-slate-500 font-medium mr-1.5 whitespace-nowrap">Auto :</span>
-            <select
-              id="select-auto-refresh"
-              value={autoRefreshInterval}
-              onChange={(e) => setAutoRefreshInterval(Number(e.target.value))}
-              aria-label="Fréquence d'actualisation automatique"
-              className="bg-white border border-slate-200/60 rounded px-1.5 py-0.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-indigo-500 cursor-pointer shadow-2xs"
-            >
-              <option value={10}>10s</option>
-              <option value={30}>30s</option>
-              <option value={60}>60s</option>
-              <option value={0}>Arrêt</option>
-            </select>
-          </div>
-
-          {/* Refresh Button */}
-          <button
-            id="btn-refresh-telemetry"
-            onClick={() => fetchTelemetry()}
-            disabled={refreshing}
-            className="flex-1 sm:flex-initial h-8 px-3 bg-slate-900 hover:bg-black text-white rounded-lg text-xs font-bold transition-all shadow-2xs active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title="Rafraîchir immédiatement"
-          >
-            <RefreshCw size={12} className={refreshing ? 'animate-spin text-emerald-400' : 'text-slate-300'} />
-            <span>{refreshing ? 'Actualisation...' : 'Actualiser'}</span>
-          </button>
-
-          {/* Export JSON Button */}
-          <button
-            id="btn-export-health-report"
-            onClick={handleExportReport}
-            className="flex-1 sm:flex-initial h-8 px-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all shadow-2xs active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
-            title="Télécharger le bilan système en JSON"
-          >
-            <Download size={12} className="text-indigo-600 shrink-0" />
-            <span>Rapport JSON</span>
-          </button>
-        </div>
+  const toolbarControls = (
+    <div id="health-actions-toolbar" className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
+      <div className="flex items-center bg-slate-50 hover:bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200/80 text-xs font-semibold text-slate-700 h-8">
+        <span className="text-[10px] text-slate-500 font-medium mr-1 whitespace-nowrap">Auto</span>
+        <select
+          id="select-auto-refresh"
+          value={autoRefreshInterval}
+          onChange={(e) => setAutoRefreshInterval(Number(e.target.value))}
+          aria-label="Fréquence d'actualisation automatique"
+          className="bg-white border border-slate-200/60 rounded px-1 py-0.5 text-[11px] font-bold text-slate-800 focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+        >
+          <option value={10}>10s</option>
+          <option value={30}>30s</option>
+          <option value={60}>60s</option>
+          <option value={0}>Off</option>
+        </select>
       </div>
 
-      {/* 4 COMPACT VITALS CARDS (RESPONSIVE 2-COL MOBILE / 4-COL DESKTOP) */}
+      <button
+        id="btn-refresh-telemetry"
+        type="button"
+        onClick={() => fetchTelemetry()}
+        disabled={refreshing}
+        className="h-8 px-2.5 bg-slate-900 hover:bg-black text-white rounded-lg text-xs font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        title="Actualiser immédiatement"
+      >
+        <RefreshCw size={12} className={refreshing ? 'animate-spin text-emerald-400' : 'text-slate-300'} />
+        <span>{refreshing ? '...' : 'Actualiser'}</span>
+      </button>
+
+      <button
+        id="btn-export-health-report"
+        type="button"
+        onClick={handleExportReport}
+        className="h-8 px-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+        title="Télécharger le rapport JSON"
+      >
+        <Download size={12} className="text-indigo-600 shrink-0" />
+        <span className="hidden sm:inline">JSON</span>
+      </button>
+    </div>
+  );
+
+  return (
+    <div id="system-health-root" className="max-w-7xl mx-auto space-y-2.5 sm:space-y-3 pb-8 font-sans animate-in fade-in duration-200">
+      {/* HEADER + SUB-TABS FUSIONNÉS EN MODE INTÉGRÉ */}
+      {embedded ? (
+        <div
+          id="health-navigation-tabs"
+          className="bg-white p-2 sm:p-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-nowrap">
+            {healthTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  id={`tab-btn-${tab.id}`}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer h-8 shrink-0 ${
+                    isActive
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon size={13} className={isActive ? 'text-emerald-400' : 'text-slate-400'} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center justify-between lg:justify-end gap-2 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+            <span className="inline-flex lg:hidden items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-md text-[10px] font-bold">
+              <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+              {isOnline ? 'En ligne' : 'Hors-ligne'}
+            </span>
+            {toolbarControls}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div id="health-header-card" className="bg-white p-3 sm:p-3.5 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 bg-slate-900 text-emerald-400 rounded-xl flex items-center justify-center shrink-0">
+                <Activity size={18} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">
+                    Santé Système &amp; Diagnostic BD
+                  </h1>
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    isOnline ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80' : 'bg-amber-50 text-amber-700 border-amber-200/80'
+                  }`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                    {isOnline ? 'Opérationnel' : 'Hors-ligne'}
+                  </span>
+                </div>
+                <p className="text-slate-500 text-xs font-medium truncate">
+                  Quotas IA, latence Supabase, infrastructure cloud et état PWA.
+                </p>
+              </div>
+            </div>
+            {toolbarControls}
+          </div>
+
+          <div id="health-navigation-tabs" className="flex items-center gap-1.5 border-b border-slate-200/80 pb-1.5 overflow-x-auto no-scrollbar">
+            {healthTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  id={`tab-btn-${tab.id}`}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer h-8 shrink-0 ${
+                    isActive
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-slate-200/80'
+                  }`}
+                >
+                  <Icon size={13} className={isActive ? 'text-emerald-400' : 'text-slate-400'} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* 4 COMPACT VITALS CARDS */}
       <div id="health-vitals-grid" className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
-        
         {/* Tile 1: AI Quotas */}
-        <div id="tile-quota-ai" className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between hover:border-purple-300 transition-colors">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Quotas IA Gemini</span>
-            <span className="w-6 h-6 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
+        <div id="tile-quota-ai" className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between hover:border-purple-300 transition-colors">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">Quotas IA</span>
+            <span className="w-6 h-6 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
               <Sparkles size={13} />
             </span>
           </div>
-          <div className="my-1.5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-lg sm:text-xl font-black text-slate-900 font-mono">15 RPM</span>
-              <span className="text-[9.5px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                Protégé
-              </span>
-            </div>
-            <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 leading-snug">
-              Plafond : <strong className="text-slate-700 font-semibold">1 500 req/jour</strong>
-            </p>
+          <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">15 RPM</span>
+            <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/80">
+              Protégé
+            </span>
           </div>
-          <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px]">
-            <span className="text-slate-500">Anti-surcoût :</span>
-            <span className="font-bold text-emerald-700">Actif (0-crédit)</span>
+          <div className="pt-1.5 mt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+            <span>1 500 req/j</span>
+            <span className="font-bold text-emerald-700">0-crédit actif</span>
           </div>
         </div>
 
-        {/* Tile 2: Database Latency */}
-        <div id="tile-database-latency" className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between hover:border-emerald-300 transition-colors">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Base Supabase</span>
-            <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+        {/* Tile 2: Database Latency (Dynamic Color Status) */}
+        <div id="tile-database-latency" className={`bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between transition-colors ${dbLatencyMeta.borderHover}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">Base Supabase</span>
+            <span className={`w-6 h-6 rounded-lg bg-slate-50 flex items-center justify-center shrink-0 ${dbLatencyMeta.text}`}>
               <Database size={13} />
             </span>
           </div>
-          <div className="my-1.5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-lg sm:text-xl font-black text-slate-900 font-mono">
-                {telemetry?.database.latencyMs ?? 32} ms
-              </span>
-              <span className="text-[9.5px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                TLS 1.3
-              </span>
-            </div>
-            <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 leading-snug">
-              Cluster : <span className="text-emerald-700 font-bold">Sécurisé & Isolé</span>
-            </p>
+          <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
+              {dbLatency} ms
+            </span>
+            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${dbLatencyMeta.badge}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${dbLatencyMeta.dot}`} />
+              {dbLatencyMeta.label}
+            </span>
           </div>
-          <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px]">
-            <span className="text-slate-500">Sécurité RLS :</span>
-            <span className="font-bold text-emerald-700">Multi-Tenant</span>
+          <div className="pt-1.5 mt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+            <span>TLS 1.3</span>
+            <span className="font-bold text-emerald-700">RLS actif</span>
           </div>
         </div>
 
         {/* Tile 3: PWA Integrity */}
-        <div id="tile-pwa-footprint" className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between hover:border-blue-300 transition-colors">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Intégrité & PWA</span>
-            <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+        <div id="tile-pwa-footprint" className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between hover:border-blue-300 transition-colors">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">PWA &amp; Hors-ligne</span>
+            <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
               <Smartphone size={13} />
             </span>
           </div>
-          <div className="my-1.5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-lg sm:text-xl font-black text-slate-900 font-mono">
-                v{telemetry?.pwa.version || '2.4.0-pro'}
-              </span>
-              <span className="text-[9.5px] text-blue-700 font-bold bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200">
-                Certifié
-              </span>
-            </div>
-            <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 leading-snug">
-              Mode : <strong className="text-slate-700 font-semibold">{isStandalone ? 'App Installée' : 'Navigateur'}</strong>
-            </p>
+          <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
+              v{telemetry?.pwa.version || '2.4.0-pro'}
+            </span>
           </div>
-          <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px]">
-            <span className="text-slate-500">Service Worker :</span>
-            <span className="font-bold text-emerald-700">{swActive ? 'Actif' : 'Prêt'}</span>
+          <div className="pt-1.5 mt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+            <span>{isStandalone ? 'Installée' : 'Navigateur'}</span>
+            <span className="font-bold text-emerald-700">{swActive ? 'SW actif' : 'SW prêt'}</span>
           </div>
         </div>
 
         {/* Tile 4: Server Runtime */}
-        <div id="tile-server-runtime" className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between hover:border-amber-300 transition-colors">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Runtime Serveur</span>
-            <span className="w-6 h-6 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+        <div id="tile-server-runtime" className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between hover:border-amber-300 transition-colors">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">Runtime Serveur</span>
+            <span className="w-6 h-6 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
               <Cpu size={13} />
             </span>
           </div>
-          <div className="my-1.5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-lg sm:text-xl font-black text-slate-900 font-mono">
-                {telemetry?.server.memory.heapUsedMb ?? 65} MB
-              </span>
-              <span className="text-[10px] text-slate-400 font-semibold">/ {telemetry?.server.memory.heapTotalMb ?? 120} MB</span>
-            </div>
-            <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 leading-snug">
-              Uptime : <strong className="text-slate-700 font-mono font-semibold">{formatUptime(telemetry?.server.uptimeSeconds || 3600)}</strong>
-            </p>
+          <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
+              {telemetry?.server.memory.heapUsedMb ?? 65} MB
+            </span>
+            <span className="text-[10px] text-slate-400 font-semibold">/ {telemetry?.server.memory.heapTotalMb ?? 120} MB</span>
           </div>
-          <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px]">
-            <span className="text-slate-500">Sandbox :</span>
-            <span className="font-bold text-emerald-700">Cloud Run</span>
+          <div className="pt-1.5 mt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+            <span className="tabular-nums">Up {formatUptime(telemetry?.server.uptimeSeconds || 3600)}</span>
+            <span className="font-bold text-slate-700">Cloud Run</span>
           </div>
         </div>
-
-      </div>
-
-      {/* COMPACT STREAMLINED TABS */}
-      <div id="health-navigation-tabs" className="flex items-center gap-1.5 border-b border-slate-200/80 pb-1.5 overflow-x-auto scroll-smooth no-scrollbar">
-        {[
-          { id: 'overview', label: "Vue d'ensemble", icon: Gauge },
-          { id: 'api', label: "Quotas API & IA", icon: Sparkles },
-          { id: 'database', label: "Base Supabase & Diagnostic BD", icon: Database },
-          { id: 'pwa', label: "PWA & Cache", icon: Smartphone },
-          { id: 'infrastructure', label: "Infrastructure", icon: Server },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              id={`tab-btn-${tab.id}`}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer h-9 ${
-                isActive
-                  ? 'bg-slate-900 text-white shadow-xs ring-1 ring-slate-900/10'
-                  : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-slate-200/80'
-              }`}
-            >
-              <Icon size={14} className={isActive ? 'text-emerald-400' : 'text-slate-400'} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
       </div>
 
       {/* TAB 1: VUE D'ENSEMBLE */}
       {activeTab === 'overview' && (
-        <div id="tab-content-overview" className="space-y-3.5 sm:space-y-4 animate-in fade-in duration-200">
-          
-          {/* COMPACT DIAGNOSTIC TEST BENCH */}
-          <div id="diagnostic-test-bench" className="bg-slate-900 text-white rounded-2xl p-3.5 sm:p-4 border border-slate-800 shadow-xs space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+        <div id="tab-content-overview" className="space-y-3 animate-in fade-in duration-200">
+          {/* LIGHT, MODERN INTERACTIVE DIAGNOSTIC BENCH */}
+          <div id="diagnostic-test-bench" className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200/80 shadow-2xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded text-[10px] font-black uppercase tracking-wider">
-                  Diagnostic Direct
-                </span>
-                <h2 className="text-sm sm:text-base font-black text-white tracking-tight">
-                  Banc de Tests Interactif
+                <Activity size={15} className="text-indigo-600 shrink-0" />
+                <h2 className="text-xs sm:text-sm font-black text-slate-900 tracking-tight">
+                  Tests directs
                 </h2>
               </div>
-              <div className="flex items-center gap-3 text-xs text-slate-400">
-                <span className="font-mono text-[11px]">Serveur : {telemetry?.serverDurationMs ?? 8}ms</span>
-                <div className="flex items-center gap-1.5 text-slate-300">
-                  <Radio size={13} className="text-emerald-400 animate-pulse" />
-                  <span className="text-[11px]">{isOnline ? 'En ligne' : 'Hors-ligne'}</span>
-                </div>
+              <div className="flex items-center gap-2.5 text-[11px] text-slate-500">
+                <span className="font-mono tabular-nums">Serveur : {telemetry?.serverDurationMs ?? 8} ms</span>
+                <span className={`inline-flex items-center gap-1 font-bold ${isOnline ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  <Radio size={12} className={isOnline ? 'animate-pulse' : ''} />
+                  {isOnline ? 'En ligne' : 'Hors-ligne'}
+                </span>
               </div>
             </div>
 
-            {/* 3 COMPACT INTERACTIVE TILES */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              
-              {/* Test 1: IA Gemini */}
-              <div className="bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 p-3 rounded-xl flex flex-col justify-between space-y-2 transition-colors">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-purple-300 flex items-center gap-1.5">
-                    <Sparkles size={13} /> IA Gemini
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                id="btn-test-ai"
+                type="button"
+                onClick={() => handleTestAi()}
+                disabled={testingAi || !isOnline}
+                className="p-2.5 rounded-xl border border-slate-200 hover:border-purple-300 bg-slate-50/70 hover:bg-purple-50/50 transition-all flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 text-left group"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
+                    <Sparkles size={14} className={testingAi ? 'animate-spin' : ''} />
                   </span>
-                  <span className="text-[10px] font-mono text-purple-300 bg-purple-950/60 px-1.5 py-0.2 rounded border border-purple-800/60">
-                    2.5 Flash
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-900 block truncate">Tester IA Gemini</span>
+                    <span className="text-[10px] text-slate-500 font-medium block truncate">Modèle 2.5 Flash</span>
+                  </div>
                 </div>
+                <Play size={13} className="text-purple-600 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+              </button>
 
-                <button
-                  id="btn-test-ai"
-                  onClick={() => handleTestAi()}
-                  disabled={testingAi}
-                  className="w-full h-8 px-3 bg-purple-600 hover:bg-purple-500 active:scale-98 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-2xs disabled:opacity-50 cursor-pointer"
-                >
-                  <Play size={12} className={testingAi ? 'animate-spin' : ''} />
-                  <span>{testingAi ? 'Test...' : 'Ping Moteur IA'}</span>
-                </button>
-              </div>
-
-              {/* Test 2: Base Supabase */}
-              <div className="bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 p-3 rounded-xl flex flex-col justify-between space-y-2 transition-colors">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                    <Database size={13} /> Base SQL
+              <button
+                id="btn-test-db"
+                type="button"
+                onClick={handleTestDb}
+                disabled={testingDb || !isOnline}
+                className="p-2.5 rounded-xl border border-slate-200 hover:border-emerald-300 bg-slate-50/70 hover:bg-emerald-50/50 transition-all flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 text-left group"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                    <Database size={14} className={testingDb ? 'animate-spin' : ''} />
                   </span>
-                  <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/60 px-1.5 py-0.2 rounded border border-emerald-800/60">
-                    PostgreSQL
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-900 block truncate">Mesurer Supabase</span>
+                    <span className="text-[10px] text-slate-500 font-medium block truncate">Latence PostgreSQL</span>
+                  </div>
                 </div>
+                <Zap size={13} className="text-emerald-600 shrink-0 group-hover:scale-110 transition-transform" />
+              </button>
 
-                <button
-                  id="btn-test-db"
-                  onClick={handleTestDb}
-                  disabled={testingDb}
-                  className="w-full h-8 px-3 bg-emerald-600 hover:bg-emerald-500 active:scale-98 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-2xs disabled:opacity-50 cursor-pointer"
-                >
-                  <Zap size={12} className={testingDb ? 'animate-spin' : ''} />
-                  <span>{testingDb ? 'Mesure...' : 'Latence Supabase'}</span>
-                </button>
-              </div>
-
-              {/* Test 3: Purge PWA */}
-              <div className="bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 p-3 rounded-xl flex flex-col justify-between space-y-2 transition-colors">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                    <RotateCcw size={13} /> Cache PWA
+              <button
+                id="btn-purge-pwa"
+                type="button"
+                onClick={handlePurgePwaCache}
+                disabled={clearingCache}
+                className="p-2.5 rounded-xl border border-slate-200 hover:border-amber-300 bg-slate-50/70 hover:bg-amber-50/50 transition-all flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 text-left group"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <RotateCcw size={14} className={clearingCache ? 'animate-spin' : ''} />
                   </span>
-                  <span className="text-[10px] font-mono text-amber-300 bg-amber-950/60 px-1.5 py-0.2 rounded border border-amber-800/60">
-                    {cacheStorageItems} partition(s)
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-900 block truncate">Purger cache PWA</span>
+                    <span className="text-[10px] text-slate-500 font-medium block truncate">{cacheStorageItems} partition(s)</span>
+                  </div>
                 </div>
-
-                <button
-                  id="btn-purge-pwa"
-                  onClick={handlePurgePwaCache}
-                  disabled={clearingCache}
-                  className="w-full h-8 px-3 bg-slate-700 hover:bg-slate-600 active:scale-98 text-amber-200 border border-amber-500/30 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-2xs disabled:opacity-50 cursor-pointer"
-                >
-                  <RotateCcw size={12} className={clearingCache ? 'animate-spin' : ''} />
-                  <span>{clearingCache ? 'Purge...' : 'Purger Caches'}</span>
-                </button>
-              </div>
-
+                <RotateCcw size={13} className="text-amber-600 shrink-0" />
+              </button>
             </div>
 
-            {/* LIVE TEST RESULTS BANNER */}
             <AnimatePresence>
               {(aiTestResult || dbTestResult) && (
-                <motion.div 
+                <motion.div
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
-                  className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-800"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100"
                 >
                   {aiTestResult && (
-                    <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2.5 ${
-                      aiTestResult.success 
-                        ? 'bg-purple-950/40 border-purple-800/70 text-purple-200' 
-                        : 'bg-amber-950/40 border-amber-800/70 text-amber-200'
+                    <div className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                      aiTestResult.success
+                        ? 'bg-purple-50 border-purple-200 text-purple-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
                     }`}>
-                      <CheckCircle2 size={15} className="text-purple-400 shrink-0 mt-0.5" />
-                      <div className="space-y-0.5 flex-1 min-w-0">
-                        <div className="flex items-center justify-between font-bold">
-                          <span>IA : {aiTestResult.model}</span>
-                          <span className="font-mono bg-black/40 px-1.5 py-0.2 rounded text-[10px] text-purple-300">
+                      <CheckCircle2 size={14} className="text-purple-600 shrink-0 mt-0.5" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between font-bold gap-2">
+                          <span className="truncate">IA : {aiTestResult.model}</span>
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-purple-200 tabular-nums shrink-0">
                             {aiTestResult.latencyMs} ms
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-300 truncate">
-                          {aiTestResult.response}
-                        </p>
+                        <p className="text-[11px] opacity-80 truncate">{aiTestResult.response}</p>
                       </div>
                     </div>
                   )}
 
-                  {dbTestResult && (
-                    <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2.5 ${
-                      dbTestResult.success 
-                        ? 'bg-emerald-950/40 border-emerald-800/70 text-emerald-200' 
-                        : 'bg-red-950/40 border-red-800/70 text-red-200'
-                    }`}>
-                      <CheckCircle2 size={15} className="text-emerald-400 shrink-0 mt-0.5" />
-                      <div className="space-y-0.5 flex-1 min-w-0">
-                        <div className="flex items-center justify-between font-bold">
-                          <span>Base Supabase</span>
-                          <span className="font-mono bg-black/40 px-1.5 py-0.2 rounded text-[10px] text-emerald-300">
-                            {dbTestResult.latencyMs} ms
-                          </span>
+                  {dbTestResult && (() => {
+                    const meta = getLatencyMeta(dbTestResult.latencyMs);
+                    return (
+                      <div className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                        dbTestResult.success
+                          ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                          : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}>
+                        <CheckCircle2 size={14} className="text-emerald-600 shrink-0 mt-0.5" />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between font-bold gap-2">
+                            <span>Base Supabase</span>
+                            <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded border tabular-nums shrink-0 ${meta.badge}`}>
+                              {dbTestResult.latencyMs} ms · {meta.label}
+                            </span>
+                          </div>
+                          <p className="text-[11px] opacity-80">Connexion SSL chiffrée vérifiée.</p>
                         </div>
-                        <p className="text-[11px] text-slate-300">
-                          Connexion chiffrée SSL vérifiée avec succès.
-                        </p>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </motion.div>
               )}
             </AnimatePresence>
-
           </div>
 
           {/* 3 CLEAN COMPACT STATUS CARDS */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 sm:gap-3">
-            
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
             {/* Card 1: Security */}
-            <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-2.5">
+            <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs space-y-2">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                 <h3 className="text-xs font-black text-slate-900 tracking-tight flex items-center gap-1.5">
-                  <ShieldCheck size={15} className="text-emerald-600" />
-                  Sécurité & Réseau
+                  <ShieldCheck size={14} className="text-emerald-600" />
+                  Sécurité &amp; Réseau
                 </h3>
-                <span className="text-[10px] font-bold px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded border border-emerald-100">
+                <span className="text-[10px] font-bold px-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded border border-emerald-100">
                   Vérifié
                 </span>
               </div>
@@ -999,24 +1036,24 @@ export const SystemHealthView: React.FC<SystemHealthViewProps> = ({ user }) => {
                   <span className="font-bold text-emerald-700 flex items-center gap-1"><Check size={12} /> Actif</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>Démon Keep-Alive DB</span>
+                  <span>Keep-Alive BD</span>
                   <span className="font-bold text-slate-800">Toutes les 14m</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>Sessions & Rôles</span>
+                  <span>Sessions &amp; Rôles</span>
                   <span className="font-bold text-indigo-700">Multi-Niveaux</span>
                 </div>
               </div>
             </div>
 
             {/* Card 2: AI Quota Protection */}
-            <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-2.5">
+            <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs space-y-2">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                 <h3 className="text-xs font-black text-slate-900 tracking-tight flex items-center gap-1.5">
-                  <Flame size={15} className="text-purple-600" />
+                  <Flame size={14} className="text-purple-600" />
                   Protection Anti-Quota IA
                 </h3>
-                <span className="text-[10px] font-bold px-1.5 py-0.2 bg-purple-50 text-purple-700 rounded border border-purple-100">
+                <span className="text-[10px] font-bold px-1.5 py-0.5 bg-purple-50 text-purple-700 rounded border border-purple-100">
                   0 Surcoût
                 </span>
               </div>
@@ -1041,13 +1078,13 @@ export const SystemHealthView: React.FC<SystemHealthViewProps> = ({ user }) => {
             </div>
 
             {/* Card 3: PWA & Cache */}
-            <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-2.5">
+            <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs space-y-2">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                 <h3 className="text-xs font-black text-slate-900 tracking-tight flex items-center gap-1.5">
-                  <Smartphone size={15} className="text-blue-600" />
-                  PWA & Stockage Local
+                  <Smartphone size={14} className="text-blue-600" />
+                  PWA &amp; Stockage Local
                 </h3>
-                <span className="text-[10px] font-bold px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded border border-blue-100">
+                <span className="text-[10px] font-bold px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-100">
                   {telemetry?.pwa.version || 'v2.4.0'}
                 </span>
               </div>
@@ -1070,62 +1107,19 @@ export const SystemHealthView: React.FC<SystemHealthViewProps> = ({ user }) => {
                 </div>
               </div>
             </div>
-
           </div>
 
-          {/* STREAMLINED SECURITY & DEFENSIVE HARDENING BAR */}
-          <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950 text-white rounded-2xl p-3.5 sm:p-4 border border-slate-800 shadow-xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                  <ShieldCheck size={18} />
-                </div>
-                <div>
-                  <h3 className="text-xs sm:text-sm font-black tracking-tight text-white flex items-center gap-2">
-                    Posture Défensive & Hardening Système
-                  </h3>
-                  <span className="text-[10px] text-slate-400">Cloisonnement étanche et chiffrement bout-en-bout</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 font-bold bg-slate-800/70 px-2.5 py-1 rounded-lg border border-slate-700/60">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span>Zéro Fuite d'Infrastructure</span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-              <div className="p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center gap-2">
-                <Lock size={14} className="text-indigo-400 shrink-0" />
-                <div className="min-w-0">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase block">Anti-Reconnaissance</span>
-                  <span className="text-xs font-bold text-white block leading-tight">Endpoints Obfusqués</span>
-                </div>
-              </div>
-
-              <div className="p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center gap-2">
-                <Shield size={14} className="text-emerald-400 shrink-0" />
-                <div className="min-w-0">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase block">Chiffrement</span>
-                  <span className="text-xs font-bold text-white block leading-tight">TLS 1.3 & HSTS</span>
-                </div>
-              </div>
-
-              <div className="p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center gap-2">
-                <Layers size={14} className="text-purple-400 shrink-0" />
-                <div className="min-w-0">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase block">Isolation RLS</span>
-                  <span className="text-xs font-bold text-white block leading-tight">Multi-Tenant Étanche</span>
-                </div>
-              </div>
-
-              <div className="p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center gap-2">
-                <Zap size={14} className="text-amber-400 shrink-0" />
-                <div className="min-w-0">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase block">Anti-Saturation</span>
-                  <span className="text-xs font-bold text-white block leading-tight">Rate Limiting Actif</span>
-                </div>
-              </div>
+          {/* COMPACT LIGHT SECURITY POSTURE STRIP */}
+          <div className="bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-bold text-slate-700 flex items-center gap-1.5">
+              <ShieldCheck size={14} className="text-emerald-600 shrink-0" />
+              Posture défensive
+            </span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 font-medium">
+              <span className="inline-flex items-center gap-1"><Lock size={12} className="text-indigo-500" /> Endpoints obfusqués</span>
+              <span className="inline-flex items-center gap-1"><Shield size={12} className="text-emerald-600" /> TLS 1.3 &amp; HSTS</span>
+              <span className="inline-flex items-center gap-1"><Layers size={12} className="text-purple-500" /> RLS multi-tenant</span>
+              <span className="inline-flex items-center gap-1"><Zap size={12} className="text-amber-500" /> Rate limiting actif</span>
             </div>
           </div>
         </div>

@@ -422,19 +422,31 @@ const AuthenticatedRoutes: React.FC<AuthenticatedShellProps> = ({
                         </SuperAdminRoute>
                       } />
                       <Route path="/super-admin/system-health" element={
-                        <SuperAdminRoute user={user}>
-                          <SystemHealthView user={user} />
-                        </SuperAdminRoute>
+                        <Navigate
+                          to={`/super-admin?tab=health${(() => {
+                            const sub = new URLSearchParams(location.search).get('tab');
+                            return sub ? `&healthTab=${encodeURIComponent(sub)}` : '';
+                          })()}`}
+                          replace
+                        />
                       } />
                       <Route path="/super-admin/sante-systeme" element={
-                        <SuperAdminRoute user={user}>
-                          <SystemHealthView user={user} />
-                        </SuperAdminRoute>
+                        <Navigate
+                          to={`/super-admin?tab=health${(() => {
+                            const sub = new URLSearchParams(location.search).get('tab');
+                            return sub ? `&healthTab=${encodeURIComponent(sub)}` : '';
+                          })()}`}
+                          replace
+                        />
                       } />
                       <Route path="/system-health" element={
-                        <SuperAdminRoute user={user}>
-                          <SystemHealthView user={user} />
-                        </SuperAdminRoute>
+                        <Navigate
+                          to={`/super-admin?tab=health${(() => {
+                            const sub = new URLSearchParams(location.search).get('tab');
+                            return sub ? `&healthTab=${encodeURIComponent(sub)}` : '';
+                          })()}`}
+                          replace
+                        />
                       } />
 
                       {/* Student & Parent Portal Routes */}

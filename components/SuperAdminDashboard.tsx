@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useSearchParams } from 'react-router-dom';
 import { 
   Building2, ShieldAlert, Users, Database, 
   Power, Download, Plus, Search, X, CheckCircle2, AlertCircle, CalendarPlus, CalendarCheck, Loader2,
@@ -187,8 +188,30 @@ const [editSchoolModal, setEditSchoolModal] = useState<{
     has_api_gateways?: boolean;
   }>({ isOpen: false, schoolId: '', name: '', email: '', director_name: '', phone: '', address: '', has_multi_campus: false, has_api_gateways: false });
 
-  // View State
-  const [activeView, setActiveView] = useState<'schools' | 'demos' | 'health' | 'users' | 'logs' | 'alerts' | 'config' | 'system' | 'sessions' | 'backups'>('schools');
+  // View State (synced with URL query params for deep links)
+  const [searchParams] = useSearchParams();
+  type SuperAdminTab = 'schools' | 'demos' | 'health' | 'users' | 'logs' | 'alerts' | 'config' | 'system' | 'sessions' | 'backups';
+  const validTabs: SuperAdminTab[] = ['schools', 'demos', 'health', 'users', 'logs', 'alerts', 'config', 'system', 'sessions', 'backups'];
+  const urlTab = searchParams.get('tab') as SuperAdminTab | null;
+  const urlHealthTab = searchParams.get('healthTab') as 'overview' | 'api' | 'database' | 'pwa' | 'infrastructure' | null;
+  const [activeView, setActiveView] = useState<SuperAdminTab>(
+    urlTab && validTabs.includes(urlTab) ? urlTab : 'schools'
+  );
+  const [healthInitialTab, setHealthInitialTab] = useState<'overview' | 'api' | 'database' | 'pwa' | 'infrastructure'>(
+    urlHealthTab && ['overview', 'api', 'database', 'pwa', 'infrastructure'].includes(urlHealthTab) ? urlHealthTab : 'overview'
+  );
+
+  useEffect(() => {
+    const t = searchParams.get('tab') as SuperAdminTab | null;
+    if (t && validTabs.includes(t) && t !== activeView) {
+      setActiveView(t);
+    }
+    const ht = searchParams.get('healthTab') as 'overview' | 'api' | 'database' | 'pwa' | 'infrastructure' | null;
+    if (ht && ['overview', 'api', 'database', 'pwa', 'infrastructure'].includes(ht)) {
+      setHealthInitialTab(ht);
+    }
+  }, [searchParams]);
+
   const [newDemoCount, setNewDemoCount] = useState<number>(0);
   const [filterExpired, setFilterExpired] = useState(false);
   const [schoolFilterTab, setSchoolFilterTab] = useState<'ALL' | 'ACTIVE' | 'EXPIRED' | 'MULTI_CAMPUS' | 'PROTECTED'>('ALL');
@@ -2095,137 +2118,103 @@ const handleDeleteSchool = async () => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6 animate-in fade-in duration-700 pb-20 w-full min-w-0">
-      {/* Header Super Admin Ergonomique & Centre de Contrôle */}
-      <div className="space-y-3 sm:space-y-4">
-        {/* Top Hero Banner */}
-        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 sm:p-6 lg:p-7 rounded-2xl sm:rounded-[2rem] shadow-xl border border-slate-800 relative overflow-hidden">
-          {/* Decorative glow overlays */}
-          <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute right-1/3 -top-10 w-48 h-48 bg-teal-500/10 rounded-full blur-2xl pointer-events-none" />
-
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6">
-            {/* Title & Network Status Badges */}
-            <div className="space-y-2.5 sm:space-y-3 min-w-0">
-              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-                <span className="px-2.5 sm:px-3 py-1 bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 text-[10px] font-black uppercase tracking-widest rounded-full backdrop-blur-md flex items-center gap-1.5">
-                  <ShieldCheck size={12} className="text-emerald-400" />
-                  ADMINISTRATION DU SYSTÈME
-                </span>
-                <span className="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-black uppercase tracking-wider rounded-full flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  RÉSEAU EN LIGNE
-                </span>
+    <div className="max-w-7xl mx-auto space-y-3 sm:space-y-3.5 animate-in fade-in duration-300 pb-16 w-full min-w-0">
+      {/* Header Super Admin Compact & Moderne */}
+      <div className="space-y-2.5">
+        {/* Top Hero Banner - Streamlined */}
+        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white px-4 py-3.5 sm:px-5 sm:py-4 rounded-2xl shadow-md border border-slate-800 relative overflow-hidden">
+          <div className="absolute -right-10 -bottom-10 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-indigo-500/20 border border-indigo-400/30 rounded-xl flex items-center justify-center shrink-0">
+                <ShieldAlert size={20} className="text-indigo-300" />
               </div>
-
-              <div>
-                <h1 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-white flex items-center gap-2.5 sm:gap-3">
-                  <ShieldAlert size={28} className="text-indigo-400 shrink-0" />
-                  <span>Console Super Administrateur</span>
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-300 font-medium mt-1 max-w-2xl leading-relaxed">
-                  Supervision globale multi-établissement, gouvernance réseau, audit de sécurité et maintenance système.
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-base sm:text-lg lg:text-xl font-black tracking-tight text-white truncate">
+                    Console Super Administrateur
+                  </h1>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold rounded-full shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    En ligne
+                  </span>
+                </div>
+                <p className="text-[11px] sm:text-xs text-slate-300/90 font-medium truncate">
+                  Supervision multi-établissement, sécurité, audit et maintenance
                 </p>
-              </div>
-
-              {/* Live Metric Badges */}
-              <div className="pt-0.5 flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs font-bold text-slate-300">
-                <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700/60 text-[11px] sm:text-xs">
-                  <Building2 size={14} className="text-indigo-400 shrink-0" />
-                  <span><strong className="text-white font-black">{stats.totalSchools}</strong> Établissements</span>
-                </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700/60 text-[11px] sm:text-xs">
-                  <Users size={14} className="text-blue-400 shrink-0" />
-                  <span><strong className="text-white font-black">{stats.totalUsers}</strong> Utilisateurs</span>
-                </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-700/60 text-[11px] sm:text-xs">
-                  <GraduationCap size={14} className="text-emerald-400 shrink-0" />
-                  <span><strong className="text-white font-black">{stats.totalStudents}</strong> Élèves</span>
-                </div>
               </div>
             </div>
 
-            {/* Main Action Buttons */}
-            <div className="flex flex-wrap lg:flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 shrink-0">
-              {/* GROS BOUTON D'ADMINISTRATION / NOUVELLE ÉCOLE */}
-              <button
-                onClick={() => setIsModalOpen(true)}
-                className="px-4 sm:px-5 py-3 sm:py-3.5 bg-gradient-to-r from-indigo-500 via-indigo-600 to-indigo-700 hover:from-indigo-600 hover:to-indigo-800 text-white font-black text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xl shadow-indigo-950/50 hover:shadow-indigo-600/30 transition-all flex items-center justify-center gap-2.5 sm:gap-3 border border-indigo-400/30 active:scale-95 group cursor-pointer"
-              >
-                <div className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <Plus size={20} className="text-white" strokeWidth={3} />
-                </div>
-                <div className="text-left">
-                  <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-indigo-200 font-extrabold">Action Principale</div>
-                  <div className="text-xs sm:text-sm font-black tracking-tight">Créer un Établissement</div>
-                </div>
-              </button>
-
+            {/* Compact Action Buttons */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
               {user.school_id && (
                 <button
+                  type="button"
                   onClick={() => setShowResetContextModal(true)}
-                  className="px-4 py-2.5 sm:py-3 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 font-black text-xs rounded-xl sm:rounded-2xl transition-all flex items-center justify-center gap-2 sm:gap-2.5 backdrop-blur-md active:scale-95 shadow-lg shadow-amber-950/30 group cursor-pointer"
-                  title="Quitter le mode immersion et réinitialiser au périmètre Super Admin global"
+                  className="flex-1 sm:flex-none px-3 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 active:scale-95 group cursor-pointer whitespace-nowrap"
+                  title="Quitter le mode immersion et revenir au périmètre global"
                 >
-                  <div className="w-6 h-6 rounded-lg bg-amber-400/20 flex items-center justify-center text-amber-300 group-hover:rotate-180 transition-transform duration-500 shrink-0">
-                    <RefreshCw size={13} />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-[9px] uppercase tracking-wider text-amber-300/80 font-black">Mode Immersion Actif</div>
-                    <div className="text-xs font-black tracking-tight whitespace-nowrap">Réinitialiser Contexte Global</div>
-                  </div>
+                  <RefreshCw size={13} className="group-hover:rotate-180 transition-transform duration-500 shrink-0" />
+                  <span>Contexte global</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(true)}
+                className="flex-1 sm:flex-none px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md shadow-indigo-950/40 transition-all flex items-center justify-center gap-1.5 border border-indigo-400/30 active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                <Plus size={15} strokeWidth={2.5} />
+                <span>Nouvel établissement</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Ergonomic Navigation View Switcher (Tabs) */}
-        <div className="bg-white/90 backdrop-blur-md p-1.5 sm:p-2 rounded-2xl border border-slate-200/90 shadow-xs overflow-x-auto custom-scrollbar">
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-max lg:min-w-0 lg:flex-wrap">
+        {/* Single-Row Scrollable Navigation Tabs */}
+        <div className="bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200/90 shadow-2xs overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 flex-nowrap min-w-max">
             {[
               { id: 'schools', label: 'Établissements', icon: Building2, badge: stats.totalSchools },
-              { id: 'demos', label: 'Demandes Démo', icon: Mail, badge: newDemoCount > 0 ? newDemoCount : undefined },
-              { id: 'health', label: 'Santé Système & Diagnostic BD', icon: Activity },
-              { id: 'backups', label: 'Sauvegardes & Restauration', icon: Archive },
-              { id: 'sessions', label: 'Sessions & Sécurité', icon: KeyRound, actionExtra: fetchSecuritySessions },
-              { id: 'alerts', label: 'Alertes Temps Réel', icon: ShieldAlert },
-              { id: 'logs', label: 'Logs & Audit', icon: Database, actionExtra: fetchSystemLogs },
-              { id: 'users', label: 'Utilisateurs Globaux', icon: Users, actionExtra: fetchGlobalUsers },
-              { id: 'config', label: 'Configuration Globale', icon: Settings },
-              { id: 'system', label: 'Maintenance Système', icon: HardDrive },
+              { id: 'demos', label: 'Démos', icon: Mail, badge: newDemoCount > 0 ? newDemoCount : undefined },
+              { id: 'health', label: 'Santé BD', icon: Activity },
+              { id: 'backups', label: 'Sauvegardes', icon: Archive },
+              { id: 'sessions', label: 'Sécurité', icon: KeyRound, actionExtra: fetchSecuritySessions },
+              { id: 'alerts', label: 'Alertes', icon: ShieldAlert },
+              { id: 'logs', label: 'Audit', icon: Database, actionExtra: fetchSystemLogs },
+              { id: 'users', label: 'Utilisateurs', icon: Users, actionExtra: fetchGlobalUsers },
+              { id: 'config', label: 'Config', icon: Settings },
+              { id: 'system', label: 'Maintenance', icon: HardDrive },
             ].map((tab) => {
               const isActive = activeView === tab.id;
               const Icon = tab.icon;
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => {
                     setActiveView(tab.id as any);
                     if (tab.actionExtra) tab.actionExtra();
                   }}
-                  className={`px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl font-bold text-xs tracking-tight transition-all flex items-center justify-center gap-2 whitespace-nowrap group relative cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg font-bold text-xs tracking-tight transition-all flex items-center justify-center gap-1.5 whitespace-nowrap group relative cursor-pointer ${
                     isActive
-                      ? 'bg-slate-900 text-white shadow-md shadow-slate-900/15 border border-slate-800'
-                      : 'bg-slate-50/80 hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200/60'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  <Icon 
-                    size={15} 
-                    className={`shrink-0 transition-transform group-hover:scale-110 ${
-                      isActive ? 'text-indigo-400' : 'text-slate-400 group-hover:text-slate-600'
-                    }`} 
+                  <Icon
+                    size={14}
+                    className={`shrink-0 ${
+                      isActive ? 'text-indigo-300' : 'text-slate-400 group-hover:text-slate-600'
+                    }`}
                   />
                   <span>{tab.label}</span>
                   {tab.badge !== undefined && (
-                    <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
-                      isActive ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/30' : 'bg-slate-200/80 text-slate-700'
+                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none shrink-0 ${
+                      isActive ? 'bg-indigo-500/40 text-indigo-100' : 'bg-slate-200/80 text-slate-700'
                     }`}>
                       {tab.badge}
                     </span>
-                  )}
-                  {isActive && (
-                    <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-indigo-500 rounded-full shadow-sm" />
                   )}
                 </button>
               );
@@ -2236,89 +2225,62 @@ const handleDeleteSchool = async () => {
 
       {/* Reset Context Modal */}
       {showResetContextModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
           <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
+            initial={{ scale: 0.96, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="bg-white rounded-[2rem] shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden flex flex-col"
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden flex flex-col"
           >
-            <div className="p-6 bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center text-white backdrop-blur-md shadow-inner">
-                  <RefreshCw size={24} className={isResettingContext ? "animate-spin" : ""} />
+            <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-center text-amber-600 shrink-0">
+                  <RefreshCw size={16} className={isResettingContext ? "animate-spin" : ""} />
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-black tracking-widest text-amber-100 bg-amber-900/30 px-2.5 py-0.5 rounded-md">
-                    GOUVERNANCE RÉSEAU
-                  </span>
-                  <h3 className="text-lg font-black tracking-tight mt-0.5">Réinitialiser le Contexte Global</h3>
-                </div>
+                <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">Revenir au contexte global</h3>
               </div>
               <button
                 onClick={() => setShowResetContextModal(false)}
-                className="p-2 text-white/80 hover:text-white hover:bg-white/10 rounded-xl transition-colors"
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
                 disabled={isResettingContext}
               >
-                <X size={20} />
+                <X size={16} />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs font-medium text-slate-600">
-              <div className="p-4 bg-amber-50/80 border border-amber-200/80 rounded-2xl flex items-start gap-3">
-                <Info size={20} className="text-amber-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <p className="font-bold text-slate-900 text-xs">
-                    Quitter le mode immersion établissement
-                  </p>
-                  <p className="text-slate-600 text-[11px] leading-relaxed">
-                    Vous êtes actuellement connecté dans l'établissement <strong className="text-slate-900 font-extrabold">{schools.find(s => s.id === user.school_id)?.name || 'sélectionné'}</strong>. Souhaitez-vous réinitialiser votre session pour revenir au rôle Super Admin global ?
-                  </p>
-                </div>
+            <div className="p-4 sm:p-5 space-y-3 text-xs text-slate-600">
+              <div className="p-3 bg-amber-50/70 border border-amber-200/70 rounded-xl flex items-start gap-2.5">
+                <Info size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                <p className="text-slate-700 leading-snug">
+                  Vous quittez l&apos;immersion dans <strong className="text-slate-900">{schools.find(s => s.id === user.school_id)?.name || 'l\'établissement actif'}</strong> pour restaurer la vue réseau sur les <strong>{stats.totalSchools}</strong> établissements.
+                </p>
               </div>
-
-              <div className="space-y-2 text-[11px] bg-slate-50 p-4 rounded-2xl border border-slate-200/70">
-                <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Résultat de l'action :</span>
-                <ul className="space-y-2 text-slate-700 font-bold">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
-                    Vue d'ensemble restaurée sur l'ensemble des {stats.totalSchools} établissements du réseau
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
-                    Déverrouillage des privilèges système et des consoles de maintenance globale
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
-                    Rafraîchissement sécurisé des jetons de session Supabase
-                  </li>
-                </ul>
-              </div>
+              <ul className="space-y-1.5 text-[11px] text-slate-600 font-medium px-1">
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 size={13} className="text-emerald-500 shrink-0" />
+                  Restauration des privilèges Super Admin globaux
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 size={13} className="text-emerald-500 shrink-0" />
+                  Rafraîchissement sécurisé de la session
+                </li>
+              </ul>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3">
+            <div className="px-4 py-3 sm:px-5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
               <button
                 onClick={() => setShowResetContextModal(false)}
                 disabled={isResettingContext}
-                className="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition-all"
+                className="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 font-bold text-xs rounded-xl transition-all cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 onClick={handleResetSchool}
                 disabled={isResettingContext}
-                className="px-6 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs rounded-xl transition-all shadow-lg shadow-amber-200 active:scale-95 flex items-center gap-2 disabled:opacity-50"
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all shadow-xs active:scale-95 flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
-                {isResettingContext ? (
-                  <>
-                    <Loader2 size={16} className="animate-spin" />
-                    Réinitialisation...
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw size={16} />
-                    Confirmer la Réinitialisation
-                  </>
-                )}
+                {isResettingContext ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                <span>{isResettingContext ? 'Réinitialisation...' : 'Confirmer'}</span>
               </button>
             </div>
           </motion.div>
@@ -2327,60 +2289,52 @@ const handleDeleteSchool = async () => {
 
       {/* Repair Confirmation Modal */}
       {showRepairConfirm && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
           <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
+            initial={{ scale: 0.96, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="bg-white rounded-[2rem] shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden flex flex-col"
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden flex flex-col"
           >
-            <div className="p-6 bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center text-white backdrop-blur-md shadow-inner">
-                  <Wrench size={24} />
+            <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-center text-amber-600 shrink-0">
+                  <Wrench size={16} />
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-black tracking-widest text-amber-100 bg-amber-900/30 px-2.5 py-0.5 rounded-md">
-                    OPÉRATION TECHNIQUE
-                  </span>
-                  <h3 className="text-lg font-black tracking-tight mt-0.5">Réparation Système Multi-Tenant</h3>
-                </div>
+                <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">Réparation multi-tenant</h3>
               </div>
               <button
                 onClick={() => setShowRepairConfirm(false)}
-                className="p-2 text-white/80 hover:text-white hover:bg-white/10 rounded-xl transition-colors"
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
                 disabled={isRepairing}
               >
-                <X size={20} />
+                <X size={16} />
               </button>
             </div>
-            
-            <div className="p-6 space-y-4 text-xs font-medium text-slate-600">
-              <p className="text-slate-800 font-bold text-sm leading-relaxed">
-                Voulez-vous exécuter la procédure de réparation et de synchronisation des identités du réseau ?
+
+            <div className="p-4 sm:p-5 space-y-3 text-xs text-slate-600">
+              <p className="text-slate-800 font-semibold leading-snug">
+                Exécuter la synchronisation et réparation des identités du réseau ?
               </p>
-              <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl p-4 space-y-2">
-                <span className="text-[10px] font-black uppercase text-amber-900 tracking-wider">Actions de Maintenance Exécutées :</span>
-                <ul className="text-xs text-amber-900 font-bold space-y-2">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 size={15} className="text-amber-600 shrink-0" />
-                    Création et mise à jour des identités manquantes dans la table `profiles`
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 size={15} className="text-amber-600 shrink-0" />
-                    Recalcul et application des règles RLS de ségrégation par établissement
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 size={15} className="text-amber-600 shrink-0" />
-                    Correction des associations orphelines et réinitialisation des métadonnées JWT
-                  </li>
-                </ul>
-              </div>
+              <ul className="bg-amber-50/70 border border-amber-200/70 rounded-xl p-3 text-[11px] text-amber-900 font-medium space-y-1.5">
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 size={13} className="text-amber-600 shrink-0" />
+                  Compléter les profils manquants (`profiles`)
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 size={13} className="text-amber-600 shrink-0" />
+                  Réappliquer les règles d&apos;isolation RLS
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 size={13} className="text-amber-600 shrink-0" />
+                  Corriger les associations orphelines et JWT
+                </li>
+              </ul>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3">
+            <div className="px-4 py-3 sm:px-5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
               <button
                 onClick={() => setShowRepairConfirm(false)}
-                className="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition-all"
+                className="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 font-bold text-xs rounded-xl transition-all cursor-pointer"
                 disabled={isRepairing}
               >
                 Annuler
@@ -2391,10 +2345,10 @@ const handleDeleteSchool = async () => {
                   handleRepairSystem();
                 }}
                 disabled={isRepairing}
-                className="px-6 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs rounded-xl transition-all shadow-lg shadow-amber-200 active:scale-95 flex items-center gap-2"
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all shadow-xs active:scale-95 flex items-center gap-1.5 cursor-pointer"
               >
-                {isRepairing ? <Loader2 size={16} className="animate-spin" /> : <Wrench size={16} />}
-                Confirmer la Réparation
+                {isRepairing ? <Loader2 size={14} className="animate-spin" /> : <Wrench size={14} />}
+                <span>Confirmer</span>
               </button>
             </div>
           </motion.div>
@@ -2538,81 +2492,116 @@ const handleDeleteSchool = async () => {
 
       {/* Switch School Confirmation Modal */}
       {switchSchoolModal.isOpen && switchSchoolModal.school && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 animate-in zoom-in-95 duration-200 border border-slate-100">
-            <div className="flex flex-col items-center text-center mb-6">
-              <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mb-4 shadow-sm border border-emerald-100">
-                <ArrowUpRight size={28} strokeWidth={2.5} />
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 animate-in zoom-in-95 duration-200 border border-slate-200">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center border border-emerald-100 shrink-0">
+                <ArrowUpRight size={20} strokeWidth={2.5} />
               </div>
-              <h3 className="text-xl font-black text-slate-900 tracking-tight">Changement de Contexte</h3>
-              <p className="text-sm text-slate-500 mt-2 leading-relaxed">
-                Vous êtes sur le point de basculer vers l'espace de travail de :
-              </p>
-              <div className="mt-3 px-4 py-2 bg-slate-50 rounded-xl border border-slate-100 w-full">
-                <span className="font-bold text-slate-800">{switchSchoolModal.school.name}</span>
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-slate-900 tracking-tight">Changer de contexte</h3>
+                <p className="text-xs text-slate-500 truncate">Immersion dans l&apos;établissement sélectionné</p>
               </div>
             </div>
-
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={handleSwitchSchool}
-                className="w-full py-3 text-sm font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95"
-              >
-                Confirmer et basculer
-              </button>
+            <div className="mb-4 px-3.5 py-2.5 bg-slate-50 rounded-xl border border-slate-200/80 text-center">
+              <span className="text-sm font-bold text-slate-900">{switchSchoolModal.school.name}</span>
+            </div>
+            <div className="flex items-center justify-end gap-2">
               <button
                 onClick={() => setSwitchSchoolModal({ isOpen: false, school: null })}
-                className="w-full py-3 text-sm font-bold text-slate-500 hover:text-slate-700 hover:bg-slate-50 rounded-xl transition-all"
+                className="flex-1 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition-all cursor-pointer"
               >
                 Annuler
+              </button>
+              <button
+                onClick={handleSwitchSchool}
+                className="flex-1 py-2 text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl transition-all shadow-xs active:scale-95 cursor-pointer"
+              >
+                Basculer
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Stats Grid - Modern, compact & responsive */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-3.5">
+      {/* Compact KPI Row - Shown on Établissements overview to avoid double-KPI stacking on specialized tabs */}
+      {activeView === 'schools' && (
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5">
         {[
-          { label: 'Établissements', value: stats.totalSchools, icon: Building2, color: 'text-indigo-600', bg: 'bg-indigo-50/80', border: 'border-indigo-100', trend: `${stats.growth >= 0 ? '+' : ''}${stats.growth}%`, trendBg: 'bg-indigo-50 text-indigo-700', action: () => { setActiveView('schools'); setFilterExpired(false); } },
-          { label: 'Comptes Actifs', value: stats.totalUsers, icon: Users, color: 'text-blue-600', bg: 'bg-blue-50/80', border: 'border-blue-100', trend: 'Gérants / Experts', trendBg: 'bg-blue-50 text-blue-700', action: () => { setActiveView('users'); fetchGlobalUsers(); } },
-          { label: 'Élèves Inscrits', value: stats.totalStudents, icon: GraduationCap, color: 'text-purple-600', bg: 'bg-purple-50/80', border: 'border-purple-100', trend: 'Global', trendBg: 'bg-purple-50 text-purple-700' },
-          { label: 'Écoles Actives', value: stats.activeSchools, icon: ShieldCheck, color: 'text-emerald-600', bg: 'bg-emerald-50/80', border: 'border-emerald-100', trend: 'En ligne', trendBg: 'bg-emerald-50 text-emerald-700', action: () => { setActiveView('schools'); setFilterExpired(false); } },
-          { label: 'Abonnements Expirés', value: stats.expiredSchools, icon: AlertCircle, color: 'text-rose-600', bg: 'bg-rose-50/80', border: 'border-rose-100', trend: stats.expiredSchools > 0 ? 'À renouveler' : 'À jour', trendBg: stats.expiredSchools > 0 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700', action: () => { setActiveView('schools'); setFilterExpired(true); }, tooltip: "Écoles dont la période d'abonnement est terminée et nécessitent une action." },
+          {
+            label: 'Établissements',
+            value: stats.totalSchools,
+            icon: Building2,
+            color: 'text-indigo-600',
+            bg: 'bg-indigo-50',
+            badge: stats.growth > 0 ? `+${stats.growth}%` : stats.growth < 0 ? `${stats.growth}%` : undefined,
+            badgeClass: stats.growth >= 0 ? 'bg-indigo-50 text-indigo-700' : 'bg-rose-50 text-rose-700',
+            action: () => { setActiveView('schools'); setFilterExpired(false); }
+          },
+          {
+            label: 'Comptes actifs',
+            value: stats.totalUsers,
+            icon: Users,
+            color: 'text-blue-600',
+            bg: 'bg-blue-50',
+            action: () => { setActiveView('users'); fetchGlobalUsers(); }
+          },
+          {
+            label: 'Inscrits',
+            value: stats.totalStudents,
+            icon: GraduationCap,
+            color: 'text-purple-600',
+            bg: 'bg-purple-50'
+          },
+          {
+            label: 'Actifs',
+            value: stats.activeSchools,
+            icon: ShieldCheck,
+            color: 'text-emerald-600',
+            bg: 'bg-emerald-50',
+            action: () => { setActiveView('schools'); setFilterExpired(false); }
+          },
+          {
+            label: 'Expirés',
+            value: stats.expiredSchools,
+            icon: AlertCircle,
+            color: stats.expiredSchools > 0 ? 'text-rose-600' : 'text-slate-400',
+            bg: stats.expiredSchools > 0 ? 'bg-rose-50' : 'bg-slate-100',
+            badge: stats.expiredSchools > 0 ? 'À renouveler' : undefined,
+            badgeClass: 'bg-rose-50 text-rose-700 border border-rose-200/70',
+            action: () => { setActiveView('schools'); setFilterExpired(true); },
+            tooltip: "Établissements dont l'abonnement est arrivé à échéance."
+          },
         ].map((stat, idx) => (
-          <motion.div
+          <div
             key={idx}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: idx * 0.05 }}
             onClick={stat.action}
-            className={`bg-white p-3 sm:p-3.5 rounded-2xl shadow-2xs border border-slate-200/80 hover:border-indigo-300 hover:shadow-xs transition-all flex flex-col justify-between group ${stat.action ? 'cursor-pointer active:scale-[0.98]' : ''}`}
+            title={stat.tooltip}
+            className={`bg-white px-3 py-2.5 sm:px-3.5 sm:py-3 rounded-xl border border-slate-200/80 shadow-2xs hover:border-indigo-300 transition-all flex items-center gap-2.5 sm:gap-3 group ${stat.action ? 'cursor-pointer active:scale-[0.98]' : ''}`}
           >
-            <div className="flex items-center justify-between gap-1.5 mb-1.5">
-              <div className={`w-7 h-7 sm:w-8 sm:h-8 ${stat.bg} ${stat.color} border ${stat.border} rounded-xl flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform`}>
-                <stat.icon size={15} />
+            <div className={`w-8 h-8 sm:w-9 sm:h-9 ${stat.bg} ${stat.color} rounded-lg flex items-center justify-center shrink-0`}>
+              <stat.icon size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1">
+                <p className="text-[11px] font-semibold text-slate-500 truncate">{stat.label}</p>
+                {stat.badge && (
+                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 ${stat.badgeClass}`}>
+                    {stat.badge}
+                  </span>
+                )}
               </div>
-              <span className={`text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-md whitespace-nowrap ${stat.trendBg}`}>
-                {stat.trend}
-              </span>
+              <p className="text-lg sm:text-xl font-black text-slate-900 leading-tight tabular-nums">{stat.value}</p>
             </div>
-            <div className="relative group/tooltip">
-              <p className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider leading-snug line-clamp-2 min-h-[24px] sm:min-h-[28px] flex items-center">{stat.label}</p>
-              <p className="text-xl sm:text-2xl font-black text-slate-900 mt-0.5 tracking-tight">{stat.value}</p>
-              {stat.tooltip && (
-                <div className="absolute bottom-full left-0 mb-2 w-48 p-2 bg-slate-900 text-white text-[10px] rounded-lg opacity-0 group-hover/tooltip:opacity-100 transition-opacity pointer-events-none z-10 shadow-xl">
-                  {stat.tooltip}
-                </div>
-              )}
-            </div>
-          </motion.div>
+          </div>
         ))}
       </div>
+      )}
 
       {/* Main Content Area */}
-      <div className="space-y-6">
+      <div className="space-y-4">
         {activeView === 'demos' && <SuperAdminDemoInbox onNewCountChange={setNewDemoCount} />}
-        {activeView === 'health' && <SystemHealthView user={user} />}
+        {activeView === 'health' && <SystemHealthView user={user} embedded initialTab={healthInitialTab} />}
         {activeView === 'backups' && <BackupManagementView user={user} schools={schools} />}
         {activeView === 'alerts' && <SystemAlertsView user={user} />}
         {activeView === 'schools' && (() => {
@@ -2641,83 +2630,72 @@ const handleDeleteSchool = async () => {
           });
 
           return (
-            <div className="space-y-6">
-              {/* Header & Controls Bar */}
-              <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-5 lg:p-6 border border-slate-200 shadow-xs flex flex-col gap-4 sm:gap-5">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3.5 sm:gap-4">
-                  <div className="flex items-center gap-3 sm:gap-3.5">
-                    <div className="w-10 h-10 sm:w-11 sm:h-11 bg-indigo-50 border border-indigo-100/80 text-indigo-600 rounded-xl sm:rounded-2xl shadow-xs flex items-center justify-center shrink-0">
-                      <Building2 size={22} />
+            <div className="space-y-3">
+              {/* Header & Controls Bar - Compact */}
+              <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-2xs flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+                      <Building2 size={18} />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">Établissements Scolaires</h2>
-                        <span className="px-2 py-0.5 bg-indigo-50 border border-indigo-100 text-indigo-700 text-[11px] font-black rounded-full">
-                          {schools.length} {schools.length > 1 ? 'écoles' : 'école'}
+                        <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">Établissements</h2>
+                        <span className="px-2 py-0.5 bg-indigo-50 border border-indigo-100 text-indigo-700 text-[10px] font-black rounded-md">
+                          {schools.length}
                         </span>
                       </div>
-                      <p className="text-[11px] sm:text-xs text-slate-500 font-medium mt-0.5">Instances, gouvernance, abonnements & multi-campus</p>
+                      <p className="text-[11px] text-slate-500 font-medium truncate">Instances, abonnements &amp; multi-campus</p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-                    {/* View Switcher: Table vs Cards */}
-                    <div className="inline-flex bg-slate-100 p-1 rounded-xl sm:rounded-2xl border border-slate-200/80 shrink-0">
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                    <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 shrink-0">
                       <button
                         type="button"
                         onClick={() => setSchoolViewMode('table')}
-                        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg sm:rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                          schoolViewMode === 'table' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                          schoolViewMode === 'table' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                         }`}
-                        title="Affichage Tableau Détaillé"
+                        title="Affichage Tableau"
                       >
-                        <List size={14} />
+                        <List size={13} />
                         <span>Tableau</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setSchoolViewMode('grid')}
-                        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg sm:rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                          schoolViewMode === 'grid' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                          schoolViewMode === 'grid' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                         }`}
-                        title="Affichage Grille Adaptative"
+                        title="Affichage Grille"
                       >
-                        <Grid size={14} />
+                        <Grid size={13} />
                         <span>Grille</span>
                       </button>
                     </div>
 
-                    {/* Refresh Button */}
                     <button
+                      type="button"
                       onClick={fetchSchools}
                       disabled={loading}
-                      className="p-2 sm:p-2.5 bg-slate-50 border border-slate-200 text-slate-700 rounded-xl sm:rounded-2xl hover:bg-slate-100 transition-all shadow-xs shrink-0 cursor-pointer disabled:opacity-50"
-                      title="Rafraîchir la liste"
+                      className="p-2 bg-slate-50 border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-100 transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                      title="Actualiser la liste"
                     >
-                      <RefreshCw size={15} className={loading ? 'animate-spin text-indigo-600' : ''} />
-                    </button>
-
-                    {/* Create School Button */}
-                    <button
-                      onClick={() => setIsModalOpen(true)}
-                      className="flex-1 sm:flex-none px-3.5 sm:px-4 py-2 sm:py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl sm:rounded-2xl transition-all shadow-md shadow-indigo-100 flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer"
-                    >
-                      <Plus size={16} />
-                      <span>Ajouter une école</span>
+                      <RefreshCw size={14} className={loading ? 'animate-spin text-indigo-600' : ''} />
                     </button>
                   </div>
                 </div>
 
                 {/* Search & Filter Pills */}
-                <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 sm:gap-4 pt-3.5 border-t border-slate-100">
-                  {/* Quick Filter Tabs */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-1 xl:pb-0 flex-nowrap sm:flex-wrap">
+                <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap">
                     {[
-                      { id: 'ALL', label: 'Toutes', count: schools.length },
-                      { id: 'ACTIVE', label: 'Actives', count: activeCount, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-                      { id: 'EXPIRED', label: 'Expirées', count: expiredCount, color: 'text-rose-700 bg-rose-50 border-rose-200' },
-                      { id: 'MULTI_CAMPUS', label: 'Multi-Annexes', count: multiCampusCount, color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
-                      { id: 'PROTECTED', label: 'Protégées', count: protectedCount, color: 'text-amber-700 bg-amber-50 border-amber-200' }
+                      { id: 'ALL', label: 'Tous', count: schools.length },
+                      { id: 'ACTIVE', label: 'Actifs', count: activeCount, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+                      { id: 'EXPIRED', label: 'Expirés', count: expiredCount, color: 'text-rose-700 bg-rose-50 border-rose-200' },
+                      { id: 'MULTI_CAMPUS', label: 'Multi-campus', count: multiCampusCount, color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
+                      { id: 'PROTECTED', label: 'Protégés', count: protectedCount, color: 'text-amber-700 bg-amber-50 border-amber-200' }
                     ].map(tab => {
                       const isActive = schoolFilterTab === tab.id;
                       return (
@@ -2728,14 +2706,14 @@ const handleDeleteSchool = async () => {
                             setSchoolFilterTab(tab.id as any);
                             if (tab.id !== 'EXPIRED' && filterExpired) setFilterExpired(false);
                           }}
-                          className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
-                            isActive 
-                              ? 'bg-slate-900 text-white border-slate-900 shadow-xs' 
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
+                            isActive
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
                               : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                           }`}
                         >
                           <span>{tab.label}</span>
-                          <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none ${
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-black leading-none ${
                             isActive ? 'bg-white/20 text-white' : tab.color || 'bg-slate-200 text-slate-700'
                           }`}>
                             {tab.count}
@@ -2745,20 +2723,20 @@ const handleDeleteSchool = async () => {
                     })}
                   </div>
 
-                  {/* Search Input */}
-                  <div className="relative w-full xl:w-72 2xl:w-80 group shrink-0">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-indigo-600 transition-colors" size={15} />
-                    <input 
-                      type="text" 
-                      placeholder="Rechercher par nom, ID, directeur..." 
-                      className="w-full pl-9 pr-8 py-2 sm:py-2.5 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
+                  <div className="relative w-full xl:w-64 group shrink-0">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-indigo-600 transition-colors" size={14} />
+                    <input
+                      type="text"
+                      placeholder="Nom, ID, directeur..."
+                      className="w-full pl-8 pr-7 py-1.5 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
                       value={searchTerm || ''}
                       onChange={(e) => setSearchTerm(e.target.value)}
                     />
                     {searchTerm && (
-                      <button 
-                        onClick={() => setSearchTerm('')} 
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                       >
                         <X size={13} />
                       </button>
@@ -3415,91 +3393,87 @@ const handleDeleteSchool = async () => {
           };
 
           return (
-            <div className="space-y-6">
+            <div className="space-y-3">
               {/* --- Main Management Card & Controls --- */}
-              <div className="bg-white rounded-3xl shadow-xs border border-slate-200 overflow-hidden">
+              <div className="bg-white rounded-2xl shadow-2xs border border-slate-200 overflow-hidden">
                 {/* Header with Title & Action Controls */}
-                <div className="p-5 md:p-7 border-b border-slate-100 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-start sm:items-center gap-4">
-                      <div className="w-12 h-12 bg-blue-50 border border-blue-100 text-blue-600 rounded-2xl flex items-center justify-center shrink-0 shadow-xs mt-0.5 sm:mt-0">
-                        <Users size={24} />
+                <div className="p-3.5 sm:p-4 border-b border-slate-100 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 bg-blue-50 border border-blue-100 text-blue-600 rounded-xl flex items-center justify-center shrink-0">
+                        <Users size={18} />
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                          <h2 className="text-lg md:text-xl font-black text-slate-900 tracking-tight">Utilisateurs Globaux</h2>
-                          <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-black border border-slate-200">
-                            {filteredUsers.length} / {totalUsersCount} {totalUsersCount === 1 ? 'compte' : 'comptes'}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">Utilisateurs globaux</h2>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-black border border-slate-200">
+                            {filteredUsers.length} / {totalUsersCount}
                           </span>
                           {onlineUsersCount > 0 && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black border border-emerald-200">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                               {onlineUsersCount} en ligne
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 font-medium mt-1">
-                          Gestion unifiée des rôles, affectations scolaires et authentification
+                        <p className="text-[11px] text-slate-500 font-medium truncate">
+                          Rôles, affectations et accès multi-établissement
                         </p>
                       </div>
                     </div>
 
-                    {/* Right Toolbar: View Switcher & Refresh */}
-                    <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-                      {/* View Mode Toggle (Table vs Cards) */}
-                      <div className="bg-slate-100 p-1 rounded-2xl flex items-center gap-1 border border-slate-200/60">
+                    <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                      <div className="bg-slate-100 p-0.5 rounded-lg flex items-center border border-slate-200/80">
                         <button
                           type="button"
                           onClick={() => setUserViewMode('table')}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
                             userViewMode === 'table'
-                              ? 'bg-white text-slate-900 shadow-xs'
+                              ? 'bg-white text-slate-900 shadow-2xs'
                               : 'text-slate-500 hover:text-slate-700'
                           }`}
-                          title="Vue Tableau compacte"
+                          title="Vue Tableau"
                         >
-                          <List size={14} />
+                          <List size={13} />
                           <span>Tableau</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setUserViewMode('cards')}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
                             userViewMode === 'cards'
-                              ? 'bg-white text-slate-900 shadow-xs'
+                              ? 'bg-white text-slate-900 shadow-2xs'
                               : 'text-slate-500 hover:text-slate-700'
                           }`}
-                          title="Vue Grille de cartes"
+                          title="Vue Cartes"
                         >
-                          <Grid size={14} />
+                          <Grid size={13} />
                           <span>Cartes</span>
                         </button>
                       </div>
 
-                      {/* Refresh Button */}
                       <button
                         type="button"
                         onClick={fetchGlobalUsers}
                         disabled={loadingGlobalUsers}
-                        className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl border border-slate-200 transition-all cursor-pointer disabled:opacity-50"
-                        title="Actualiser la liste"
+                        className="p-2 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-200 transition-all cursor-pointer disabled:opacity-50"
+                        title="Actualiser"
                       >
-                        <RefreshCw size={16} className={loadingGlobalUsers ? 'animate-spin text-blue-600' : ''} />
+                        <RefreshCw size={14} className={loadingGlobalUsers ? 'animate-spin text-blue-600' : ''} />
                       </button>
                     </div>
                   </div>
 
-                  {/* Filter Toolbar: Role Tabs, Search & Secondary Filters */}
-                  <div className="space-y-3.5 pt-4 border-t border-slate-100">
-                    {/* Role Filter Pills with Non-truncated Numbers */}
-                    <div className="flex flex-wrap items-center gap-2">
+                  {/* Filter Toolbar */}
+                  <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap">
                       {[
                         { id: 'ALL', label: 'Tous', count: totalUsersCount },
                         { id: 'super_admin', label: 'Super Admins', count: superAdminsCount, color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
-                        { id: 'admin', label: 'Admins Écoles', count: schoolAdminsCount, color: 'text-blue-700 bg-blue-50 border-blue-200' },
+                        { id: 'admin', label: 'Admins', count: schoolAdminsCount, color: 'text-blue-700 bg-blue-50 border-blue-200' },
                         { id: 'teacher', label: 'Enseignants', count: teachersCount, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-                        { id: 'staff', label: 'Staff & Comptables', count: staffCount, color: 'text-purple-700 bg-purple-50 border-purple-200' },
-                        { id: 'student', label: 'Élèves & Parents', count: studentsCount, color: 'text-slate-700 bg-slate-100 border-slate-200' }
+                        { id: 'staff', label: 'Personnel', count: staffCount, color: 'text-purple-700 bg-purple-50 border-purple-200' },
+                        { id: 'student', label: 'Inscrits & Parents', count: studentsCount, color: 'text-slate-700 bg-slate-100 border-slate-200' }
                       ].map(tab => {
                         const isActive = userRoleFilter === tab.id;
                         return (
@@ -3510,14 +3484,14 @@ const handleDeleteSchool = async () => {
                               setUserRoleFilter(tab.id);
                               setUserPage(1);
                             }}
-                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 border cursor-pointer whitespace-nowrap ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
                               isActive
-                                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
                                 : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                             }`}
                           >
                             <span>{tab.label}</span>
-                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-black leading-none ${
                               isActive ? 'bg-white/20 text-white' : tab.color || 'bg-slate-200 text-slate-700'
                             }`}>
                               {tab.count}
@@ -3527,15 +3501,13 @@ const handleDeleteSchool = async () => {
                       })}
                     </div>
 
-                    {/* Search & Secondary Filter Dropdowns with Roomy Layout */}
-                    <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
-                      {/* Search Input */}
+                    <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2">
                       <div className="flex-1 relative group min-w-0">
-                        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors" size={16} />
-                        <input 
-                          type="text" 
-                          placeholder="Rechercher par nom, email, école..." 
-                          className="w-full pl-10 pr-9 py-2.5 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-4 focus:ring-blue-500/10 focus:border-blue-600 outline-none transition-all placeholder:text-slate-400"
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors" size={14} />
+                        <input
+                          type="text"
+                          placeholder="Nom, email, établissement..."
+                          className="w-full pl-8 pr-8 py-1.5 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-500/15 focus:border-blue-600 outline-none transition-all placeholder:text-slate-400"
                           value={userSearchTerm}
                           onChange={(e) => {
                             setUserSearchTerm(e.target.value);
@@ -4010,97 +3982,97 @@ const handleDeleteSchool = async () => {
         })()}
 
         {activeView === 'system' && (
-          <div className="space-y-6 sm:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            {/* Live Health Telemetry Bar - Ultra-Clean, Fluent & Compact */}
-            <div className="bg-slate-900 rounded-2xl p-4 sm:p-5 text-white shadow-lg border border-slate-800/80 relative overflow-hidden">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 bg-indigo-500/20 border border-indigo-400/30 rounded-xl flex items-center justify-center text-indigo-400 shrink-0">
-                    <Server size={20} />
+          <div className="space-y-4 animate-in fade-in duration-300">
+            {/* Live Health Telemetry Bar - Clean Light Card */}
+            <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200 shadow-2xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-indigo-600 shrink-0">
+                    <Server size={18} />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-base sm:text-lg font-black tracking-tight text-white">Maintenance Système</h2>
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900">Maintenance Système</h2>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                         Opérationnel
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 font-medium">Monitoring d'infrastructure, intégrité DB et sécurité multi-tenant</p>
+                    <p className="text-[11px] text-slate-500 font-medium truncate">Infrastructure, intégrité BD et isolation multi-établissement</p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     onClick={() => {
                       setActiveView('health');
                       toast.info("Redirection vers la console Santé Système & Diagnostic BD");
                     }}
-                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl transition-all shadow flex items-center gap-2 cursor-pointer active:scale-95"
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap"
                   >
                     <Activity size={13} />
-                    <span>Ouvrir Santé & Diagnostic BD</span>
+                    <span>Santé BD</span>
                   </button>
                 </div>
               </div>
 
               {/* Compact Metrics Row */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-3.5 mt-3.5 border-t border-slate-800/80">
-                <div className="bg-slate-800/50 p-2.5 rounded-xl border border-slate-700/50 flex items-center justify-between">
-                  <div>
-                    <div className="text-[9px] font-extrabold uppercase text-slate-400 tracking-wider">Latence RPC</div>
-                    <div className="text-xs font-black text-white mt-0.5 font-mono">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-3 border-t border-slate-100">
+                <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase text-slate-500 tracking-wider truncate">Latence RPC</div>
+                    <div className="text-xs font-black text-slate-900 mt-0.5 font-mono">
                       {diagnosticReport.dbLatencyMs ? `${diagnosticReport.dbLatencyMs} ms` : '~12 ms'}
                     </div>
                   </div>
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                 </div>
 
-                <div className="bg-slate-800/50 p-2.5 rounded-xl border border-slate-700/50 flex items-center justify-between">
-                  <div>
-                    <div className="text-[9px] font-extrabold uppercase text-slate-400 tracking-wider">Isolation RLS</div>
-                    <div className="text-xs font-black text-emerald-400 mt-0.5">
-                      {stats.totalSchools} Écoles
+                <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase text-slate-500 tracking-wider truncate">Isolation RLS</div>
+                    <div className="text-xs font-black text-emerald-700 mt-0.5 truncate">
+                      {stats.totalSchools} Étab.
                     </div>
                   </div>
-                  <ShieldCheck size={14} className="text-emerald-400" />
+                  <ShieldCheck size={14} className="text-emerald-600 shrink-0" />
                 </div>
 
-                <div className="bg-slate-800/50 p-2.5 rounded-xl border border-slate-700/50 flex items-center justify-between">
-                  <div>
-                    <div className="text-[9px] font-extrabold uppercase text-slate-400 tracking-wider">Cache Schéma</div>
-                    <div className="text-xs font-black text-indigo-300 mt-0.5">PostgREST OK</div>
+                <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase text-slate-500 tracking-wider truncate">Cache Schéma</div>
+                    <div className="text-xs font-black text-indigo-700 mt-0.5 truncate">PostgREST OK</div>
                   </div>
-                  <Zap size={14} className="text-indigo-400" />
+                  <Zap size={14} className="text-indigo-600 shrink-0" />
                 </div>
 
-                <div className="bg-slate-800/50 p-2.5 rounded-xl border border-slate-700/50 flex items-center justify-between">
-                  <div>
-                    <div className="text-[9px] font-extrabold uppercase text-slate-400 tracking-wider">Superviseur</div>
-                    <div className="text-xs font-black text-amber-300 mt-0.5">Actif (7j/3j/1j)</div>
+                <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase text-slate-500 tracking-wider truncate">Superviseur</div>
+                    <div className="text-xs font-black text-amber-700 mt-0.5 truncate">Actif (7j/3j/1j)</div>
                   </div>
-                  <CheckCircle2 size={14} className="text-amber-400" />
+                  <CheckCircle2 size={14} className="text-amber-600 shrink-0" />
                 </div>
               </div>
             </div>
 
             {/* MODULE 01: Outils Techniques */}
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded-md font-black text-[10px] uppercase tracking-wider">01</span>
+                <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-md font-black text-[10px] uppercase tracking-wider">01</span>
                 <h3 className="text-sm font-black text-slate-900 tracking-tight">Outils d'Administration & Maintenance</h3>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {/* Diagnostic DB */}
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
-                  <div className="flex items-start gap-3">
-                    <div className="w-9 h-9 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
-                      <Activity size={18} />
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+                      <Activity size={16} />
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-black text-slate-900">Diagnostic Intégrité</h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Vérification de latence et volumétrie des tables</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Latence et volumétrie des tables</p>
                     </div>
                   </div>
                   <button 
@@ -4111,19 +4083,19 @@ const handleDeleteSchool = async () => {
                     className="mt-3 w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                   >
                     <Activity size={13} />
-                    <span>Lancer Diagnostic BD</span>
+                    <span>Diagnostic BD</span>
                   </button>
                 </div>
 
                 {/* Réparation Système */}
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
-                  <div className="flex items-start gap-3">
-                    <div className="w-9 h-9 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
-                      <Wrench size={18} />
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
+                      <Wrench size={16} />
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-black text-slate-900">Réparation Système</h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Restauration des comptes et clés orphelines</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Comptes et clés orphelines</p>
                     </div>
                   </div>
                   <button 
@@ -4137,14 +4109,14 @@ const handleDeleteSchool = async () => {
                 </div>
 
                 {/* Invalidation Cache */}
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
-                  <div className="flex items-start gap-3">
-                    <div className="w-9 h-9 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center shrink-0">
-                      <Zap size={18} />
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center shrink-0">
+                      <Zap size={16} />
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-black text-slate-900">Cache Schéma</h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Purger le cache PostgREST via NOTIFY</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Purger PostgREST via NOTIFY</p>
                     </div>
                   </div>
                   <button 
@@ -4170,14 +4142,14 @@ const handleDeleteSchool = async () => {
                 </div>
 
                 {/* Licences */}
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
-                  <div className="flex items-start gap-3">
-                    <div className="w-9 h-9 bg-teal-50 text-teal-600 rounded-xl flex items-center justify-center shrink-0">
-                      <CalendarPlus size={18} />
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between group">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 bg-teal-50 text-teal-600 rounded-xl flex items-center justify-center shrink-0">
+                      <CalendarPlus size={16} />
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-black text-slate-900">Superviseur Licences</h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Vérification et relances des abonnements</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">Vérification des abonnements</p>
                     </div>
                   </div>
                   <button 
@@ -4312,24 +4284,25 @@ const handleDeleteSchool = async () => {
               }
 
               return (
-                <div className="flex flex-wrap items-center gap-1.5 max-w-xs lg:max-w-sm">
-                  {entries.slice(0, 3).map(([key, val]) => {
+                <div className="flex flex-wrap items-center gap-1 max-w-[180px] overflow-hidden">
+                  {entries.slice(0, 2).map(([key, val]) => {
                     let strVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
-                    if (strVal.length > 28) strVal = strVal.substring(0, 25) + '...';
+                    if (strVal.length > 18) strVal = strVal.substring(0, 15) + '…';
 
                     return (
                       <span 
                         key={key} 
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200/80 text-[10px] font-medium text-slate-700 hover:bg-slate-200/60 transition-colors"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[10px] font-medium text-slate-700 max-w-full"
+                        title={`${key}: ${typeof val === 'object' ? JSON.stringify(val) : String(val)}`}
                       >
-                        <span className="font-extrabold text-slate-500 uppercase tracking-tight text-[9px]">{key}:</span>
-                        <span className="font-bold text-slate-900">{strVal}</span>
+                        <span className="font-extrabold text-slate-500 uppercase tracking-tight text-[8.5px] shrink-0">{key}:</span>
+                        <span className="font-bold text-slate-900 truncate">{strVal}</span>
                       </span>
                     );
                   })}
-                  {entries.length > 3 && (
-                    <span className="px-1.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-black">
-                      +{entries.length - 3} plus
+                  {entries.length > 2 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-black shrink-0">
+                      +{entries.length - 2}
                     </span>
                   )}
                 </div>
@@ -4376,7 +4349,7 @@ const handleDeleteSchool = async () => {
             <div className="space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-300">
               {/* Modern & Compact Header & Controls */}
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="p-4 sm:p-5 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3.5 bg-slate-50/70 border-b border-slate-100">
+                <div className="p-3.5 sm:p-4 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3 bg-slate-50/70 border-b border-slate-100">
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
                       <Database size={18} />
@@ -4384,7 +4357,7 @@ const handleDeleteSchool = async () => {
                     <div>
                       <div className="flex items-center gap-2">
                         <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">Logs & Audit</h2>
-                        <span className="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-700">
+                        <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-700">
                           Traçabilité
                         </span>
                       </div>
@@ -4398,7 +4371,7 @@ const handleDeleteSchool = async () => {
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-indigo-600 transition-colors" size={15} />
                       <input 
                         type="text" 
-                        placeholder="Filtrer utilisateur, école..." 
+                        placeholder="Filtrer utilisateur, établissement..." 
                         className="w-full pl-9 pr-8 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all placeholder:text-slate-400 shadow-2xs"
                         value={logSearchTerm || ''}
                         onChange={(e) => setLogSearchTerm(e.target.value)}
@@ -4551,57 +4524,57 @@ const handleDeleteSchool = async () => {
 
                       return (
                         <>
-                          <div className="px-6 py-2.5 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-600">
+                          <div className="px-4 sm:px-5 py-2 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-600">
                             <div className="flex items-center gap-2">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                              <span>{filtered.length} enregistrement(s) d'audit trouvé(s)</span>
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              <span className="text-[11px]">{filtered.length} enregistrement(s)</span>
                             </div>
-                            <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500">
-                              <span className="hidden sm:inline-block bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-200/60 font-bold">💡 Cliquez sur une ligne pour voir le JSON complet</span>
-                              <span>Page {clampedPage} sur {totalPages}</span>
+                            <div className="flex items-center gap-2.5 text-[11px] font-mono text-slate-500">
+                              <span className="hidden sm:inline-block bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-200/60 font-sans font-semibold text-[10px]">Clic ligne = JSON</span>
+                              <span className="text-[10px]">Page {clampedPage}/{totalPages}</span>
                             </div>
                           </div>
 
-                          {/* Desktop Bounded Table View with Intelligent Responsive Columns & Sticky Header */}
+                          {/* Desktop Bounded Table View with Compact Non-Clipping Columns */}
                           <div className="hidden md:block max-h-[580px] overflow-y-auto overflow-x-auto border-b border-slate-200/80 custom-scrollbar relative">
-                            <table className="w-full text-left min-w-full border-collapse">
+                            <table className="w-full text-left border-collapse">
                               <thead className="sticky top-0 z-20 bg-slate-100 shadow-2xs border-b border-slate-200">
                                 <tr>
-                                  <th className="px-3 py-3.5 text-[10px] font-black uppercase tracking-wider text-slate-500 text-center w-10">
+                                  <th className="px-2 py-2.5 text-[10px] font-black uppercase tracking-wider text-slate-500 text-center w-8">
                                     <span>#</span>
                                   </th>
-                                  <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-wider text-slate-600">
-                                    <div className="flex items-center gap-2">
-                                      <Terminal size={14} className="text-indigo-600 shrink-0" />
+                                  <th className="px-2.5 py-2.5 text-[10px] font-black uppercase tracking-wider text-slate-600">
+                                    <div className="flex items-center gap-1.5">
+                                      <Terminal size={12} className="text-indigo-600 shrink-0" />
                                       <span>Opération</span>
                                     </div>
                                   </th>
-                                  <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-wider text-slate-600">
-                                    <div className="flex items-center gap-2">
-                                      <Users size={14} className="text-indigo-600 shrink-0" />
-                                      <span>Auteur / Opérateur</span>
+                                  <th className="px-2.5 py-2.5 text-[10px] font-black uppercase tracking-wider text-slate-600">
+                                    <div className="flex items-center gap-1.5">
+                                      <Users size={12} className="text-indigo-600 shrink-0" />
+                                      <span>Auteur</span>
                                     </div>
                                   </th>
-                                  <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hidden xl:table-cell">
-                                    <div className="flex items-center gap-2">
-                                      <Building2 size={14} className="text-indigo-600 shrink-0" />
+                                  <th className="px-2.5 py-2.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hidden xl:table-cell">
+                                    <div className="flex items-center gap-1.5">
+                                      <Building2 size={12} className="text-indigo-600 shrink-0" />
                                       <span>Établissement</span>
                                     </div>
                                   </th>
-                                  <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hidden lg:table-cell">
-                                    <div className="flex items-center gap-2">
-                                      <FileText size={14} className="text-indigo-600 shrink-0" />
-                                      <span>Aperçu Détails</span>
+                                  <th className="px-2.5 py-2.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hidden lg:table-cell">
+                                    <div className="flex items-center gap-1.5">
+                                      <FileText size={12} className="text-indigo-600 shrink-0" />
+                                      <span>Détails</span>
                                     </div>
                                   </th>
-                                  <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hidden md:table-cell">
-                                    <div className="flex items-center gap-2">
-                                      <Clock size={14} className="text-indigo-600 shrink-0" />
-                                      <span>Horodatage (UTC)</span>
+                                  <th className="px-2.5 py-2.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hidden md:table-cell whitespace-nowrap">
+                                    <div className="flex items-center gap-1.5">
+                                      <Clock size={12} className="text-indigo-600 shrink-0" />
+                                      <span>Date (UTC)</span>
                                     </div>
                                   </th>
-                                  <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-wider text-slate-600 text-right">
-                                    <span>Inspection</span>
+                                  <th className="px-2.5 py-2.5 text-[10px] font-black uppercase tracking-wider text-slate-600 text-right w-20">
+                                    <span>Actions</span>
                                   </th>
                                 </tr>
                               </thead>
@@ -4625,31 +4598,31 @@ const handleDeleteSchool = async () => {
                                         onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
                                         className={`cursor-pointer transition-colors duration-150 group border-l-4 ${isExpanded ? 'bg-indigo-50/60 border-l-indigo-600' : 'hover:bg-indigo-50/30 border-l-transparent hover:border-l-indigo-500'}`}
                                       >
-                                        <td className="px-3 py-3.5 text-center">
+                                        <td className="px-2 py-2.5 text-center">
                                           <button
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               setExpandedLogId(isExpanded ? null : log.id);
                                             }}
-                                            className="p-1 rounded-lg text-slate-400 group-hover:text-indigo-600 hover:bg-slate-200/60 transition-all"
+                                            className="p-1 rounded-lg text-slate-400 group-hover:text-indigo-600 hover:bg-slate-200/60 transition-all cursor-pointer"
                                             title={isExpanded ? "Réduire les détails" : "Déplier le JSON complet"}
                                           >
-                                            {isExpanded ? <ChevronUp size={16} className="text-indigo-600 font-bold" /> : <ChevronDown size={16} />}
+                                            {isExpanded ? <ChevronUp size={15} className="text-indigo-600" /> : <ChevronDown size={15} />}
                                           </button>
                                         </td>
-                                        <td className="px-4 py-3.5">
-                                          <div className="flex items-center gap-2 flex-wrap">
-                                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${actionBadgeStyle}`}>
+                                        <td className="px-2.5 py-2.5">
+                                          <div className="flex flex-col items-start gap-1">
+                                            <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black uppercase tracking-wider border whitespace-nowrap ${actionBadgeStyle}`}>
                                               {actionLabels[log.action] || log.action}
                                             </span>
-                                            <span className="text-[11px] font-extrabold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/60">
+                                            <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200/60 whitespace-nowrap">
                                               {entityLabels[log.entity_type] || log.entity_type}
                                             </span>
                                           </div>
                                         </td>
-                                        <td className="px-4 py-3.5">
-                                          <div className="flex items-center gap-2.5">
+                                        <td className="px-2.5 py-2.5 max-w-[180px]">
+                                          <div className="flex items-center gap-2 min-w-0">
                                             <div className="w-7 h-7 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center font-black text-indigo-600 text-[10px] shrink-0">
                                               {log.user?.full_name ? log.user.full_name.substring(0, 2).toUpperCase() : 'SYS'}
                                             </div>
@@ -4663,34 +4636,35 @@ const handleDeleteSchool = async () => {
                                             </div>
                                           </div>
                                         </td>
-                                        <td className="px-4 py-3.5 hidden xl:table-cell">
-                                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-50 text-slate-800 border border-slate-200 shadow-2xs">
-                                            <Building2 size={12} className="text-slate-400 shrink-0" />
-                                            <span className="truncate max-w-[140px]">{log.school?.name || 'Globale (Multi-Établissement)'}</span>
+                                        <td className="px-2.5 py-2.5 hidden xl:table-cell">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-bold bg-slate-50 text-slate-700 border border-slate-200 max-w-[130px]" title={log.school?.name || 'Globale (Multi-Établissement)'}>
+                                            <Building2 size={11} className="text-slate-400 shrink-0" />
+                                            <span className="truncate">{log.school?.name || 'Global'}</span>
                                           </span>
                                         </td>
-                                        <td className="px-4 py-3.5 hidden lg:table-cell">
+                                        <td className="px-2.5 py-2.5 hidden lg:table-cell max-w-[190px] overflow-hidden">
                                           {renderLogDetailsPreview(log.details)}
                                         </td>
-                                        <td className="px-4 py-3.5 whitespace-nowrap hidden md:table-cell">
+                                        <td className="px-2.5 py-2.5 whitespace-nowrap hidden md:table-cell">
                                           <div className="text-[11px] font-extrabold text-slate-800">
                                             {new Date(log.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })}
                                           </div>
-                                          <div className="text-[10px] text-slate-400 font-mono font-bold mt-0.5">
+                                          <div className="text-[10px] text-slate-400 font-mono font-semibold mt-0.5">
                                             {new Date(log.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                                           </div>
                                         </td>
-                                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                                          <div className="flex items-center justify-end gap-1.5">
+                                        <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
+                                          <div className="flex items-center justify-end gap-1">
                                             <button 
                                               type="button"
                                               onClick={(e) => {
                                                 e.stopPropagation();
                                                 setExpandedLogId(isExpanded ? null : log.id);
                                               }}
-                                              className={`px-2.5 py-1.2 rounded-lg text-[11px] font-extrabold border transition-all ${isExpanded ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'}`}
+                                              className={`p-1.5 rounded-lg border transition-all cursor-pointer ${isExpanded ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'}`}
+                                              title={isExpanded ? 'Masquer JSON' : 'Déplier JSON'}
                                             >
-                                              {isExpanded ? 'Masquer' : 'Déplier'}
+                                              {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                                             </button>
                                             <button 
                                               type="button"
@@ -4698,10 +4672,10 @@ const handleDeleteSchool = async () => {
                                                 e.stopPropagation();
                                                 setInspectingLog(log);
                                               }}
-                                              className="p-1.5 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg transition-all border border-indigo-200/80 hover:border-indigo-600 shrink-0"
+                                              className="p-1.5 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg transition-all border border-indigo-200/80 hover:border-indigo-600 shrink-0 cursor-pointer"
                                               title="Inspecter en modal"
                                             >
-                                              <ArrowUpRight size={14} />
+                                              <ArrowUpRight size={13} />
                                             </button>
                                           </div>
                                         </td>
@@ -4972,55 +4946,53 @@ const handleDeleteSchool = async () => {
         })()}
 
         {activeView === 'sessions' && (
-          <div className="space-y-6">
-            {/* Header & Controls */}
-            <div className="bg-white p-6 sm:p-7 rounded-3xl border border-slate-200 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shadow-xs shrink-0">
-                    <KeyRound size={20} />
+          <div className="space-y-3">
+            {/* Header & Controls - Compact */}
+            <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+                  <KeyRound size={18} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">
+                      Sessions &amp; sécurité
+                    </h2>
+                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md flex items-center gap-1 ${
+                      autoRefreshSecurity
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border border-slate-200'
+                    }`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${autoRefreshSecurity ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+                      {autoRefreshSecurity ? 'Auto 10s' : 'Manuel'}
+                    </span>
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                        Sessions & Sécurité
-                      </h2>
-                      <span className={`px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full flex items-center gap-1.5 ${
-                        autoRefreshSecurity 
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                          : 'bg-slate-100 text-slate-600 border border-slate-200'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${autoRefreshSecurity ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-                        {autoRefreshSecurity ? 'Auto-Sync 10s' : 'Manuel'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 font-medium mt-0.5">
-                      Surveillance temps réel des connexions actives et protection des comptes
-                    </p>
-                  </div>
+                  <p className="text-[11px] text-slate-500 font-medium truncate">
+                    Connexions actives et protection des comptes
+                  </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0 flex-wrap w-full md:w-auto justify-end">
+              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
                 <button
                   type="button"
                   onClick={() => setAutoRefreshSecurity(!autoRefreshSecurity)}
-                  className={`px-3.5 py-2 text-xs font-bold rounded-xl border transition-all flex items-center gap-1.5 cursor-pointer ${
-                    autoRefreshSecurity 
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' 
+                  className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-all flex items-center gap-1.5 cursor-pointer ${
+                    autoRefreshSecurity
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  <RefreshCw size={13} className={autoRefreshSecurity ? 'animate-spin text-emerald-600' : ''} />
-                  <span>{autoRefreshSecurity ? 'Pause Auto' : 'Activer Auto-Sync'}</span>
+                  <RefreshCw size={12} className={autoRefreshSecurity ? 'animate-spin text-emerald-600' : ''} />
+                  <span>{autoRefreshSecurity ? 'Pause' : 'Auto-sync'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => fetchSecuritySessions()}
                   disabled={loadingSecuritySessions}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-2 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-lg shadow-2xs transition-all flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer"
                 >
-                  {loadingSecuritySessions ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                  {loadingSecuritySessions ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
                   <span>Actualiser</span>
                 </button>
               </div>
@@ -5035,58 +5007,47 @@ const handleDeleteSchool = async () => {
               const onlineSessionsCount = securitySessions.filter(u => isUserRealOnline(u)).length;
 
               return (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      <span>Utilisateurs Connectés</span>
-                      <Users size={16} className="text-emerald-600" />
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+                  <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                      <span>Connectés</span>
+                      <Users size={14} className="text-emerald-600" />
                     </div>
-                    <div className="text-2xl font-black text-slate-900 flex items-center gap-2">
-                      <span className="text-emerald-600 flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                        {onlineSessionsCount}
-                      </span>
-                      <span className="text-xs font-bold text-slate-400">/ {securitySessions.length} total</span>
+                    <div className="text-lg sm:text-xl font-black text-slate-900 flex items-baseline gap-1.5 mt-0.5 tabular-nums">
+                      <span className="text-emerald-600">{onlineSessionsCount}</span>
+                      <span className="text-[11px] font-semibold text-slate-400">/ {securitySessions.length}</span>
                     </div>
-                    <p className="text-[11px] text-slate-400 font-medium">En ligne ces 15 dernières minutes</p>
                   </div>
 
-                  <div className={`p-4 sm:p-5 rounded-2xl border shadow-xs space-y-1 transition-all ${
+                  <div className={`p-3 rounded-xl border shadow-2xs ${
                     blockedCount > 0 ? 'bg-rose-50/90 border-rose-200 text-rose-900' : 'bg-white border-slate-200 text-slate-900'
                   }`}>
-                    <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider">
-                      <span className={blockedCount > 0 ? 'text-rose-700 font-black' : 'text-slate-500'}>Comptes Bloqués</span>
-                      <ShieldAlert size={16} className={blockedCount > 0 ? 'text-rose-600 animate-bounce' : 'text-slate-400'} />
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span className={blockedCount > 0 ? 'text-rose-700 font-bold' : 'text-slate-500'}>Bloqués</span>
+                      <ShieldAlert size={14} className={blockedCount > 0 ? 'text-rose-600' : 'text-slate-400'} />
                     </div>
-                    <div className="text-2xl font-black flex items-center gap-2">
+                    <div className="text-lg sm:text-xl font-black flex items-baseline gap-1.5 mt-0.5 tabular-nums">
                       <span>{blockedCount}</span>
-                      {blockedCount > 0 ? (
-                        <span className="px-2 py-0.5 bg-rose-200 text-rose-800 rounded-md text-[10px] font-black">
-                          Action requise
-                        </span>
-                      ) : (
-                        <span className="text-xs font-semibold text-emerald-600">Aucun blocage</span>
+                      {blockedCount > 0 && (
+                        <span className="px-1.5 py-0.5 bg-rose-200 text-rose-800 rounded text-[9px] font-black">Action</span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-400 font-medium">Comptes suspendus ou verrouillés</p>
                   </div>
 
-                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      <span>Incidents & Échecs</span>
-                      <AlertTriangle size={16} className="text-amber-500" />
+                  <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                      <span>Incidents</span>
+                      <AlertTriangle size={14} className="text-amber-500" />
                     </div>
-                    <div className="text-2xl font-black text-slate-900 flex items-center gap-2">
-                      <span>{failedAttemptsCount}</span>
-                      {failedAttemptsCount === 0 && <span className="text-xs font-semibold text-emerald-600">Normal</span>}
+                    <div className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 tabular-nums">
+                      {failedAttemptsCount}
                     </div>
-                    <p className="text-[11px] text-slate-400 font-medium">Alertes de connexion suspectes</p>
                   </div>
 
-                  <div className="bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-800 text-white space-y-1 shadow-xs">
-                    <div className="flex items-center justify-between text-xs font-extrabold text-indigo-300 uppercase tracking-wider">
+                  <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 text-white shadow-2xs">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-300">
                       <span>Super Admin</span>
-                      <ShieldCheck size={16} className="text-emerald-400" />
+                      <ShieldCheck size={14} className="text-emerald-400" />
                     </div>
                     <div className="text-lg font-black text-emerald-400 flex items-center gap-1.5">
                       <CheckCircle2 size={16} />
@@ -5422,63 +5383,65 @@ const handleDeleteSchool = async () => {
         )}
 
         {activeView === 'config' && (
-          <div className="space-y-6">
-            {/* Top Bar / Header */}
-            <div className="bg-white rounded-3xl p-6 md:p-8 border border-slate-200 shadow-xs flex flex-col gap-6">
-              <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-5">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 bg-indigo-50 border border-indigo-100/80 text-indigo-600 rounded-2xl shadow-xs flex items-center justify-center shrink-0">
-                    <SlidersHorizontal size={24} />
+          <div className="space-y-3.5">
+            {/* Top Bar / Header - Compact */}
+            <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200 shadow-2xs flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+                    <SlidersHorizontal size={18} />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <h2 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">Configuration Globale</h2>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">Configuration globale</h2>
                       {config.maintenanceMode ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-black uppercase tracking-wider rounded-full">
-                          <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-                          Maintenance Active
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold rounded-md">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                          Maintenance
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-black uppercase tracking-wider rounded-full">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                          Système Opérationnel
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold rounded-md">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          Opérationnel
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-500 font-medium mt-0.5">Paramètres d'infrastructure, sécurité, sessions & gouvernance du réseau EduNova</p>
+                    <p className="text-[11px] text-slate-500 font-medium truncate">Infrastructure, sécurité, sessions et gouvernance du réseau</p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto shrink-0">
-                  <button 
+                <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 justify-end">
+                  <button
+                    type="button"
                     onClick={fetchGlobalConfig}
                     disabled={isLoadingConfig || isSavingConfig}
-                    className="p-3 bg-slate-50 border border-slate-200 text-slate-700 rounded-2xl hover:bg-slate-100 transition-all shadow-xs shrink-0 cursor-pointer disabled:opacity-50"
-                    title="Rafraîchir les paramètres"
+                    className="p-2 bg-slate-50 border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-100 transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                    title="Actualiser"
                   >
-                    <RefreshCw size={17} className={isLoadingConfig ? 'animate-spin text-indigo-600' : ''} />
+                    <RefreshCw size={14} className={isLoadingConfig ? 'animate-spin text-indigo-600' : ''} />
                   </button>
-                  <button 
+                  <button
+                    type="button"
                     onClick={handleSaveConfig}
                     disabled={isSavingConfig || isLoadingConfig}
-                    className="flex-1 lg:flex-none px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs md:text-sm font-bold rounded-2xl transition-all shadow-md shadow-indigo-100 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="flex-1 sm:flex-none px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-all shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
-                    {isSavingConfig ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                    <span>Enregistrer la configuration</span>
+                    {isSavingConfig ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                    <span>Enregistrer</span>
                   </button>
                 </div>
               </div>
 
               {/* Category Filter Tabs */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-4 border-t border-slate-100 pb-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2.5 border-t border-slate-100 flex-nowrap">
                 {[
-                  { id: 'ALL', label: 'Toutes les rubriques', icon: Layers },
-                  { id: 'IDENTITY', label: 'Identité & Marque', icon: Globe },
-                  { id: 'SECURITY', label: 'Sécurité & Accès', icon: Shield },
-                  { id: 'SESSIONS', label: 'Sessions Scolaires', icon: CalendarCheck },
-                  { id: 'MODULES', label: 'Modules & ERP', icon: Zap },
-                  { id: 'SUBSCRIPTIONS', label: 'Abonnements & Quotas', icon: CreditCard },
-                  { id: 'MAINTENANCE', label: 'Maintenance & Purge', icon: Database }
+                  { id: 'ALL', label: 'Toutes', icon: Layers },
+                  { id: 'IDENTITY', label: 'Identité', icon: Globe },
+                  { id: 'SECURITY', label: 'Sécurité', icon: Shield },
+                  { id: 'SESSIONS', label: 'Sessions', icon: CalendarCheck },
+                  { id: 'MODULES', label: 'Modules', icon: Zap },
+                  { id: 'SUBSCRIPTIONS', label: 'Abonnements', icon: CreditCard },
+                  { id: 'MAINTENANCE', label: 'Maintenance', icon: Database }
                 ].map(cat => {
                   const isActive = configCategory === cat.id;
                   const IconComp = cat.icon;
@@ -5487,13 +5450,13 @@ const handleDeleteSchool = async () => {
                       key={cat.id}
                       type="button"
                       onClick={() => setConfigCategory(cat.id as any)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 border cursor-pointer ${
-                        isActive 
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs' 
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
                           : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      <IconComp size={14} className={isActive ? 'text-white' : 'text-slate-500'} />
+                      <IconComp size={13} className={isActive ? 'text-white' : 'text-slate-500'} />
                       <span>{cat.label}</span>
                     </button>
                   );
@@ -5502,12 +5465,12 @@ const handleDeleteSchool = async () => {
             </div>
 
             {isLoadingConfig ? (
-              <div className="py-24 bg-white rounded-3xl border border-slate-200 shadow-xs flex flex-col items-center justify-center space-y-4">
-                <Loader2 size={40} className="text-indigo-600 animate-spin" />
-                <p className="text-xs font-black text-slate-400 uppercase tracking-widest animate-pulse">Chargement des paramètres globaux...</p>
+              <div className="py-16 bg-white rounded-2xl border border-slate-200 shadow-2xs flex flex-col items-center justify-center space-y-3">
+                <Loader2 size={28} className="text-indigo-600 animate-spin" />
+                <p className="text-xs font-semibold text-slate-500">Chargement des paramètres...</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pb-12">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 pb-6">
                 {/* 1. Identité Section */}
                 {(configCategory === 'ALL' || configCategory === 'IDENTITY') && (
                   <ConfigSection 
@@ -5733,38 +5696,38 @@ const handleDeleteSchool = async () => {
                 {(configCategory === 'ALL' || configCategory === 'SESSIONS') && (
                   <ConfigSection 
                     title="Gestion des Sessions Académiques" 
-                    subtitle="Configuration de l'année scolaire initiale attribuée aux établissements"
+                    subtitle="Année académique initiale attribuée aux nouveaux établissements"
                     icon={CalendarCheck}
                     iconBg="bg-amber-50"
                     iconColor="text-amber-600"
-                    badge="Scolaire"
+                    badge="Sessions"
                   >
                     <ConfigField 
-                      label="Mode de Détermination des Années Scolaires" 
-                      description="Sélectionnez le mode de calcul appliqué lors de l'ouverture d'une nouvelle école."
+                      label="Mode de Détermination" 
+                      description="Calcul appliqué à l'ouverture d'un nouvel établissement."
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <button 
                           type="button"
                           onClick={() => setConfig({...config, defaultSessionMode: 'auto'})}
-                          className={`p-3.5 rounded-2xl border text-left transition-all flex items-start gap-3 cursor-pointer ${
+                          className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 cursor-pointer ${
                             config.defaultSessionMode === 'auto'
-                              ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-500/10 text-indigo-950 shadow-xs'
+                              ? 'bg-indigo-50 border-indigo-400 ring-1 ring-indigo-500/20 text-indigo-950'
                               : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-700'
                           }`}
                         >
-                          <div className={`p-2 rounded-xl shrink-0 ${config.defaultSessionMode === 'auto' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                            <Zap size={16} />
+                          <div className={`p-1.5 rounded-lg shrink-0 ${config.defaultSessionMode === 'auto' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                            <Zap size={14} />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center justify-between gap-1.5">
                               <span className="text-xs font-black text-slate-900">Automatique</span>
                               {config.defaultSessionMode === 'auto' && (
-                                <span className="px-2 py-0.5 bg-indigo-200 text-indigo-950 rounded-md text-[9px] font-black uppercase tracking-wider">Actif</span>
+                                <span className="px-1.5 py-0.5 bg-indigo-200 text-indigo-950 rounded text-[8.5px] font-black uppercase">Actif</span>
                               )}
                             </div>
-                            <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1">
-                              Calcul intelligent basé sur la date du jour et le cycle scolaire.
+                            <p className="text-[10px] text-slate-500 font-medium leading-snug mt-0.5">
+                              Calcul intelligent selon la date et le cycle.
                             </p>
                           </div>
                         </button>
@@ -5772,24 +5735,24 @@ const handleDeleteSchool = async () => {
                         <button 
                           type="button"
                           onClick={() => setConfig({...config, defaultSessionMode: 'manual'})}
-                          className={`p-3.5 rounded-2xl border text-left transition-all flex items-start gap-3 cursor-pointer ${
+                          className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 cursor-pointer ${
                             config.defaultSessionMode === 'manual'
-                              ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-500/10 text-indigo-950 shadow-xs'
+                              ? 'bg-indigo-50 border-indigo-400 ring-1 ring-indigo-500/20 text-indigo-950'
                               : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-700'
                           }`}
                         >
-                          <div className={`p-2 rounded-xl shrink-0 ${config.defaultSessionMode === 'manual' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                            <Sliders size={16} />
+                          <div className={`p-1.5 rounded-lg shrink-0 ${config.defaultSessionMode === 'manual' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                            <Sliders size={14} />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center justify-between gap-1.5">
                               <span className="text-xs font-black text-slate-900">Manuel / Forcé</span>
                               {config.defaultSessionMode === 'manual' && (
-                                <span className="px-2 py-0.5 bg-indigo-200 text-indigo-950 rounded-md text-[9px] font-black uppercase tracking-wider">Actif</span>
+                                <span className="px-1.5 py-0.5 bg-indigo-200 text-indigo-950 rounded text-[8.5px] font-black uppercase">Actif</span>
                               )}
                             </div>
-                            <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1">
-                              Définir un libellé fixe et des dates limites explicites.
+                            <p className="text-[10px] text-slate-500 font-medium leading-snug mt-0.5">
+                              Libellé fixe et dates explicites.
                             </p>
                           </div>
                         </button>
@@ -5797,18 +5760,15 @@ const handleDeleteSchool = async () => {
                     </ConfigField>
 
                     {config.defaultSessionMode === 'auto' ? (
-                      <div className="p-4 bg-indigo-50/70 rounded-2xl border border-indigo-100 flex items-start gap-3">
-                        <Zap size={18} className="text-indigo-600 mt-0.5 shrink-0" />
-                        <div>
-                          <span className="text-xs font-black text-indigo-950 uppercase tracking-wider">Mode Intelligent Actif</span>
-                          <p className="text-[11px] text-indigo-900/80 font-medium leading-relaxed mt-0.5">
-                            Attribution dynamique : <strong>Septembre à Juin</strong> pour l'enseignement général et <strong>Octobre à Juillet</strong> pour les facultés et universités.
-                          </p>
-                        </div>
+                      <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-100 flex items-start gap-2.5">
+                        <Zap size={15} className="text-indigo-600 mt-0.5 shrink-0" />
+                        <p className="text-[11px] text-indigo-900/90 font-medium leading-snug">
+                          <strong>Mode intelligent :</strong> Septembre–Juin (classique/professionnel) et Octobre–Juillet (universitaire).
+                        </p>
                       </div>
                     ) : (
-                      <div className="space-y-3 p-4 bg-amber-50/60 rounded-2xl border border-amber-200">
-                        <ConfigField label="Libellé Année Scolaire Forcé" description="Format attendu : YYYY-YYYY (ex: 2026-2027)">
+                      <div className="space-y-2.5 p-3 bg-amber-50/60 rounded-xl border border-amber-200">
+                        <ConfigField label="Libellé Année Forcé" description="Format : YYYY-YYYY (ex: 2026-2027)">
                           <input 
                             type="text"
                             placeholder="Ex: 2026-2027"
@@ -5817,20 +5777,20 @@ const handleDeleteSchool = async () => {
                               setConfig({...config, manualSessionLabel: e.target.value});
                               if (sessionLabelError) setSessionLabelError(null);
                             }}
-                            className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-900 outline-none font-mono ${sessionLabelError ? 'border-rose-400' : 'border-slate-200 focus:border-indigo-600'}`}
+                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold text-slate-900 outline-none font-mono ${sessionLabelError ? 'border-rose-400' : 'border-slate-200 focus:border-indigo-600'}`}
                           />
                           {sessionLabelError && (
                             <p className="text-[10px] text-rose-600 font-black mt-1 uppercase">{sessionLabelError}</p>
                           )}
                         </ConfigField>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <ConfigField label="Date Début">
                             <input 
                               type="date"
                               value={config.manualSessionStart || ''}
                               onChange={e => setConfig({...config, manualSessionStart: e.target.value})}
-                              className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none font-mono"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none font-mono"
                             />
                           </ConfigField>
                           <ConfigField label="Date Fin">
@@ -5838,7 +5798,7 @@ const handleDeleteSchool = async () => {
                               type="date"
                               value={config.manualSessionEnd || ''}
                               onChange={e => setConfig({...config, manualSessionEnd: e.target.value})}
-                              className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none font-mono"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none font-mono"
                             />
                           </ConfigField>
                         </div>
@@ -5847,122 +5807,7 @@ const handleDeleteSchool = async () => {
                   </ConfigSection>
                 )}
 
-                {/* 4. Modules Section */}
-                {(configCategory === 'ALL' || configCategory === 'MODULES') && (
-                  <ConfigSection 
-                    title="Modules & Fonctionnalités ERP" 
-                    subtitle="Activation / désactivation des fonctionnalités globales autorisées pour l'ensemble des établissements"
-                    icon={Zap}
-                    iconBg="bg-purple-50"
-                    iconColor="text-purple-600"
-                    badge="Fonctionnalités"
-                  >
-                    <div className="space-y-3">
-                      <div className="p-3 bg-purple-50/60 border border-purple-200/70 rounded-xl text-xs text-purple-900 flex items-start gap-2.5">
-                        <ShieldCheck size={16} className="text-purple-600 shrink-0 mt-0.5" />
-                        <div className="space-y-0.5">
-                          <p className="font-bold text-[11px]">Règle de gestion des éléments décochés :</p>
-                          <p className="text-[10px] sm:text-[11px] text-purple-800/90 leading-relaxed">
-                            Tout module <strong>décoché</strong> est instantanément masqué dans le menu latéral et son accès direct est verrouillé par écran de garde pour l'ensemble des utilisateurs (hors Super Admin).
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                        {[
-                          { 
-                            id: 'finance', 
-                            label: 'Gestion Financière', 
-                            desc: 'Comptabilité, écolages, caisse & reçus', 
-                            icon: DollarSign, 
-                            status: 'ready',
-                            statusLabel: 'Opérationnel' 
-                          },
-                          { 
-                            id: 'exams', 
-                            label: 'Examens & Bulletins', 
-                            desc: 'Notes, moyennes, délibérations & relevés', 
-                            icon: GraduationCap, 
-                            status: 'ready',
-                            statusLabel: 'Opérationnel' 
-                          },
-                          { 
-                            id: 'attendance', 
-                            label: 'Suivi de Présence', 
-                            desc: 'Pointage, fiches présences, retards & absences', 
-                            icon: Clock, 
-                            status: 'ready',
-                            statusLabel: 'Opérationnel' 
-                          },
-                          { 
-                            id: 'inventory', 
-                            label: 'Fournitures, Livres & Stocks', 
-                            desc: 'Géré de façon indépendante par chaque établissement (Configuration → Identité Établissement)', 
-                            icon: Package, 
-                            status: 'ready',
-                            statusLabel: 'Autonome par école' 
-                          }
-                        ].map(module => {
-                          const isChecked = config.enabledModules.includes(module.id);
-                          const IconComp = module.icon;
-                          const isRoadmap = module.status === 'roadmap';
-                          return (
-                            <label 
-                              key={module.id} 
-                              className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex flex-col justify-between gap-2.5 ${
-                                isChecked 
-                                  ? 'bg-purple-50/80 border-purple-300 ring-1 ring-purple-400/30 text-purple-950 shadow-xs' 
-                                  : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              <div className="flex items-start gap-3">
-                                <input 
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={e => {
-                                    const newModules = e.target.checked 
-                                      ? [...config.enabledModules, module.id]
-                                      : config.enabledModules.filter(m => m !== module.id);
-                                    setConfig({...config, enabledModules: newModules});
-                                  }}
-                                  className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 border-slate-300 mt-0.5 accent-purple-600 shrink-0 cursor-pointer"
-                                />
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <IconComp size={15} className={`shrink-0 ${isChecked ? 'text-purple-600' : 'text-slate-400'}`} />
-                                    <span className="text-xs font-black text-slate-900 leading-snug whitespace-normal break-words">
-                                      {module.label}
-                                    </span>
-                                  </div>
-                                  <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1">
-                                    {module.desc}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 text-[9px]">
-                                <span className={`font-black uppercase px-2 py-0.5 rounded-md ${
-                                  isChecked ? 'bg-purple-200 text-purple-950' : 'bg-slate-200 text-slate-600'
-                                }`}>
-                                  {isChecked ? '✓ Actif' : '✗ Désactivé'}
-                                </span>
-                                <span className={`font-bold px-1.5 py-0.5 rounded ${
-                                  isRoadmap 
-                                    ? 'bg-amber-100 text-amber-800 border border-amber-200' 
-                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                }`}>
-                                  {module.statusLabel}
-                                </span>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </ConfigSection>
-                )}
-
-                {/* 5. Abonnements Section */}
+                {/* 4. Abonnements Section (paired with Sessions on desktop row 2) */}
                 {(configCategory === 'ALL' || configCategory === 'SUBSCRIPTIONS') && (
                   <ConfigSection 
                     title="Abonnements & Limites par Défaut" 
@@ -5974,124 +5819,245 @@ const handleDeleteSchool = async () => {
                   >
                     <ConfigField 
                       label="Période d'Essai Gratuite" 
-                      description="Nombre de jours de test offert à la création d'un compte école."
+                      description="Jours de test offerts à la création d'un établissement."
                       icon={Sparkles}
                     >
                       <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                          <Sparkles size={16} />
+                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                          <Sparkles size={15} />
                         </div>
                         <input 
                           type="number"
                           min="0" max="365"
                           value={config.trialDays || 14}
                           onChange={e => setConfig({...config, trialDays: parseInt(e.target.value) || 14})}
-                          className="w-full pl-10 pr-28 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 transition-all"
+                          className="w-full pl-9 pr-24 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 transition-all"
                         />
-                        <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-xs font-bold text-slate-400">
+                        <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[11px] font-bold text-slate-400">
                           jours d'essai
                         </div>
                       </div>
                     </ConfigField>
 
                     <ConfigField 
-                      label="Capacité Élèves Initiale" 
-                      description="Quota maximum d'élèves autorisés par défaut."
+                      label="Capacité Inscrits Initiale" 
+                      description="Quota maximum d'inscrits autorisés par défaut."
                       icon={Users}
                     >
                       <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                          <Users size={16} />
+                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                          <Users size={15} />
                         </div>
                         <input 
                           type="number"
                           min="10" max="100000"
                           value={config.defaultStudentLimit || 100}
                           onChange={e => setConfig({...config, defaultStudentLimit: parseInt(e.target.value) || 100})}
-                          className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 transition-all"
+                          className="w-full pl-9 pr-24 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 transition-all"
                         />
-                        <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-xs font-bold text-slate-400">
-                          élèves max
+                        <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[11px] font-bold text-slate-400">
+                          inscrits max
                         </div>
                       </div>
                     </ConfigField>
                   </ConfigSection>
                 )}
 
-                {/* 6. Rétention & Maintenance Section */}
-                {(configCategory === 'ALL' || configCategory === 'MAINTENANCE') && (
-                  <ConfigSection 
-                    title="Maintenance & Rétention des Données" 
-                    subtitle="Contrôle des accès plateforme et politique d'archivage des journaux"
-                    icon={Database}
-                    iconBg="bg-blue-50"
-                    iconColor="text-blue-600"
-                    badge="Système"
-                  >
-                    <ConfigField 
-                      label="Conservation des Journaux d'Audit (Logs)" 
-                      description="Durée de rétention des activités d'audit avant purge automatique."
-                      icon={Database}
+                {/* 5. Modules Section — Full width so all 4 ERP cards breathe cleanly */}
+                {(configCategory === 'ALL' || configCategory === 'MODULES') && (
+                  <div className="lg:col-span-2">
+                    <ConfigSection 
+                      title="Modules & Fonctionnalités ERP" 
+                      subtitle="Activation globale des modules autorisés pour l'ensemble des établissements"
+                      icon={Zap}
+                      iconBg="bg-purple-50"
+                      iconColor="text-purple-600"
+                      badge="Fonctionnalités"
                     >
-                      <select 
-                        value={config.dataRetentionMonths || 12}
-                        onChange={e => setConfig({...config, dataRetentionMonths: parseInt(e.target.value)})}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 transition-all cursor-pointer"
-                      >
-                        {[
-                          { val: 6, label: '6 Mois' },
-                          { val: 12, label: '12 Mois (1 An - Recommandé)' },
-                          { val: 24, label: '24 Mois (2 Ans)' },
-                          { val: 36, label: '36 Mois (3 Ans)' },
-                          { val: 60, label: '60 Mois (5 Ans)' }
-                        ].map(item => (
-                          <option key={item.val} value={item.val}>{item.label}</option>
-                        ))}
-                      </select>
-                    </ConfigField>
-
-                    <div className={`p-4 rounded-2xl border transition-all flex flex-col gap-3 ${
-                      config.maintenanceMode 
-                        ? 'bg-rose-50 border-rose-300 text-rose-950 ring-2 ring-rose-500/20' 
-                        : 'bg-slate-50 border-slate-200 text-slate-800'
-                    }`}>
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                          <div className={`p-2 rounded-xl ${config.maintenanceMode ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                            <Power size={18} />
-                          </div>
-                          <div>
-                            <span className="text-xs font-black uppercase tracking-wider block">Mode Maintenance Système</span>
-                            <span className="text-[10px] font-medium text-slate-500">
-                              {config.maintenanceMode ? 'Accès restreint aux Super Admins uniquement' : 'Plateforme ouverte à tous les établissements'}
-                            </span>
-                          </div>
+                      <div className="space-y-3">
+                        <div className="px-3 py-2 bg-purple-50/60 border border-purple-200/70 rounded-xl text-[11px] text-purple-900 flex items-center gap-2">
+                          <ShieldCheck size={15} className="text-purple-600 shrink-0" />
+                          <span>Tout module <strong>décoché</strong> est masqué et verrouillé pour les utilisateurs (hors Super Admin).</span>
                         </div>
 
-                        <button 
-                          type="button"
-                          onClick={() => setConfig({...config, maintenanceMode: !config.maintenanceMode})}
-                          className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors focus:outline-none shrink-0 cursor-pointer ${config.maintenanceMode ? 'bg-rose-600' : 'bg-slate-300'}`}
-                        >
-                          <span className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform shadow-sm ${config.maintenanceMode ? 'translate-x-8' : 'translate-x-1'}`} />
-                        </button>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+                          {[
+                            { 
+                              id: 'finance', 
+                              label: 'Gestion Financière', 
+                              desc: 'Comptabilité, frais, caisse & reçus', 
+                              icon: DollarSign, 
+                              status: 'ready',
+                              statusLabel: 'Opérationnel' 
+                            },
+                            { 
+                              id: 'exams', 
+                              label: 'Examens & Relevés', 
+                              desc: 'Notes, moyennes, délibérations & bulletins', 
+                              icon: GraduationCap, 
+                              status: 'ready',
+                              statusLabel: 'Opérationnel' 
+                            },
+                            { 
+                              id: 'attendance', 
+                              label: 'Suivi de Présence', 
+                              desc: 'Pointage, présences, retards & absences', 
+                              icon: Clock, 
+                              status: 'ready',
+                              statusLabel: 'Opérationnel' 
+                            },
+                            { 
+                              id: 'inventory', 
+                              label: 'Fournitures & Stocks', 
+                              desc: 'Activé de façon autonome par chaque établissement', 
+                              icon: Package, 
+                              status: 'ready',
+                              statusLabel: 'Autonome' 
+                            }
+                          ].map(module => {
+                            const isChecked = config.enabledModules.includes(module.id);
+                            const IconComp = module.icon;
+                            const isRoadmap = module.status === 'roadmap';
+                            return (
+                              <label 
+                                key={module.id} 
+                                className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between gap-2.5 ${
+                                  isChecked 
+                                    ? 'bg-purple-50/70 border-purple-300 ring-1 ring-purple-400/20 text-purple-950' 
+                                    : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2.5">
+                                  <input 
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={e => {
+                                      const newModules = e.target.checked 
+                                        ? [...config.enabledModules, module.id]
+                                        : config.enabledModules.filter(m => m !== module.id);
+                                      setConfig({...config, enabledModules: newModules});
+                                    }}
+                                    className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 border-slate-300 mt-0.5 accent-purple-600 shrink-0 cursor-pointer"
+                                  />
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <IconComp size={14} className={`shrink-0 ${isChecked ? 'text-purple-600' : 'text-slate-400'}`} />
+                                      <span className="text-xs font-black text-slate-900 leading-tight truncate">
+                                        {module.label}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 font-medium leading-snug mt-1">
+                                      {module.desc}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-200/70 text-[9.5px]">
+                                  <span className={`font-black uppercase px-1.5 py-0.5 rounded whitespace-nowrap ${
+                                    isChecked ? 'bg-purple-200/90 text-purple-950' : 'bg-slate-200 text-slate-600'
+                                  }`}>
+                                    {isChecked ? 'Actif' : 'Désactivé'}
+                                  </span>
+                                  <span className={`font-bold px-1.5 py-0.5 rounded whitespace-nowrap ${
+                                    isRoadmap 
+                                      ? 'bg-amber-100 text-amber-800 border border-amber-200' 
+                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  }`}>
+                                    {module.statusLabel}
+                                  </span>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
                       </div>
+                    </ConfigSection>
+                  </div>
+                )}
 
-                      {config.maintenanceMode && (
-                        <div className="pt-2 border-t border-rose-200/80 flex items-center gap-2 text-[10px] font-bold text-rose-700">
-                          <AlertTriangle size={14} className="shrink-0" />
-                          <span>ATTENTION : Tous les directeurs, enseignants et élèves recevront un écran de maintenance.</span>
+                {/* 6. Rétention & Maintenance Section — Balanced full width */}
+                {(configCategory === 'ALL' || configCategory === 'MAINTENANCE') && (
+                  <div className="lg:col-span-2">
+                    <ConfigSection 
+                      title="Maintenance & Rétention des Données" 
+                      subtitle="Contrôle des accès plateforme et politique d'archivage des journaux"
+                      icon={Database}
+                      iconBg="bg-blue-50"
+                      iconColor="text-blue-600"
+                      badge="Système"
+                    >
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
+                        <div className="space-y-2.5">
+                          <ConfigField 
+                            label="Conservation des Journaux d'Audit" 
+                            description="Durée de rétention avant purge automatique."
+                            icon={Database}
+                          >
+                            <div className="relative">
+                              <select 
+                                value={config.dataRetentionMonths || 12}
+                                onChange={e => setConfig({...config, dataRetentionMonths: parseInt(e.target.value)})}
+                                className="w-full appearance-none pl-3.5 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 transition-all cursor-pointer"
+                              >
+                                {[
+                                  { val: 6, label: '6 Mois' },
+                                  { val: 12, label: '12 Mois (1 An · Recommandé)' },
+                                  { val: 24, label: '24 Mois (2 Ans)' },
+                                  { val: 36, label: '36 Mois (3 Ans)' },
+                                  { val: 60, label: '60 Mois (5 Ans)' }
+                                ].map(item => (
+                                  <option key={item.val} value={item.val}>{item.label}</option>
+                                ))}
+                              </select>
+                              <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                            </div>
+                          </ConfigField>
+
+                          <div className="px-3 py-2 bg-amber-50/80 rounded-xl border border-amber-200/80 flex items-center gap-2">
+                            <Info size={14} className="text-amber-600 shrink-0" />
+                            <p className="text-[11px] font-medium text-amber-900 leading-snug">
+                              Ces réglages s'appliquent immédiatement après enregistrement.
+                            </p>
+                          </div>
                         </div>
-                      )}
-                    </div>
 
-                    <div className="p-3.5 bg-amber-50/80 rounded-2xl border border-amber-200/80 flex items-start gap-2.5">
-                      <Info size={16} className="text-amber-600 mt-0.5 shrink-0" />
-                      <p className="text-[11px] font-medium text-amber-900 leading-relaxed">
-                        Les modifications apportées s'appliquent immédiatement à toute l'infrastructure d'EduNova Pro lors de l'enregistrement.
-                      </p>
-                    </div>
-                  </ConfigSection>
+                        <div className={`p-3.5 rounded-xl border transition-all flex flex-col gap-2.5 ${
+                          config.maintenanceMode 
+                            ? 'bg-rose-50 border-rose-300 text-rose-950 ring-1 ring-rose-500/20' 
+                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                        }`}>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className={`p-2 rounded-xl shrink-0 ${config.maintenanceMode ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                                <Power size={16} />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-xs font-black uppercase tracking-wider block truncate">Mode Maintenance Système</span>
+                                <span className="text-[11px] font-medium text-slate-500 block leading-snug">
+                                  {config.maintenanceMode ? 'Accès restreint aux Super Admins uniquement' : 'Plateforme ouverte à tous les établissements'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <button 
+                              type="button"
+                              onClick={() => setConfig({...config, maintenanceMode: !config.maintenanceMode})}
+                              className={`relative inline-flex h-6 w-12 items-center rounded-full transition-colors focus:outline-none shrink-0 cursor-pointer ${config.maintenanceMode ? 'bg-rose-600' : 'bg-slate-300'}`}
+                            >
+                              <span className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white transition-transform shadow-sm ${config.maintenanceMode ? 'translate-x-6.5' : 'translate-x-1'}`} />
+                            </button>
+                          </div>
+
+                          {config.maintenanceMode && (
+                            <div className="pt-2 border-t border-rose-200/80 flex items-center gap-2 text-[10.5px] font-bold text-rose-700">
+                              <AlertTriangle size={13} className="shrink-0" />
+                              <span>Tous les établissements et inscrits verront l'écran de maintenance.</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </ConfigSection>
+                  </div>
                 )}
               </div>
             )}
@@ -6099,85 +6065,77 @@ const handleDeleteSchool = async () => {
         )}
       </div>
 
-      {/* Modal Création École */}
+      {/* Modal Création Établissement - Compact & Moderne */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <motion.div 
-            initial={{ scale: 0.95, opacity: 0, y: 10 }}
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <motion.div
+            initial={{ scale: 0.96, opacity: 0, y: 8 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.95, opacity: 0, y: 10 }}
-            className="bg-white rounded-[2rem] shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 my-auto"
+            exit={{ scale: 0.96, opacity: 0, y: 8 }}
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200 my-auto"
           >
             {/* Header */}
-            <div className="p-5 sm:p-6 border-b border-slate-100 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 rounded-2xl flex items-center justify-center shadow-lg backdrop-blur-md shrink-0">
-                  <Building2 size={24} />
+            <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800 bg-slate-900 text-white flex justify-between items-center shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 rounded-xl flex items-center justify-center shrink-0">
+                  <Building2 size={18} />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-black uppercase tracking-widest rounded-md">
-                      MULTI-TENANT
-                    </span>
-                    <span className="text-[10px] text-slate-300 font-bold uppercase tracking-widest">Nouveau Réseau</span>
-                  </div>
-                  <h2 className="text-lg sm:text-xl font-black tracking-tight text-white mt-0.5">Créer un Nouvel Établissement</h2>
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-black tracking-tight text-white truncate">Nouvel établissement</h2>
+                  <p className="text-[11px] text-slate-300 font-medium truncate">Isolation multi-tenant et compte administrateur principal</p>
                 </div>
               </div>
-              <button 
+              <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition-all"
+                className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-all cursor-pointer"
               >
-                <X size={20} />
+                <X size={18} />
               </button>
             </div>
 
             {/* Scrollable Form Body */}
-            <div className="p-5 sm:p-7 overflow-y-auto custom-scrollbar space-y-6 flex-1 bg-slate-50/50">
+            <div className="p-4 sm:p-5 overflow-y-auto custom-scrollbar space-y-3.5 flex-1 bg-slate-50/60">
               {feedback && (
-                <motion.div 
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className={`p-4 rounded-2xl flex items-start gap-3 text-xs ${
-                    feedback.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/80 shadow-sm' : 'bg-rose-50 text-rose-800 border border-rose-200/80 shadow-sm'
+                <div
+                  className={`p-3 rounded-xl flex items-start gap-2.5 text-xs ${
+                    feedback.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'
                   }`}
                 >
-                  <div className={`p-1.5 rounded-xl shrink-0 ${feedback.type === 'success' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
-                    {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
-                  </div>
-                  <span className="font-bold leading-relaxed">{feedback.message}</span>
-                </motion.div>
+                  {feedback.type === 'success' ? <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-emerald-600" /> : <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600" />}
+                  <span className="font-semibold leading-snug">{feedback.message}</span>
+                </div>
               )}
 
-              <form id="create-tenant-form" onSubmit={handleCreateTenant} className="space-y-6">
-                {/* Section 1: Information de l'Établissement */}
-                <div className="p-5 bg-white rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
+              <form id="create-tenant-form" onSubmit={handleCreateTenant} className="space-y-3.5">
+                {/* Section 1 */}
+                <div className="p-3.5 sm:p-4 bg-white rounded-xl border border-slate-200/80 space-y-3">
                   <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-                    <Building2 size={16} className="text-indigo-600" />
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">1. Identité de l'Établissement</h3>
+                    <Building2 size={14} className="text-indigo-600" />
+                    <h3 className="text-xs font-black text-slate-800">1. Identité</h3>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                      Nom officiel de l'école <span className="text-rose-500">*</span>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-600">
+                      Nom officiel <span className="text-rose-500">*</span>
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
                       value={formData.schoolName}
                       onChange={(e) => setFormData({...formData, schoolName: e.target.value})}
-                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
-                      placeholder="Ex: Institution Sainte Marie, Lycée National d'Excellence"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
+                      placeholder="Ex: Collège des Innovations, Université UMDH..."
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                      Type d'Établissement <span className="text-rose-500">*</span>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-600">
+                      Type d&apos;établissement <span className="text-rose-500">*</span>
                     </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {[
-                        { id: SchoolType.CLASSIC, label: 'Scolaire (K-12)', desc: 'Maternelle au Secondaire', icon: Building2 },
+                        { id: SchoolType.CLASSIC, label: 'Classique', desc: 'Maternelle à Secondaire', icon: Building2 },
                         { id: SchoolType.UNIVERSITY, label: 'Universitaire', desc: 'Facultés & Licences', icon: Globe },
                         { id: SchoolType.PROFESSIONAL, label: 'Professionnel', desc: 'Filières Techniques', icon: Zap }
                       ].map((type) => (
@@ -6185,119 +6143,116 @@ const handleDeleteSchool = async () => {
                           key={type.id}
                           type="button"
                           onClick={() => setFormData({ ...formData, schoolType: type.id })}
-                          className={`flex flex-col items-start p-3.5 rounded-xl border-2 transition-all text-left group relative ${
-                            formData.schoolType === type.id 
-                              ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900 shadow-sm ring-1 ring-indigo-600/20' 
+                          className={`flex items-start gap-2.5 p-2.5 rounded-xl border transition-all text-left cursor-pointer ${
+                            formData.schoolType === type.id
+                              ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900 ring-1 ring-indigo-600/20'
                               : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
                           }`}
                         >
-                          <div className="flex items-center justify-between w-full mb-1">
-                            <type.icon size={18} className={formData.schoolType === type.id ? 'text-indigo-600' : 'text-slate-400'} />
-                            {formData.schoolType === type.id && (
-                              <CheckCircle2 size={14} className="text-indigo-600" />
-                            )}
+                          <type.icon size={16} className={`shrink-0 mt-0.5 ${formData.schoolType === type.id ? 'text-indigo-600' : 'text-slate-400'}`} />
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold block leading-tight">{type.label}</span>
+                            <span className="text-[10px] text-slate-500 block mt-0.5 truncate">{type.desc}</span>
                           </div>
-                          <span className="text-xs font-black tracking-tight">{type.label}</span>
-                          <span className="text-[10px] text-slate-500 font-medium mt-0.5">{type.desc}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 </div>
 
-                {/* Section 2: Administrateur Principal */}
-                <div className="p-5 bg-white rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
+                {/* Section 2 */}
+                <div className="p-3.5 sm:p-4 bg-white rounded-xl border border-slate-200/80 space-y-3">
                   <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-                    <Users size={16} className="text-indigo-600" />
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">2. Compte Administrateur Principal (Root)</h3>
+                    <Users size={14} className="text-indigo-600" />
+                    <h3 className="text-xs font-black text-slate-800">2. Administrateur principal</h3>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                        Nom complet du Directeur / Admin <span className="text-rose-500">*</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-slate-600">
+                        Nom complet <span className="text-rose-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
                         value={formData.adminName}
                         onChange={(e) => setFormData({...formData, adminName: e.target.value})}
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
                         placeholder="Ex: Jean Dupont"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                        Identifiant ou Email de connexion <span className="text-rose-500">*</span>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-slate-600">
+                        Identifiant ou email <span className="text-rose-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
                         value={formData.adminEmail}
                         onChange={(e) => setFormData({...formData, adminEmail: e.target.value})}
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
-                        placeholder="ex: direction_boulard ou direction@ecole.com"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
+                        placeholder="direction@etablissement.com"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-slate-600">
                         Mot de passe provisoire <span className="text-rose-500">*</span>
                       </label>
-                      <input 
-                        type="password" 
+                      <input
+                        type="password"
                         required
                         minLength={6}
                         value={formData.adminPassword}
                         onChange={(e) => setFormData({...formData, adminPassword: e.target.value})}
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
                         placeholder="Min. 6 caractères"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                        Confirmer le mot de passe <span className="text-rose-500">*</span>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-slate-600">
+                        Confirmation <span className="text-rose-500">*</span>
                       </label>
-                      <input 
-                        type="password" 
+                      <input
+                        type="password"
                         required
                         minLength={6}
                         value={formData.confirmPassword}
                         onChange={(e) => setFormData({...formData, confirmPassword: e.target.value})}
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-600 outline-none transition-all placeholder:text-slate-400"
                         placeholder="Répéter le mot de passe"
                       />
                     </div>
                   </div>
                 </div>
 
-                {/* Section 3: Template & Données Initiales */}
-                <div 
-                  className={`p-4 rounded-2xl border-2 transition-all cursor-pointer ${
-                    formData.injectDefaults 
-                      ? 'bg-indigo-50/70 border-indigo-200 shadow-sm' 
+                {/* Section 3: Template */}
+                <div
+                  className={`p-3 rounded-xl border transition-all cursor-pointer ${
+                    formData.injectDefaults
+                      ? 'bg-indigo-50/70 border-indigo-200'
                       : 'bg-white border-slate-200 hover:border-slate-300'
                   }`}
                   onClick={() => setFormData({...formData, injectDefaults: !formData.injectDefaults})}
                 >
-                  <div className="flex items-start gap-3.5">
-                    <div className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-all shrink-0 mt-0.5 ${
-                      formData.injectDefaults 
-                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-md shadow-indigo-200' 
+                  <div className="flex items-start gap-2.5">
+                    <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all shrink-0 mt-0.5 ${
+                      formData.injectDefaults
+                        ? 'bg-indigo-600 border-indigo-600 text-white'
                         : 'bg-white border-slate-300'
                     }`}>
-                      {formData.injectDefaults && <CheckCircle2 size={16} />}
+                      {formData.injectDefaults && <CheckCircle2 size={13} />}
                     </div>
-                    <div>
-                      <span className={`text-xs font-black block transition-colors ${formData.injectDefaults ? 'text-indigo-950' : 'text-slate-800'}`}>
-                        Injecter le template de données standards
+                    <div className="min-w-0">
+                      <span className={`text-xs font-bold block ${formData.injectDefaults ? 'text-indigo-950' : 'text-slate-800'}`}>
+                        Pré-remplir la structure standard
                       </span>
-                      <p className="text-[11px] text-slate-500 font-medium mt-1 leading-relaxed">
-                        {formData.schoolType === SchoolType.UNIVERSITY ? 'Pré-remplit les facultés, matières académiques universelles et la grille tarifaire standard.' :
-                         formData.schoolType === SchoolType.PROFESSIONAL ? 'Pré-remplit les filières techniques, ateliers professionnels et la grille tarifaire.' :
-                         'Pré-remplit les classes (de la Maternelle à la NS4), matières scolaires et la structure de frais.'}
+                      <p className="text-[11px] text-slate-500 leading-snug">
+                        {formData.schoolType === SchoolType.UNIVERSITY ? 'Facultés, matières académiques et grille tarifaire.' :
+                         formData.schoolType === SchoolType.PROFESSIONAL ? 'Filières techniques, ateliers et grille tarifaire.' :
+                         'Classes (Maternelle à NS4), matières et frais types.'}
                       </p>
                     </div>
                   </div>
@@ -6306,29 +6261,29 @@ const handleDeleteSchool = async () => {
             </div>
 
             {/* Pinned Footer Actions */}
-            <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
-              <button 
+            <div className="px-4 py-3 sm:px-5 bg-white border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
+              <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition-all"
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all cursor-pointer"
               >
                 Annuler
               </button>
-              <button 
+              <button
                 type="submit"
                 form="create-tenant-form"
                 disabled={isSubmitting}
-                className="px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-black text-xs rounded-xl transition-all shadow-lg shadow-indigo-200 active:scale-95 disabled:opacity-50 flex items-center gap-2"
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl transition-all shadow-xs active:scale-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
-                    <Loader2 size={16} className="animate-spin" />
-                    Création du tenant...
+                    <Loader2 size={14} className="animate-spin" />
+                    <span>Création...</span>
                   </>
                 ) : (
                   <>
-                    <Plus size={16} />
-                    Créer l'établissement
+                    <Plus size={14} />
+                    <span>Créer l&apos;établissement</span>
                   </>
                 )}
               </button>

@@ -276,37 +276,33 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
   const emailSentCount = requests.filter((r) => r.delivery?.emailSent).length;
 
   return (
-    <div className="space-y-6">
-      {/* Header + Sub-tabs */}
-      <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="text-xs font-bold uppercase tracking-wider text-indigo-600 flex items-center gap-1.5">
-              <Send size={13} />
-              <span>Accueil Commercial &amp; Réception Publique</span>
-            </div>
-            <h2 className="text-xl font-black text-slate-950 tracking-tight">
-              Demandes de Démonstration &amp; Routage Email / WhatsApp
+    <div className="space-y-3">
+      {/* Header + Sub-tabs - Compact */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-2xs space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-black text-slate-950 tracking-tight truncate">
+              Demandes de démonstration
             </h2>
-            <p className="text-xs text-slate-500">
-              Destination active des notifications : <strong className="text-slate-800">{routing.notificationEmail || routing.publicEmail}</strong> · WhatsApp : <strong className="text-slate-800">{routing.whatsappNumber}</strong>
+            <p className="text-[11px] sm:text-xs text-slate-500 truncate">
+              Notifications : <strong className="text-slate-700">{routing.notificationEmail || routing.publicEmail}</strong> · WhatsApp : <strong className="text-slate-700">{routing.whatsappNumber}</strong>
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
             <button
               type="button"
               onClick={() => setSubTab('inbox')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border whitespace-nowrap ${
                 subTab === 'inbox'
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              <Mail size={14} />
-              <span>Boîte de Réception ({requests.length})</span>
+              <Mail size={13} />
+              <span>Boîte ({requests.length})</span>
               {newCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-indigo-500 text-white text-[10px] font-black">
+                <span className="px-1.5 py-0.5 rounded bg-indigo-500 text-white text-[10px] font-black leading-none">
                   {newCount}
                 </span>
               )}
@@ -315,52 +311,52 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
             <button
               type="button"
               onClick={() => setSubTab('routing')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border whitespace-nowrap ${
                 subTab === 'routing'
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              <Server size={14} />
-              <span>Configurer Email / WhatsApp &amp; SMTP</span>
+              <Server size={13} />
+              <span>Routage &amp; SMTP</span>
             </button>
 
             <button
               type="button"
               onClick={fetchDemoState}
               disabled={loading}
-              className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer"
+              className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer shrink-0"
               title="Actualiser"
             >
-              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             </button>
           </div>
         </div>
 
-        {/* Résumé indicateurs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
-          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div className="text-[11px] font-bold text-slate-500 uppercase">Total Demandes</div>
-            <div className="text-xl font-black text-slate-950 font-mono tabular-nums mt-0.5">{requests.length}</div>
+        {/* Résumé indicateurs - Compact */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-2.5 border-t border-slate-100">
+          <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70">
+            <div className="text-[10px] font-bold text-slate-500 uppercase">Total</div>
+            <div className="text-lg font-black text-slate-950 tabular-nums leading-tight">{requests.length}</div>
           </div>
-          <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200/80">
-            <div className="text-[11px] font-bold text-indigo-700 uppercase">À Traiter (Nouvelles)</div>
-            <div className="text-xl font-black text-indigo-950 font-mono tabular-nums mt-0.5">{newCount}</div>
+          <div className="px-3 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/70">
+            <div className="text-[10px] font-bold text-indigo-700 uppercase">Nouvelles</div>
+            <div className="text-lg font-black text-indigo-950 tabular-nums leading-tight">{newCount}</div>
           </div>
-          <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/80">
-            <div className="text-[11px] font-bold text-emerald-700 uppercase">Démos Planifiées</div>
-            <div className="text-xl font-black text-emerald-950 font-mono tabular-nums mt-0.5">{scheduledCount}</div>
+          <div className="px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200/70">
+            <div className="text-[10px] font-bold text-emerald-700 uppercase">Planifiées</div>
+            <div className="text-lg font-black text-emerald-950 tabular-nums leading-tight">{scheduledCount}</div>
           </div>
-          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div className="text-[11px] font-bold text-slate-500 uppercase">Passerelle SMTP</div>
-            <div className="text-xs font-bold mt-1 flex items-center gap-1.5">
+          <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70">
+            <div className="text-[10px] font-bold text-slate-500 uppercase">Passerelle SMTP</div>
+            <div className="text-xs font-bold mt-0.5 flex items-center gap-1 truncate">
               {routing.smtpSource && routing.smtpSource !== 'none' ? (
-                <span className="text-emerald-700 flex items-center gap-1">
-                  <CheckCircle2 size={14} /> Active ({emailSentCount} envoyés)
+                <span className="text-emerald-700 flex items-center gap-1 truncate">
+                  <CheckCircle2 size={13} className="shrink-0" /> Active ({emailSentCount})
                 </span>
               ) : (
-                <span className="text-amber-700 flex items-center gap-1">
-                  <AlertCircle size={14} /> À configurer
+                <span className="text-amber-700 flex items-center gap-1 truncate">
+                  <AlertCircle size={13} className="shrink-0" /> À configurer
                 </span>
               )}
             </div>
@@ -369,27 +365,27 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
       </div>
 
       {subTab === 'inbox' ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {/* Barre de filtre */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-2.5 sm:p-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
             <div className="relative flex-1 max-w-md">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Rechercher école, contact, téléphone, référence..."
-                className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 outline-none focus:bg-white focus:border-indigo-600"
+                placeholder="Établissement, contact, téléphone, réf..."
+                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-900 outline-none focus:bg-white focus:border-indigo-600"
               />
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {(['ALL', 'NEW', 'CONTACTED', 'SCHEDULED', 'ARCHIVED'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap border transition-colors ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap border transition-colors ${
                     statusFilter === st
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -415,7 +411,7 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4">
+            <div className="grid grid-cols-1 gap-2.5">
               {filteredRequests.map((item) => {
                 const badge = STATUS_BADGES[item.status] || STATUS_BADGES.NEW;
                 const replyWaUrl = `https://wa.me/${formatWaPhone(item.phone)}?text=${encodeURIComponent(
@@ -430,7 +426,7 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
                 return (
                   <div
                     key={item.id}
-                    className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4"
+                    className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 shadow-2xs space-y-2.5"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div className="space-y-1">
@@ -474,7 +470,7 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs bg-slate-50 rounded-xl p-3.5 border border-slate-200/70">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs bg-slate-50 rounded-lg p-2.5 sm:p-3 border border-slate-200/70">
                       <div>
                         <div className="text-[10px] font-bold uppercase text-slate-400">Responsable</div>
                         <div className="font-bold text-slate-900 flex items-center gap-1.5 mt-0.5">
@@ -558,17 +554,17 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
           )}
         </div>
       ) : (
-        <form onSubmit={handleSaveRouting} className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form onSubmit={handleSaveRouting} className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Colonne 1 : Destinataires de Réception */}
-            <div className="space-y-4 p-5 rounded-2xl bg-slate-50 border border-slate-200/80">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200">
-                <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
-                  <Mail size={18} />
+            <div className="space-y-3 p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200">
+                <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                  <Mail size={16} />
                 </div>
-                <div>
-                  <h3 className="text-sm font-black text-slate-950">Canaux de Réception des Demandes</h3>
-                  <p className="text-[11px] text-slate-500">Définit où arrivent les emails et messages WhatsApp</p>
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-black text-slate-950 truncate">Canaux de réception</h3>
+                  <p className="text-[11px] text-slate-500 truncate">Emails &amp; WhatsApp des demandes</p>
                 </div>
               </div>
 
@@ -668,15 +664,15 @@ export const SuperAdminDemoInbox: React.FC<SuperAdminDemoInboxProps> = ({ onNewC
             </div>
 
             {/* Colonne 2 : Serveur SMTP Plateforme (Envoi automatique d'emails) */}
-            <div className="space-y-4 p-5 rounded-2xl bg-slate-50 border border-slate-200/80">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                    <Server size={18} />
+            <div className="space-y-3 p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                    <Server size={16} />
                   </div>
-                  <div>
-                    <h3 className="text-sm font-black text-slate-950">Passerelle SMTP Plateforme (Gmail / Domaine)</h3>
-                    <p className="text-[11px] text-slate-500">Permet l&apos;envoi automatique des emails depuis la page publique</p>
+                  <div className="min-w-0">
+                    <h3 className="text-xs sm:text-sm font-black text-slate-950 truncate">Passerelle SMTP</h3>
+                    <p className="text-[11px] text-slate-500 truncate">Envoi automatique des alertes email</p>
                   </div>
                 </div>
                 <button
