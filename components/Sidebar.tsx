@@ -587,13 +587,10 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Registre & Validations', path: '/economat/liste' }, true, History)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Registre Dépenses', path: '/economat/depenses' }, true, ArrowRight)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Gestion Payroll', path: '/economat/paie' }, true, Wallet)}
-                  {(isInventoryEnabled || isSuperAdmin) && renderNavLink({
+                  {isInventoryEnabled && renderNavLink({
                     name: 'Fournitures & Stocks',
                     path: '/economat/fournitures',
-                    tooltip: isInventoryEnabled
-                      ? 'Fournitures, livres, uniformes, accessoires & gestion des stocks'
-                      : 'Module désactivé dans Super Admin > Configuration > Modules (accès Super Admin conservé)',
-                    badge: !isInventoryEnabled && isSuperAdmin ? 'Off' : undefined
+                    tooltip: 'Fournitures, livres, uniformes, accessoires & gestion des stocks'
                   }, true, Package)}
                   {hasAccess(adminRoles) && renderNavLink({ name: 'Réévaluations', path: '/economat/derogations' }, true, RefreshCcw)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Diagnostic Barème & Devises', path: '/economat/diagnostic' }, true, Activity)}
@@ -636,7 +633,14 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
               {renderMenuHeader("config", "Configuration", Settings)}
               {openMenus.config && (
                 <div className="space-y-0.5 animate-in slide-in-from-top-2 duration-200 border-l-2 border-slate-200/80 ml-2.5 pl-1">
-                  {renderNavLink({ name: 'Identité Établissement', path: '/settings/ecole' }, true, School)}
+                  {renderNavLink({
+                    name: school?.school_type === 'UNIVERSITY'
+                      ? 'Identité Université'
+                      : school?.school_type === 'PROFESSIONAL'
+                      ? 'Identité Centre'
+                      : 'Identité Établissement',
+                    path: '/settings/ecole'
+                  }, true, School)}
                   {renderNavLink({ name: `${terminology.classes} & ${terminology.subjects}`, path: '/classes' }, true, BookOpen)}
                   {renderNavLink({ name: `Planification ${terminology.academicYear}`, path: '/economat/planification' }, true, CalendarCheck)}
                   {renderNavLink({ name: 'Utilisateurs', path: '/settings/utilisateurs' }, true, UserCog)}

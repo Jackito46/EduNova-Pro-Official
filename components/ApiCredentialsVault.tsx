@@ -521,387 +521,275 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
   const kobaraWebhookUrl = `${effectiveBaseUrl}/api/webhooks/kobara`;
 
   return (
-    <div className="space-y-3 animate-in slide-in-from-right duration-300">
-      {/* 1. BANNIÈRE COFFRE-FORT ÉPURÉE & COMPACTE */}
-      <div className="bg-slate-900 text-white rounded-xl p-3 sm:p-3.5 border border-slate-800 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+    <div className="space-y-2.5 animate-in slide-in-from-right duration-300">
+      {/* 1. BANNIÈRE COFFRE-FORT ÉPURÉE */}
+      <div className="bg-slate-900 text-white rounded-xl px-3 py-2.5 border border-slate-800 shadow-2xs flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0 shadow-2xs">
+          <div className="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0">
             <ShieldCheck size={16} />
           </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
-                Coffre-fort Paiement — Clés d'Établissement
-              </h3>
-              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                <Lock size={9} /> AES-256-GCM
-              </span>
-              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30 hidden sm:inline-flex items-center gap-1">
-                <Building size={9} /> Isolation École
-              </span>
-              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 hidden sm:inline-flex items-center gap-1">
-                <Database size={9} /> Supabase Vault
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 font-medium truncate">
-              Identifiants marchands Tranzak et Kobara spécifiques à l'établissement (priorité sur la plateforme globale)
-            </p>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h3 className="text-sm font-bold tracking-tight text-white truncate">
+              Coffre-fort Paiement
+            </h3>
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1 shrink-0">
+              <Lock size={9} /> AES-256
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-          <button
-            type="button"
-            onClick={loadVaultData}
-            disabled={loading}
-            className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 active:bg-white/25 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border border-white/10 disabled:opacity-50"
-            title="Actualiser les statuts du coffre-fort"
-          >
-            <RefreshCw size={12} className={loading ? 'animate-spin text-indigo-300' : 'text-slate-300'} />
-            <span>Actualiser</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={loadVaultData}
+          disabled={loading}
+          className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border border-white/10 disabled:opacity-50 shrink-0"
+          title="Actualiser les statuts du coffre-fort"
+        >
+          <RefreshCw size={12} className={loading ? 'animate-spin text-indigo-300' : 'text-slate-300'} />
+          <span className="hidden sm:inline">Actualiser</span>
+        </button>
       </div>
 
-      {/* ========================================================================= */}
-      {/* 1.5 AIGUILLEUR CENTRAL : PASSERELLE MOBILE MONEY ACTIVE (MASTER SWITCH) */}
-      {/* ========================================================================= */}
-      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-xl p-3 sm:p-3.5 text-white border border-indigo-500/30 shadow-md space-y-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-500 to-indigo-600 flex items-center justify-center shadow-md shadow-indigo-500/20 shrink-0">
-              <Sliders size={16} className="text-white" />
+      {/* 1.5 AIGUILLEUR CENTRAL : PASSERELLE ACTIVE */}
+      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-xl p-2.5 sm:p-3 text-white border border-indigo-500/30 shadow-sm space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-500 to-indigo-600 flex items-center justify-center shrink-0">
+              <Sliders size={14} className="text-white" />
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-xs sm:text-sm font-black text-white tracking-tight">
-                  Passerelle Active (Encaissements)
-                </h3>
-                <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 shadow-2xs ${
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <h3 className="text-xs sm:text-sm font-bold text-white tracking-tight">
+                Passerelle Active
+              </h3>
+              <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 ${
+                !isGatewaysEnabledForSchool
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : activeGateway === 'none'
+                  ? 'bg-slate-500/20 text-slate-300 border border-slate-500/40'
+                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+              }`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${
                   !isGatewaysEnabledForSchool
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    ? 'bg-amber-400'
                     : activeGateway === 'none'
-                    ? 'bg-slate-500/20 text-slate-300 border border-slate-500/40'
-                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                }`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${
-                    !isGatewaysEnabledForSchool
-                      ? 'bg-amber-400'
-                      : activeGateway === 'none'
-                      ? 'bg-slate-400'
-                      : 'bg-emerald-400 animate-pulse'
-                  }`}></span>
-                  <span>
-                    {!isGatewaysEnabledForSchool && 'Passerelles Désactivées (SaaS) • Mode Manuel'}
-                    {isGatewaysEnabledForSchool && activeGateway === 'none' && 'Mode Manuel Exclusif'}
-                    {isGatewaysEnabledForSchool && activeGateway === 'tranzak' && 'Tranzak Active'}
-                    {isGatewaysEnabledForSchool && activeGateway === 'kobara' && 'Kobara Active'}
-                    {isGatewaysEnabledForSchool && activeGateway === 'moncash' && 'MonCash Direct Active'}
-                  </span>
+                    ? 'bg-slate-400'
+                    : 'bg-emerald-400 animate-pulse'
+                }`}></span>
+                <span>
+                  {!isGatewaysEnabledForSchool && 'Désactivée (SaaS)'}
+                  {isGatewaysEnabledForSchool && activeGateway === 'none' && 'Mode Manuel'}
+                  {isGatewaysEnabledForSchool && activeGateway === 'tranzak' && 'Tranzak'}
+                  {isGatewaysEnabledForSchool && activeGateway === 'kobara' && 'Kobara'}
+                  {isGatewaysEnabledForSchool && activeGateway === 'moncash' && 'MonCash Direct'}
                 </span>
-              </div>
-              <p className="text-[11px] text-slate-300">
-                {!isGatewaysEnabledForSchool
-                  ? "Gouvernance SaaS : toutes les passerelles automatiques sont désactivées pour cette école."
-                  : "Sélectionnez le canal prioritaire pour les règlements parents (MonCash, NatCash ou Manuel)."}
-              </p>
+              </span>
             </div>
           </div>
 
           {isSwitchingGateway && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-bold animate-pulse self-start sm:self-auto">
-              <Loader2 size={12} className="animate-spin" />
-              <span>Bascule en cours...</span>
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[11px] font-bold">
+              <Loader2 size={11} className="animate-spin" />
+              <span>Bascule...</span>
             </div>
           )}
         </div>
 
         {isLocalDeploymentMode() && (
-          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-2 text-emerald-100 text-xs">
-            <Server size={15} className="text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-emerald-300">Mode Serveur Local / LAN : Passerelles en ligne suspendues</p>
-              <p className="text-[11px] text-emerald-100/85 mt-0.5">
-                Les passerelles Mobile Money en ligne (Tranzak, Kobara, MonCash, NatCash) et le Portefeuille en ligne sont automatiquement désactivés en fonctionnement local. Vos réglages Cloud restent conservés sans modification.
-              </p>
-            </div>
+          <div className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2 text-emerald-200 text-[11px]">
+            <Server size={13} className="text-emerald-400 shrink-0" />
+            <span>Mode Local/LAN : paiements en ligne suspendus, réglages Cloud conservés.</span>
           </div>
         )}
 
         {!isLocalDeploymentMode() && !isGatewaysEnabledForSchool && (
-          <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-start gap-2 text-amber-200 text-xs">
-            <Lock size={15} className="text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-amber-300">Gouvernance Super Admin : Passerelles API désactivées</p>
-              <p className="text-[11px] text-amber-200/80 mt-0.5">
-                Cet établissement est actuellement en <strong>Mode Manuel Exclusif</strong>. Tous les formulaires de paiement mobile en ligne renvoient vers le comptoir. Pour réautoriser les encaissements mobiles, réactivez les passerelles dans le panneau Super Admin.
-              </p>
-            </div>
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-amber-200 text-[11px]">
+            <Lock size={13} className="text-amber-400 shrink-0" />
+            <span>Passerelles suspendues au niveau SaaS — Mode Manuel actif.</span>
           </div>
         )}
 
-        {/* 4 CARTES DE BASCULE INTERACTIVES COMPACTES */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-2.5 sm:gap-3">
+        {/* 4 CARTES DE BASCULE COMPACTES */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-2">
           {/* OPTION 1 : TRANZAK */}
           <div
             onClick={() => handleSwitchActiveGateway('tranzak')}
-            className={`p-2.5 sm:p-3 rounded-xl border transition-all cursor-pointer relative flex flex-col justify-between ${
+            className={`p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-1 ${
               !isGatewaysEnabledForSchool
                 ? 'opacity-60 bg-white/5 border-white/10'
                 : activeGateway === 'tranzak'
-                ? 'bg-blue-950/80 border-blue-400 ring-2 ring-blue-500/40 shadow-md shadow-blue-500/20'
+                ? 'bg-blue-950/80 border-blue-400 ring-1 ring-blue-500/40'
                 : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
             }`}
           >
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
-                    isGatewaysEnabledForSchool && activeGateway === 'tranzak'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white/10 text-slate-300'
-                  }`}>
-                    <Layers size={13} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-xs sm:text-[13px] font-bold text-white flex items-center gap-1.5 flex-wrap">
-                      <span>Tranzak</span>
-                      <span className="text-[8.5px] px-1 py-0.2 rounded bg-blue-500/30 text-blue-200 font-black shrink-0">DIRECT</span>
-                    </h4>
-                  </div>
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+                  isGatewaysEnabledForSchool && activeGateway === 'tranzak'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-white/10 text-slate-300'
+                }`}>
+                  <Layers size={13} />
                 </div>
-
-                {!isGatewaysEnabledForSchool ? (
-                  <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-amber-500/30 text-amber-300 border border-amber-500/40 shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap">
-                    <Lock size={9} />
-                    <span>Suspendu</span>
-                  </span>
-                ) : activeGateway === 'tranzak' ? (
-                  <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-emerald-500 text-slate-950 shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap">
-                    <CheckCircle2 size={10} />
-                    <span>En Service</span>
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-bold text-blue-300 hover:text-white flex items-center gap-0.5 shrink-0 whitespace-nowrap">
-                    <span>Activer</span>
-                    <ArrowRight size={10} />
-                  </span>
-                )}
+                <span className="text-xs font-bold text-white truncate">Tranzak</span>
               </div>
 
-              <p className="text-[10.5px] text-slate-300 leading-snug">
-                Clé unique • MonCash &amp; NatCash directs • HMAC-SHA256
-              </p>
+              {!isGatewaysEnabledForSchool ? (
+                <Lock size={12} className="text-amber-300 shrink-0" />
+              ) : activeGateway === 'tranzak' ? (
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-500 text-slate-950 flex items-center gap-1 shrink-0 whitespace-nowrap">
+                  <CheckCircle2 size={10} />
+                  <span>Actif</span>
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-blue-300 flex items-center gap-0.5 shrink-0 whitespace-nowrap">
+                  <span>Activer</span>
+                  <ArrowRight size={10} />
+                </span>
+              )}
             </div>
-
-            <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px]">
-              <span className="text-slate-400">Canal :</span>
-              <span className="font-bold text-blue-300">MonCash + NatCash</span>
-            </div>
+            <p className="text-[10.5px] text-slate-300 truncate">MonCash &amp; NatCash · Clé unique</p>
           </div>
 
           {/* OPTION 2 : KOBARA */}
           <div
             onClick={() => handleSwitchActiveGateway('kobara')}
-            className={`p-2.5 sm:p-3 rounded-xl border transition-all cursor-pointer relative flex flex-col justify-between ${
+            className={`p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-1 ${
               !isGatewaysEnabledForSchool
                 ? 'opacity-60 bg-white/5 border-white/10'
                 : activeGateway === 'kobara'
-                ? 'bg-orange-950/80 border-orange-400 ring-2 ring-orange-500/40 shadow-md shadow-orange-500/20'
+                ? 'bg-orange-950/80 border-orange-400 ring-1 ring-orange-500/40'
                 : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
             }`}
           >
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
-                    isGatewaysEnabledForSchool && activeGateway === 'kobara'
-                      ? 'bg-orange-600 text-white shadow-xs'
-                      : 'bg-white/10 text-slate-300'
-                  }`}>
-                    <CreditCard size={13} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-xs sm:text-[13px] font-bold text-white flex items-center gap-1.5 flex-wrap">
-                      <span>Kobara</span>
-                      <span className="text-[8.5px] px-1 py-0.2 rounded bg-orange-500/30 text-orange-200 font-black shrink-0">AGRÉGATEUR</span>
-                    </h4>
-                  </div>
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+                  isGatewaysEnabledForSchool && activeGateway === 'kobara'
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-white/10 text-slate-300'
+                }`}>
+                  <CreditCard size={13} />
                 </div>
-
-                {!isGatewaysEnabledForSchool ? (
-                  <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-amber-500/30 text-amber-300 border border-amber-500/40 shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap">
-                    <Lock size={9} />
-                    <span>Suspendu</span>
-                  </span>
-                ) : activeGateway === 'kobara' ? (
-                  <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-emerald-500 text-slate-950 shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap">
-                    <CheckCircle2 size={10} />
-                    <span>En Service</span>
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-bold text-orange-300 hover:text-white flex items-center gap-0.5 shrink-0 whitespace-nowrap">
-                    <span>Activer</span>
-                    <ArrowRight size={10} />
-                  </span>
-                )}
+                <span className="text-xs font-bold text-white truncate">Kobara</span>
               </div>
 
-              <p className="text-[10.5px] text-slate-300 leading-snug">
-                Agrégateur national • Reversement automatique sur mobile
-              </p>
+              {!isGatewaysEnabledForSchool ? (
+                <Lock size={12} className="text-amber-300 shrink-0" />
+              ) : activeGateway === 'kobara' ? (
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-500 text-slate-950 flex items-center gap-1 shrink-0 whitespace-nowrap">
+                  <CheckCircle2 size={10} />
+                  <span>Actif</span>
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-orange-300 flex items-center gap-0.5 shrink-0 whitespace-nowrap">
+                  <span>Activer</span>
+                  <ArrowRight size={10} />
+                </span>
+              )}
             </div>
-
-            <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px]">
-              <span className="text-slate-400">Canal :</span>
-              <span className="font-bold text-orange-300">Numéros Téléphone Auto</span>
-            </div>
+            <p className="text-[10.5px] text-slate-300 truncate">Agrégateur national mobile</p>
           </div>
 
           {/* OPTION 3 : MONCASH DIRECT DIGICEL */}
           <div
             onClick={() => handleSwitchActiveGateway('moncash')}
-            className={`p-2.5 sm:p-3 rounded-xl border transition-all cursor-pointer relative flex flex-col justify-between ${
+            className={`p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-1 ${
               !isGatewaysEnabledForSchool
                 ? 'opacity-60 bg-white/5 border-white/10'
                 : activeGateway === 'moncash'
-                ? 'bg-red-950/80 border-red-400 ring-2 ring-red-500/40 shadow-md shadow-red-500/20'
+                ? 'bg-red-950/80 border-red-400 ring-1 ring-red-500/40'
                 : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
             }`}
           >
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
-                    isGatewaysEnabledForSchool && activeGateway === 'moncash'
-                      ? 'bg-red-600 text-white shadow-xs'
-                      : 'bg-white/10 text-slate-300'
-                  }`}>
-                    <Smartphone size={13} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-xs sm:text-[13px] font-bold text-white flex items-center gap-1.5 flex-wrap">
-                      <span>MonCash Direct</span>
-                      <span className="text-[8.5px] px-1 py-0.2 rounded bg-red-500/30 text-red-200 font-black shrink-0">DIGICEL</span>
-                    </h4>
-                  </div>
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+                  isGatewaysEnabledForSchool && activeGateway === 'moncash'
+                    ? 'bg-red-600 text-white'
+                    : 'bg-white/10 text-slate-300'
+                }`}>
+                  <Smartphone size={13} />
                 </div>
-
-                {!isGatewaysEnabledForSchool ? (
-                  <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-amber-500/30 text-amber-300 border border-amber-500/40 shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap">
-                    <Lock size={9} />
-                    <span>Suspendu</span>
-                  </span>
-                ) : activeGateway === 'moncash' ? (
-                  <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-emerald-500 text-slate-950 shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap">
-                    <CheckCircle2 size={10} />
-                    <span>En Service</span>
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-bold text-red-300 hover:text-white flex items-center gap-0.5 shrink-0 whitespace-nowrap">
-                    <span>Activer</span>
-                    <ArrowRight size={10} />
-                  </span>
-                )}
+                <span className="text-xs font-bold text-white truncate">MonCash Direct</span>
               </div>
 
-              <p className="text-[10.5px] text-slate-300 leading-snug">
-                Plateforme officielle Digicel • Client ID &amp; Business Key
-              </p>
+              {!isGatewaysEnabledForSchool ? (
+                <Lock size={12} className="text-amber-300 shrink-0" />
+              ) : activeGateway === 'moncash' ? (
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-500 text-slate-950 flex items-center gap-1 shrink-0 whitespace-nowrap">
+                  <CheckCircle2 size={10} />
+                  <span>Actif</span>
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-red-300 flex items-center gap-0.5 shrink-0 whitespace-nowrap">
+                  <span>Activer</span>
+                  <ArrowRight size={10} />
+                </span>
+              )}
             </div>
-
-            <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px]">
-              <span className="text-slate-400">Canal :</span>
-              <span className="font-bold text-red-300">MonCash Unique</span>
-            </div>
+            <p className="text-[10.5px] text-slate-300 truncate">API officielle Digicel</p>
           </div>
 
           {/* OPTION 4 : MODE MANUEL EXCLUSIF */}
           <div
             onClick={() => handleSwitchActiveGateway('none')}
-            className={`p-2.5 sm:p-3 rounded-xl border transition-all cursor-pointer relative flex flex-col justify-between ${
+            className={`p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-1 ${
               !isGatewaysEnabledForSchool || activeGateway === 'none'
-                ? 'bg-amber-950/40 border-amber-500/50 ring-2 ring-amber-500/40 shadow-md shadow-amber-500/10'
+                ? 'bg-amber-950/40 border-amber-500/50 ring-1 ring-amber-500/40'
                 : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
             }`}
           >
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
-                    !isGatewaysEnabledForSchool || activeGateway === 'none'
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'bg-white/10 text-slate-300'
-                  }`}>
-                    <Coins size={13} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-xs sm:text-[13px] font-bold text-white flex items-center gap-1.5 flex-wrap">
-                      <span>Mode Manuel</span>
-                      <span className="text-[8.5px] px-1 py-0.2 rounded bg-amber-500/30 text-amber-200 font-black shrink-0">COMPTOIR</span>
-                    </h4>
-                  </div>
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+                  !isGatewaysEnabledForSchool || activeGateway === 'none'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-white/10 text-slate-300'
+                }`}>
+                  <Coins size={13} />
                 </div>
-
-                {!isGatewaysEnabledForSchool || activeGateway === 'none' ? (
-                  <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-amber-400 text-slate-950 shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap">
-                    <CheckCircle2 size={10} />
-                    <span>En Service</span>
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-bold text-amber-300 hover:text-white flex items-center gap-0.5 shrink-0 whitespace-nowrap">
-                    <span>Activer</span>
-                    <ArrowRight size={10} />
-                  </span>
-                )}
+                <span className="text-xs font-bold text-white truncate">Mode Manuel</span>
               </div>
 
-              <p className="text-[10.5px] text-slate-300 leading-snug">
-                Encaissements physiques exclusifs • Espèces, Chèques, Virements bancaires
-              </p>
+              {!isGatewaysEnabledForSchool || activeGateway === 'none' ? (
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-amber-400 text-slate-950 flex items-center gap-1 shrink-0 whitespace-nowrap">
+                  <CheckCircle2 size={10} />
+                  <span>Actif</span>
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-amber-300 flex items-center gap-0.5 shrink-0 whitespace-nowrap">
+                  <span>Activer</span>
+                  <ArrowRight size={10} />
+                </span>
+              )}
             </div>
-
-            <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px]">
-              <span className="text-slate-400">Canal :</span>
-              <span className="font-bold text-amber-300">Comptoir &amp; Caisse</span>
-            </div>
+            <p className="text-[10.5px] text-slate-300 truncate">Espèces, chèques &amp; virements</p>
           </div>
         </div>
       </div>
 
-      {/* 2. SÉLECTEUR D'ONGLETS COMPACT AVEC INDICATEUR D'ÉTAT */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar border-b border-slate-200">
+      {/* 2. SÉLECTEUR D'ONGLETS COMPACT */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-b border-slate-200">
         <button
           type="button"
           onClick={() => setActiveTab('tranzak')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
             activeTab === 'tranzak'
               ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-2xs'
               : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
           }`}
         >
           <Layers size={13} />
-          <span>Tranzak (MonCash & NatCash)</span>
-          {isGatewaysEnabledForSchool && activeGateway === 'tranzak' ? (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-400 text-slate-950 font-black uppercase flex items-center gap-0.5">
-              <span className="w-1 h-1 rounded-full bg-slate-950"></span>
-              <span>Actif</span>
-            </span>
-          ) : !isGatewaysEnabledForSchool ? (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-700 font-bold uppercase">
-              Inactif
-            </span>
-          ) : (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-blue-500/20 text-blue-700 font-bold uppercase">
-              Direct
-            </span>
+          <span>Tranzak</span>
+          {isGatewaysEnabledForSchool && activeGateway === 'tranzak' && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Passerelle active"></span>
           )}
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('kobara')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
             activeTab === 'kobara'
               ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-2xs'
               : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
@@ -909,29 +797,15 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
         >
           <CreditCard size={13} />
           <span>Kobara</span>
-          {isGatewaysEnabledForSchool && activeGateway === 'kobara' ? (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-400 text-slate-950 font-black uppercase flex items-center gap-0.5">
-              <span className="w-1 h-1 rounded-full bg-slate-950"></span>
-              <span>Actif</span>
-            </span>
-          ) : !isGatewaysEnabledForSchool ? (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-700 font-bold uppercase">
-              Inactif
-            </span>
-          ) : (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-orange-100 text-orange-800 font-bold uppercase">
-              Agrégateur
-            </span>
-          )}
-          {vaultData.kobara.validation_status === 'VALID' && (
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="API Kobara validée"></span>
+          {((isGatewaysEnabledForSchool && activeGateway === 'kobara') || vaultData.kobara.validation_status === 'VALID') && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Actif / Validé"></span>
           )}
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('moncash')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
             activeTab === 'moncash'
               ? 'bg-red-600 text-white shadow-2xs'
               : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
@@ -939,25 +813,15 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
         >
           <Smartphone size={13} />
           <span>MonCash</span>
-          {isGatewaysEnabledForSchool && activeGateway === 'moncash' ? (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-400 text-slate-950 font-black uppercase flex items-center gap-0.5">
-              <span className="w-1 h-1 rounded-full bg-slate-950"></span>
-              <span>Actif</span>
-            </span>
-          ) : !isGatewaysEnabledForSchool ? (
-            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-700 font-bold uppercase">
-              Inactif
-            </span>
-          ) : null}
-          {vaultData.moncash.validation_status === 'VALID' && (
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="API MonCash validée"></span>
+          {((isGatewaysEnabledForSchool && activeGateway === 'moncash') || vaultData.moncash.validation_status === 'VALID') && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Actif / Validé"></span>
           )}
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('natcash')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
             activeTab === 'natcash'
               ? 'bg-amber-600 text-white shadow-2xs'
               : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
@@ -970,14 +834,14 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('audit')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
             activeTab === 'audit'
               ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-2xs'
               : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
           }`}
         >
           <Activity size={13} />
-          <span>Audit &amp; Diagnostic API</span>
+          <span>Audit API</span>
         </button>
       </div>
 
@@ -1068,7 +932,7 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
                   </div>
                   <p className="text-[11px] text-slate-600 mt-0.5">
                     {!isGatewaysEnabledForSchool
-                      ? "Passerelles API désactivées par le Super Admin pour cette école. Mode manuel actif."
+                      ? "Passerelles API désactivées pour cet établissement. Mode manuel actif."
                       : activeGateway === 'kobara'
                       ? "Kobara traite actuellement les encaissements mobiles et reverse les montants sur vos numéros."
                       : "Tranzak ou MonCash Direct est actuellement la passerelle sélectionnée pour les encaissements."}
@@ -1100,13 +964,13 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
               )}
             </div>
 
-            {/* NOTICE ISOLATION KOBARA POUR L'ÉCOLE */}
+            {/* NOTICE ISOLATION KOBARA */}
             <div className="p-2.5 rounded-lg bg-blue-50/80 border border-blue-200/90 text-xs flex items-start gap-2.5 text-blue-900">
               <ShieldCheck size={16} className="text-blue-600 shrink-0 mt-0.5" />
               <div className="min-w-0">
-                <span className="font-bold text-blue-950">Configuration Dédiée à l'Établissement ({school?.name || 'Votre École'})</span>
+                <span className="font-bold text-blue-950">Configuration dédiée ({school?.name || 'Établissement'})</span>
                 <p className="text-[11px] text-blue-800/90 leading-relaxed mt-0.5">
-                  Les clés et numéros de reversement saisis ci-dessous sont rattachés spécifiquement à votre établissement. Ils ont priorité absolue sur la configuration globale de la plateforme EduNova et dirigent les fonds directement vers vos portefeuilles marchands.
+                  Les clés et numéros saisis ci-dessous sont isolés pour votre institution et dirigent les fonds directement vers vos portefeuilles marchands.
                 </p>
               </div>
             </div>
@@ -1553,7 +1417,7 @@ export const ApiCredentialsVault: React.FC<ApiCredentialsVaultProps> = ({
                         kobara: { ...prev.kobara, receiver_name: val }
                       }));
                     }}
-                    placeholder="Ex: Direction Établissement Scolaire"
+                    placeholder={`Ex: Direction ${school?.name || "de l'établissement"}`}
                     className="w-full px-3 py-1.5 sm:py-2 bg-white border border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 rounded-lg text-xs font-semibold text-slate-900 outline-none transition-all shadow-2xs"
                   />
                 </div>

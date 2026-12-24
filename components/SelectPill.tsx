@@ -447,8 +447,10 @@ export const SelectPill: React.FC<SelectPillProps> = ({
     </div>
   );
 
+  const hasCustomWidth = /(?:^|\s)(?:[a-z0-9-]+:)?w-(?:\[[^\]]+\]|[^\s]+)/.test(className);
+
   return (
-    <div className={`relative inline-block ${variant === 'field' ? 'w-full' : ''} ${className}`} ref={containerRef}>
+    <div className={`relative inline-block ${variant === 'field' && !hasCustomWidth ? 'w-full' : ''} ${className}`} ref={containerRef}>
       <button
         type="button"
         title={title}

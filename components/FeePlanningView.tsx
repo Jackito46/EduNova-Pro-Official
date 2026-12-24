@@ -1121,6 +1121,38 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
     return name.trim();
   };
 
+  const fmtMoney = (amount: number) => {
+    const rounded = Math.round((Number(amount) || 0) * 100) / 100;
+    const [intPart, decPart] = rounded.toString().split('.');
+    const spaced = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    return decPart ? `${spaced},${decPart}` : spaced;
+  };
+
+  const getCycleRank = (label: string) => {
+    const norm = label.toLowerCase();
+    if (norm.includes('maternelle')) return 1;
+    if (norm.includes('fondamentale') || norm.includes('primaire')) return 2;
+    if (norm.includes('secondaire')) return 3;
+    if (norm.includes('certificat')) return 1;
+    if (norm.includes('diplôme') || norm.includes('diplome')) return 2;
+    if (norm.includes('licence')) return 3;
+    if (norm.includes('master')) return 4;
+    return 99;
+  };
+
+  const getClassNaturalRank = (name: string) => {
+    const norm = name.toLowerCase();
+    if (norm.includes('petite section')) return 1;
+    if (norm.includes('moyenne section')) return 2;
+    if (norm.includes('grande section')) return 3;
+    if (norm.includes('ns1') || norm.includes('ns 1') || norm.includes('seconde')) return 10;
+    if (norm.includes('ns2') || norm.includes('ns 2') || norm.includes('rhéto') || norm.includes('rheto') || norm.includes('première')) return 11;
+    if (norm.includes('ns3') || norm.includes('ns 3')) return 12;
+    if (norm.includes('ns4') || norm.includes('ns 4') || norm.includes('philo') || norm.includes('terminale')) return 13;
+    const numMatch = norm.match(/(\d+)/);
+    return numMatch ? parseInt(numMatch[1], 10) : 50;
+  };
+
   const groupedPlans = useMemo(() => {
     const groups: Record<string, typeof filteredPlans> = {};
     const isHigherEd = school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL';
@@ -1133,9 +1165,22 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
        groups[groupKey].push(plan);
     });
     
-    // Sort groups alphabetically
+    // Sort groups logically by cycle order, then alphabetically
     return Object.fromEntries(
-      Object.entries(groups).sort(([a], [b]) => a.localeCompare(b))
+      Object.entries(groups)
+        .sort(([a], [b]) => {
+          const rankDiff = getCycleRank(a) - getCycleRank(b);
+          return rankDiff !== 0 ? rankDiff : a.localeCompare(b, 'fr', { numeric: true, sensitivity: 'base' });
+        })
+        .map(([key, items]) => [
+          key,
+          [...items].sort((a, b) => {
+            const nameA = a.class?.name || '';
+            const nameB = b.class?.name || '';
+            const rankDiff = getClassNaturalRank(nameA) - getClassNaturalRank(nameB);
+            return rankDiff !== 0 ? rankDiff : nameA.localeCompare(nameB, 'fr', { numeric: true, sensitivity: 'base' });
+          })
+        ])
     );
   }, [filteredPlans, school]);
 
@@ -1334,27 +1379,36 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5 animate-in fade-in duration-500 pb-16">
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 bg-white p-3.5 sm:p-5 rounded-2xl shadow-xs border border-slate-200/90 relative">
-        <div className="flex items-center gap-3">
+    <div className="max-w-6xl mx-auto space-y-3 sm:space-y-4 animate-in fade-in duration-300 pb-20 sm:pb-12">
+      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-3 sm:p-4 rounded-2xl shadow-xs border border-slate-200/90 relative">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button 
             onClick={() => window.history.back()}
-            className="p-2 sm:p-2.5 hover:bg-slate-100 transition-all text-slate-500 hover:text-slate-800 rounded-xl border border-slate-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+            className="h-9 px-2.5 hover:bg-slate-100 transition-all text-slate-500 hover:text-slate-800 rounded-xl border border-slate-200 flex items-center gap-1.5 cursor-pointer shrink-0"
             title="Retour"
           >
-            <ArrowLeft size={18} />
-            <span className="text-xs font-bold sm:inline-block hidden">Retour</span>
+            <ArrowLeft size={16} />
+            <span className="text-xs font-semibold hidden sm:inline">Retour</span>
           </button>
-          <div>
-            <div className="flex items-center gap-1.5 text-blue-600 font-bold text-xs">
-              <Settings2 size={14} /> Configuration Économat
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-blue-600 font-semibold text-[11px] leading-none mb-0.5">
+              <Settings2 size={12} />
+              <span>
+                {school?.school_type === 'UNIVERSITY'
+                  ? 'Économat Universitaire'
+                  : school?.school_type === 'PROFESSIONAL'
+                  ? 'Gestion Financière'
+                  : 'Économat'}
+              </span>
             </div>
-            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-serif">Plan Tarifaire</h2>
-            <p className="text-slate-500 text-xs mt-0.5">Grille officielle des tarifs d'admission et {terminology.tuition.toLowerCase()}</p>
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">Plan Tarifaire</h2>
+            <p className="text-slate-500 text-[11px] sm:text-xs truncate">
+              Admission et {terminology.tuition.toLowerCase()} par {terminology.class.toLowerCase()}
+            </p>
           </div>
         </div>
         
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5 w-full md:w-auto flex-wrap">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
           {/* SÉLECTEUR D'ANNÉE ACADÉMIQUE */}
           <AcademicSessionPill
             academicYears={academicYears}
@@ -1481,31 +1535,24 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
       </header>
 
       {!isSiegeActive && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3.5 rounded-2xl text-xs flex gap-3 animate-in slide-in-from-top-2 duration-200">
-          <AlertCircle className="shrink-0 text-amber-600 mt-0.5" size={16} />
-          <div>
-            <div className="font-bold text-amber-950 text-sm">Mode Annexe Active - Traçabilité Tarifs unifiée</div>
-            <p className="mt-0.5 text-amber-805 leading-relaxed">
-              Toute modification locale apportée à la grille de tarification (frais de scolarité, inscription ou frais divers) par rapport aux valeurs de référence du Siège Social sera <strong className="font-bold underline text-amber-900">surveillée et journalisée de manière indélébile</strong>. Les dérogations de tarifs feront l'objet d'alertes automatiques remontées au Siège Social.
-            </p>
-          </div>
+        <div className="bg-amber-50/90 border border-amber-200/80 text-amber-900 px-3 sm:px-4 py-2 rounded-xl text-xs flex items-center gap-2.5 animate-in slide-in-from-top-1 duration-200">
+          <AlertCircle className="shrink-0 text-amber-600" size={15} />
+          <p className="leading-snug">
+            <span className="font-bold text-amber-950">Mode Annexe :</span> toute modification locale par rapport au Siège est journalisée automatiquement.
+          </p>
         </div>
       )}
 
-      <div className="bg-white p-2 sm:p-2.5 rounded-2xl shadow-xs border border-slate-200/90 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
-        <div className="flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/60 overflow-x-auto custom-scrollbar gap-1 flex-1">
-          {(school?.school_type === 'UNIVERSITY' 
-            ? ['Tous', 'Diplôme', 'Licence'] 
-            : school?.school_type === 'PROFESSIONAL' 
-            ? ['Tous', 'Certificat', 'Diplôme'] 
-            : ['Tous', 'Maternelle', 'Fondamentale', 'Secondaire']).map((cycle) => (
+      <div className="bg-white p-2 rounded-2xl shadow-xs border border-slate-200/90 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
+        <div className="flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/60 overflow-x-auto no-scrollbar gap-1 flex-1">
+          {availableCycles.map((cycle) => (
             <button
               key={cycle}
               onClick={() => setActiveCycle(cycle)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer flex-1 text-center ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer flex-1 text-center ${
                 activeCycle === cycle
                   ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
               }`}
             >
               {cycle}
@@ -1514,18 +1561,17 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Badge sobre et compact du nombre de grilles tarifaires actives */}
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100/90 px-3 py-1.5 rounded-xl border border-slate-200 shrink-0">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-100/90 px-2.5 py-1.5 rounded-xl border border-slate-200 shrink-0 whitespace-nowrap">
             <Layers size={13} className="text-blue-600" />
-            <span>{plans.length} grille{plans.length > 1 ? 's' : ''} configurée{plans.length > 1 ? 's' : ''}</span>
+            <span>{plans.length} grille{plans.length > 1 ? 's' : ''}</span>
           </div>
 
-          <div className="flex items-center bg-slate-50 hover:bg-slate-100/70 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-500 px-3 py-1.5 rounded-xl border border-slate-200 transition-all relative flex-1 md:w-64">
-            <Search size={15} className="text-slate-400 shrink-0 mr-2" />
+          <div className="flex items-center bg-slate-50 hover:bg-slate-100/70 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-500 px-3 py-1.5 rounded-xl border border-slate-200 transition-all relative flex-1 md:w-56">
+            <Search size={14} className="text-slate-400 shrink-0 mr-2" />
             <input 
               type="text" 
-              placeholder="Rechercher une classe..." 
-              className="w-full bg-transparent text-xs font-bold text-slate-900 placeholder:text-slate-500 outline-none"
+              placeholder={`Filtrer les ${terminology.classes.toLowerCase()}...`} 
+              className="w-full bg-transparent text-xs font-medium text-slate-900 placeholder:text-slate-400 outline-none"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -1596,122 +1642,276 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div>
             {(() => {
               const hasAnyMiscFeeInPlans = plans.some(p => (Number(p.misc_fee_usd || 0) > 0 || Number(p.misc_fee_htg || 0) > 0 || Boolean(p.is_misc_mandatory)));
               const totalCols = (user.role !== UserRole.SECRETARY ? (hasAnyMiscFeeInPlans ? 6 : 5) : (hasAnyMiscFeeInPlans ? 5 : 4));
+              const isHigherEd = school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL';
+              const inscriptionLabel = isHigherEd ? 'Admission' : 'Inscription';
+              const reenrollmentLabel = 'Réinscription';
+              const openEditPlan = (plan: FeePlan) => {
+                setFormData({
+                  id: plan.id,
+                  class_id: plan.class_id,
+                  inscription_fee: plan.inscription_fee.toString(),
+                  inscription_fee_usd: (plan.inscription_fee_usd || 0).toString(),
+                  inscription_currency: (plan.inscription_fee_usd || 0) > 0 ? 'USD' : 'HTG',
+                  reenrollment_fee: (plan.reenrollment_fee || 0).toString(),
+                  reenrollment_fee_usd: (plan.reenrollment_fee_usd || 0).toString(),
+                  reenrollment_currency: (plan.reenrollment_fee_usd || 0) > 0 ? 'USD' : 'HTG',
+                  tuition_fee: plan.tuition_fee.toString(),
+                  tuition_fee_usd: (plan.tuition_fee_usd || 0).toString(),
+                  tuition_currency: (plan.tuition_fee_usd || 0) > 0 ? 'USD' : 'HTG',
+                  misc_fee_usd: (plan.misc_fee_usd || 0).toString(),
+                  misc_fee_htg: (plan.misc_fee_htg || 0).toString(),
+                  misc_currency: (plan.misc_fee_htg || 0) > 0 ? 'HTG' : 'USD',
+                  is_misc_mandatory: plan.is_misc_mandatory || false,
+                  payment_structure: plan.payment_structure || []
+                });
+                setShowForm(true);
+              };
 
               return (
                 <>
-                {!loading && plans.length > 0 && !hasAnyMiscFeeInPlans && (
-                  <div className="px-4 sm:px-6 py-2.5 bg-emerald-50/70 border-b border-emerald-100 flex items-center gap-2 text-xs font-semibold text-emerald-800">
-                    <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
-                    <span>
-                      Aucun frais divers configuré sur les {plans.length} classe{plans.length > 1 ? 's' : ''} de la session {currentYearObj?.label || ''}.
-                    </span>
-                  </div>
-                )}
-                <table className="w-full text-left">
-                  <thead>
-                      <tr className="bg-gray-50 text-gray-600 text-sm font-semibold border-b border-gray-200">
-                        <th className="px-6 py-4">{terminology.class} / Niveau</th>
-                        <th className="px-6 py-4 text-center">{school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL' ? 'Admission / Inscription' : 'Inscription (Nouveau)'}</th>
-                        <th className="px-6 py-4 text-center">{school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL' ? 'Réinscription' : 'Réinscription (Ancien)'}</th>
-                        <th className="px-6 py-4 text-center">{terminology.tuition}</th>
-                        {hasAnyMiscFeeInPlans && <th className="px-6 py-4 text-center">Frais Divers (USD/HTG)</th>}
-                        {user.role !== UserRole.SECRETARY && <th className="px-6 py-4 text-center">Actions</th>}
-                      </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-50">
+                  {!loading && plans.length > 0 && !hasAnyMiscFeeInPlans && (
+                    <div className="px-3.5 sm:px-4 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center gap-2 text-[11px] sm:text-xs font-medium text-emerald-800">
+                      <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+                      <span>
+                        Aucun frais divers sur {plans.length > 1 ? `les ${plans.length} ${terminology.classes.toLowerCase()}` : `la ${terminology.class.toLowerCase()}`}{currentYearObj?.label ? ` · ${currentYearObj.label}` : ''}.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Vue Mobile compacte en cartes (< md) */}
+                  <div className="md:hidden">
                     {loading ? (
-                      <tr>
-                        <td colSpan={totalCols} className="py-8">
-                          <FluidLoadingState 
-                            message="Chargement des plans de facturation..." 
-                            subtext="Synchronisation des tarifs réels..." 
-                          />
-                          <SkeletonTable rows={6} />
-                        </td>
-                      </tr>
+                      <div className="p-4">
+                        <FluidLoadingState 
+                          message="Chargement des tarifs..." 
+                          subtext="Synchronisation en cours..." 
+                        />
+                        <SkeletonTable rows={4} />
+                      </div>
                     ) : Object.keys(groupedPlans).length === 0 ? (
-                      <tr>
-                        <td colSpan={totalCols} className="py-12 text-center text-gray-500 font-medium italic">
-                          Aucun plan de facturation trouvé pour ces critères.
-                        </td>
-                      </tr>
-                    ) : Object.entries(groupedPlans).map(([level, classPlans]) => (
-                      <React.Fragment key={level}>
-                        <tr className="bg-slate-50 border-y border-slate-200">
-                          <td colSpan={totalCols} className="px-6 py-3">
-                            <span className="text-xs font-black text-slate-500 uppercase tracking-widest">{level}</span>
-                          </td>
-                        </tr>
-                        {classPlans.map((plan) => (
-                          <tr key={plan.id} className="group hover:bg-blue-50/30 transition-colors bg-white">
-                            <td className="px-6 py-4">
-                              <div className="flex flex-col gap-0.5">
-                                <p className="font-semibold text-gray-900 text-sm">{plan.class?.name}</p>
-                                <div className="flex flex-wrap items-center gap-1">
-                                  {(school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL') && (
-                                    <span className="text-xs font-medium text-blue-600 bg-blue-50/50 px-1 py-0.2 rounded">{plan.class?.level}</span>
+                      <p className="py-10 text-center text-slate-500 text-xs">
+                        Aucun tarif trouvé pour ces critères.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {Object.entries(groupedPlans).map(([level, classPlans]) => (
+                          <div key={level}>
+                            <div className="px-3.5 py-1.5 bg-slate-50/90 border-y border-slate-100 flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{level}</span>
+                              <span className="text-[10px] font-semibold text-slate-400">{classPlans.length}</span>
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {classPlans.map((plan) => (
+                                <div key={plan.id} className="p-3 bg-white hover:bg-slate-50/60 transition-colors space-y-2">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-slate-900 text-sm truncate">{plan.class?.name}</p>
+                                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                        {isHigherEd && plan.class?.level && (
+                                          <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">{plan.class.level}</span>
+                                        )}
+                                        {school?.has_multi_campus && !currentCampusId && plan.class?.campus_id && (
+                                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600">
+                                            📍 {campuses.find(c => c.id === plan.class?.campus_id)?.name || 'Annexe'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {user.role !== UserRole.SECRETARY && (
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        <button onClick={() => setShowHistoryForPlan({ id: plan.id, className: plan.class?.name || 'Inconnue' })} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer" title="Historique">
+                                          <History size={15} />
+                                        </button>
+                                        <button onClick={() => openEditPlan(plan)} className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer" title="Modifier">
+                                          <Edit3 size={15} />
+                                        </button>
+                                        <button onClick={() => setDeleteId(plan.id)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer" title="Supprimer">
+                                          <Trash2 size={15} />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="grid grid-cols-3 gap-1.5">
+                                    <div className="bg-slate-50 rounded-lg px-2 py-1.5 border border-slate-100">
+                                      <span className="block text-[9.5px] font-medium text-slate-500 truncate">{inscriptionLabel}</span>
+                                      <span className="block text-xs font-bold text-slate-900 tabular-nums">
+                                        {plan.inscription_fee > 0 ? `${fmtMoney(plan.inscription_fee)} G` : (plan.inscription_fee_usd ? `$${fmtMoney(plan.inscription_fee_usd)}` : '0 G')}
+                                      </span>
+                                      {plan.inscription_fee > 0 && (plan.inscription_fee_usd || 0) > 0 && (
+                                        <span className="block text-[10px] font-semibold text-blue-600 tabular-nums">${fmtMoney(plan.inscription_fee_usd || 0)}</span>
+                                      )}
+                                    </div>
+                                    <div className="bg-slate-50 rounded-lg px-2 py-1.5 border border-slate-100">
+                                      <span className="block text-[9.5px] font-medium text-slate-500 truncate">{reenrollmentLabel}</span>
+                                      {(plan.reenrollment_fee === 0 && (plan.reenrollment_fee_usd || 0) === 0) ? (
+                                        <span className="block text-xs font-bold text-emerald-700">Gratuit</span>
+                                      ) : (
+                                        <>
+                                          {plan.reenrollment_fee > 0 && (
+                                            <span className="block text-xs font-bold text-indigo-600 tabular-nums">{fmtMoney(plan.reenrollment_fee)} G</span>
+                                          )}
+                                          {(plan.reenrollment_fee_usd || 0) > 0 && (
+                                            <span className="block text-[10px] font-semibold text-blue-600 tabular-nums">${fmtMoney(plan.reenrollment_fee_usd || 0)}</span>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                    <div className="bg-blue-50/50 rounded-lg px-2 py-1.5 border border-blue-100/70">
+                                      <span className="block text-[9.5px] font-medium text-blue-700 truncate">{terminology.tuition}</span>
+                                      <span className="block text-xs font-bold text-slate-900 tabular-nums">
+                                        {plan.tuition_fee > 0 ? `${fmtMoney(plan.tuition_fee)} G` : (plan.tuition_fee_usd ? `$${fmtMoney(plan.tuition_fee_usd)}` : '0 G')}
+                                      </span>
+                                      {plan.tuition_fee > 0 && (plan.tuition_fee_usd || 0) > 0 && (
+                                        <span className="block text-[10px] font-semibold text-blue-600 tabular-nums">${fmtMoney(plan.tuition_fee_usd || 0)}</span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {hasAnyMiscFeeInPlans && (plan.misc_fee_usd > 0 || plan.misc_fee_htg > 0 || plan.is_misc_mandatory) && (
+                                    <div className="flex items-center justify-between text-[11px] bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-100">
+                                      <span className="text-slate-500 font-medium">Frais divers</span>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="font-semibold text-slate-900 tabular-nums">
+                                          {plan.misc_fee_usd > 0 ? `$${fmtMoney(plan.misc_fee_usd)}` : ''}
+                                          {plan.misc_fee_usd > 0 && plan.misc_fee_htg > 0 ? ' / ' : ''}
+                                          {plan.misc_fee_htg > 0 ? `${fmtMoney(plan.misc_fee_htg)} G` : ''}
+                                        </span>
+                                        {plan.is_misc_mandatory && (
+                                          <span className="text-[9.5px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded">Oblig.</span>
+                                        )}
+                                      </div>
+                                    </div>
                                   )}
-                                  {school?.has_multi_campus && !currentCampusId && plan.class?.campus_id && (
-                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-205">
-                                      📍 {campuses.find(c => c.id === plan.class?.campus_id)?.name || 'Annexe locale'}
-                                    </span>
-                                  )}
                                 </div>
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 text-center font-semibold text-gray-900">
-                              <div className="flex flex-col">
-                                <span>{plan.inscription_fee.toLocaleString()} G</span>
-                                {plan.inscription_fee_usd > 0 && <span className="text-[10px] text-blue-600 font-bold">${plan.inscription_fee_usd}</span>}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 text-center font-semibold text-indigo-600">
-                              <div className="flex flex-col items-center">
-                                {(plan.reenrollment_fee === 0 && (plan.reenrollment_fee_usd || 0) === 0) ? (
-                                  <span className="text-emerald-700 text-[11px] font-extrabold bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/80 shadow-2xs">Gratuit (0 G)</span>
-                                ) : (
-                                  <>
-                                    {plan.reenrollment_fee > 0 && <span>{plan.reenrollment_fee.toLocaleString()} G</span>}
-                                    {(plan.reenrollment_fee_usd || 0) > 0 && <span className="text-[10px] text-blue-600 font-bold">${plan.reenrollment_fee_usd}</span>}
-                                  </>
-                                )}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 text-center font-semibold text-gray-900">
-                              <div className="flex flex-col">
-                                <span>{plan.tuition_fee.toLocaleString()} G</span>
-                                {plan.tuition_fee_usd > 0 && <span className="text-[10px] text-blue-600 font-bold">${plan.tuition_fee_usd}</span>}
-                              </div>
-                            </td>
-                            {hasAnyMiscFeeInPlans && (
-                              <td className="px-6 py-4 text-center">
-                                <div className="flex flex-col items-center gap-1">
-                                  <span className="font-semibold text-gray-900">{plan.misc_fee_usd > 0 ? `$${plan.misc_fee_usd}` : ''} {plan.misc_fee_usd > 0 && plan.misc_fee_htg > 0 ? '/' : ''} {plan.misc_fee_htg > 0 ? `${plan.misc_fee_htg} G` : ''} {plan.misc_fee_usd === 0 && plan.misc_fee_htg === 0 ? '-' : ''}</span>
-                                  {plan.is_misc_mandatory && <span className="text-[10px] font-medium text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-100">Obligatoire</span>}
-                                </div>
-                              </td>
-                            )}
-                            {user.role !== UserRole.SECRETARY && (
-                              <td className="px-6 py-4 text-center">
-                                <div className="flex items-center justify-center gap-2">
-                                  <button onClick={() => setShowHistoryForPlan({ id: plan.id, className: plan.class?.name || 'Inconnue' })} className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Voir l'historique">
-                                    <History size={18} />
-                                  </button>
-                                  <button onClick={() => { setFormData({ id: plan.id, class_id: plan.class_id, inscription_fee: plan.inscription_fee.toString(), inscription_fee_usd: (plan.inscription_fee_usd || 0).toString(), inscription_currency: (plan.inscription_fee_usd || 0) > 0 ? 'USD' : 'HTG', reenrollment_fee: (plan.reenrollment_fee || 0).toString(), reenrollment_fee_usd: (plan.reenrollment_fee_usd || 0).toString(), reenrollment_currency: (plan.reenrollment_fee_usd || 0) > 0 ? 'USD' : 'HTG', tuition_fee: plan.tuition_fee.toString(), tuition_fee_usd: (plan.tuition_fee_usd || 0).toString(), tuition_currency: (plan.tuition_fee_usd || 0) > 0 ? 'USD' : 'HTG', misc_fee_usd: (plan.misc_fee_usd || 0).toString(), misc_fee_htg: (plan.misc_fee_htg || 0).toString(), misc_currency: (plan.misc_fee_htg || 0) > 0 ? 'HTG' : 'USD', is_misc_mandatory: plan.is_misc_mandatory || false, payment_structure: plan.payment_structure || [] }); setShowForm(true); }} className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"><Edit3 size={18} /></button>
-                                  <button onClick={() => setDeleteId(plan.id)} className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"><Trash2 size={18} /></button>
-                                </div>
-                              </td>
-                            )}
-                          </tr>
+                              ))}
+                            </div>
+                          </div>
                         ))}
-                      </React.Fragment>
-                    ))}
-                  </tbody>
-                </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Vue Tablette & Desktop compacte (md+) */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="bg-slate-50/90 text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200">
+                          <th className="px-4 py-2.5">{terminology.class}</th>
+                          <th className="px-4 py-2.5 text-center">{isHigherEd ? 'Admission' : 'Inscription (Nouveau)'}</th>
+                          <th className="px-4 py-2.5 text-center">{isHigherEd ? 'Réinscription' : 'Réinscription (Ancien)'}</th>
+                          <th className="px-4 py-2.5 text-center">{terminology.tuition}</th>
+                          {hasAnyMiscFeeInPlans && <th className="px-4 py-2.5 text-center">Divers</th>}
+                          {user.role !== UserRole.SECRETARY && <th className="px-4 py-2.5 text-right pr-5">Actions</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {loading ? (
+                          <tr>
+                            <td colSpan={totalCols} className="py-8">
+                              <FluidLoadingState 
+                                message="Chargement des plans de facturation..." 
+                                subtext="Synchronisation des tarifs réels..." 
+                              />
+                              <SkeletonTable rows={6} />
+                            </td>
+                          </tr>
+                        ) : Object.keys(groupedPlans).length === 0 ? (
+                          <tr>
+                            <td colSpan={totalCols} className="py-12 text-center text-slate-500 text-xs">
+                              Aucun plan de facturation trouvé pour ces critères.
+                            </td>
+                          </tr>
+                        ) : Object.entries(groupedPlans).map(([level, classPlans]) => (
+                          <React.Fragment key={level}>
+                            <tr className="bg-slate-50/80 border-y border-slate-200/80">
+                              <td colSpan={totalCols} className="px-4 py-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-widest">{level}</span>
+                                  <span className="text-[10px] font-semibold text-slate-400">{classPlans.length}</span>
+                                </div>
+                              </td>
+                            </tr>
+                            {classPlans.map((plan) => (
+                              <tr key={plan.id} className="group hover:bg-blue-50/35 transition-colors bg-white">
+                                <td className="px-4 py-2.5">
+                                  <div className="flex flex-col gap-0.5">
+                                    <p className="font-semibold text-slate-900 text-sm leading-tight">{plan.class?.name}</p>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {isHigherEd && plan.class?.level && (
+                                        <span className="text-[10px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">{plan.class.level}</span>
+                                      )}
+                                      {school?.has_multi_campus && !currentCampusId && plan.class?.campus_id && (
+                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                          📍 {campuses.find(c => c.id === plan.class?.campus_id)?.name || 'Annexe'}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-4 py-2.5 text-center text-sm font-semibold text-slate-900 tabular-nums">
+                                  <div className="flex flex-col">
+                                    <span>{fmtMoney(plan.inscription_fee)} G</span>
+                                    {(plan.inscription_fee_usd || 0) > 0 && <span className="text-[10px] text-blue-600 font-semibold">${fmtMoney(plan.inscription_fee_usd || 0)}</span>}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-2.5 text-center text-sm font-semibold text-indigo-600 tabular-nums">
+                                  <div className="flex flex-col items-center">
+                                    {(plan.reenrollment_fee === 0 && (plan.reenrollment_fee_usd || 0) === 0) ? (
+                                      <span className="text-emerald-700 text-[11px] font-semibold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/80">Gratuit</span>
+                                    ) : (
+                                      <>
+                                        {plan.reenrollment_fee > 0 && <span>{fmtMoney(plan.reenrollment_fee)} G</span>}
+                                        {(plan.reenrollment_fee_usd || 0) > 0 && <span className="text-[10px] text-blue-600 font-semibold">${fmtMoney(plan.reenrollment_fee_usd || 0)}</span>}
+                                      </>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-2.5 text-center text-sm font-bold text-slate-900 tabular-nums">
+                                  <div className="flex flex-col">
+                                    <span>{fmtMoney(plan.tuition_fee)} G</span>
+                                    {(plan.tuition_fee_usd || 0) > 0 && <span className="text-[10px] text-blue-600 font-semibold">${fmtMoney(plan.tuition_fee_usd || 0)}</span>}
+                                  </div>
+                                </td>
+                                {hasAnyMiscFeeInPlans && (
+                                  <td className="px-4 py-2.5 text-center text-xs tabular-nums">
+                                    <div className="flex flex-col items-center gap-0.5">
+                                      <span className="font-semibold text-slate-800">
+                                        {plan.misc_fee_usd > 0 ? `$${fmtMoney(plan.misc_fee_usd)}` : ''}
+                                        {plan.misc_fee_usd > 0 && plan.misc_fee_htg > 0 ? ' / ' : ''}
+                                        {plan.misc_fee_htg > 0 ? `${fmtMoney(plan.misc_fee_htg)} G` : ''}
+                                        {plan.misc_fee_usd === 0 && plan.misc_fee_htg === 0 ? '—' : ''}
+                                      </span>
+                                      {plan.is_misc_mandatory && <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Oblig.</span>}
+                                    </div>
+                                  </td>
+                                )}
+                                {user.role !== UserRole.SECRETARY && (
+                                  <td className="px-4 py-2.5 text-right pr-4">
+                                    <div className="flex items-center justify-end gap-1">
+                                      <button onClick={() => setShowHistoryForPlan({ id: plan.id, className: plan.class?.name || 'Inconnue' })} className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer" title="Historique">
+                                        <History size={15} />
+                                      </button>
+                                      <button onClick={() => openEditPlan(plan)} className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer" title="Modifier">
+                                        <Edit3 size={15} />
+                                      </button>
+                                      <button onClick={() => setDeleteId(plan.id)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer" title="Supprimer">
+                                        <Trash2 size={15} />
+                                      </button>
+                                    </div>
+                                  </td>
+                                )}
+                              </tr>
+                            ))}
+                          </React.Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               );
             })()}
@@ -1738,610 +1938,564 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
         </button>
       )}
 
-      {showForm && (
-        <div className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-1 sm:p-3 md:p-4 animate-in fade-in duration-150">
-          <div className="bg-white w-full h-full sm:h-auto sm:max-h-[92vh] max-w-3xl lg:max-w-4xl sm:rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 flex flex-col">
-            {/* Header compact */}
-            <div className="px-3.5 sm:px-5 py-2 sm:py-2.5 bg-slate-900 text-white flex items-center justify-between sticky top-0 z-10 border-b border-slate-800 shrink-0">
-              <div className="flex items-center gap-2 sm:gap-2.5">
-                <div className="p-1 sm:p-1.5 bg-blue-600 rounded-lg shadow-sm text-white">
-                  <CreditCard size={16} />
-                </div>
-                <div>
-                  <h3 className="text-xs sm:text-sm font-black tracking-tight font-serif">Configuration du Plan Tarifaire</h3>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="text-[9.5px] text-blue-300 font-bold uppercase tracking-wider">Grille des frais</p>
+      {showForm && (() => {
+        const renderCurrencyToggle = (
+          current: string,
+          onSwitch: (next: 'HTG' | 'USD') => void,
+          activeClass: string
+        ) => (
+          <div className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg shrink-0" role="group" aria-label="Devise">
+            {(['HTG', 'USD'] as const).map((code) => {
+              const active = current === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => { if (!active) onSwitch(code); }}
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer leading-none ${
+                    active ? `${activeClass} shadow-2xs` : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {code}
+                </button>
+              );
+            })}
+          </div>
+        );
+
+        const isHigherEdModal = school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL';
+        const structureSum = formData.payment_structure?.reduce((acc, s) => acc + (parseFloat(s.amount.toString()) || 0), 0) || 0;
+        const currentTuitionNum = parseFloat(formData.tuition_currency === 'HTG' ? (formData.tuition_fee || '0') : (formData.tuition_fee_usd || '0')) || 0;
+
+        return (
+          <div className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-3 md:p-4 animate-in fade-in duration-150">
+            <div className="bg-white w-full max-h-[96dvh] sm:max-h-[92vh] max-w-2xl lg:max-w-3xl rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-150 flex flex-col">
+              {/* Header compact */}
+              <div className="px-3.5 sm:px-4 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="p-1.5 bg-blue-600 rounded-lg text-white shrink-0">
+                    <CreditCard size={14} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                    <h3 className="text-sm font-bold tracking-tight truncate">Configuration du Plan Tarifaire</h3>
                     {currentYearObj && (
-                      <span className={`text-[8.5px] sm:text-[9.5px] font-black uppercase px-1.5 py-0.2 rounded ${
-                        currentYearObj.status === 'FUTURE' ? 'bg-amber-400/20 text-amber-300 border border-amber-400/30' : 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/30'
+                      <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
+                        currentYearObj.status === 'FUTURE'
+                          ? 'bg-amber-400/20 text-amber-200 border border-amber-400/30'
+                          : 'bg-emerald-400/20 text-emerald-200 border border-emerald-400/30'
                       }`}>
-                        Session : {currentYearObj.label} {currentYearObj.status === 'FUTURE' ? '(PRÉPARATION)' : '(ACTIVE)'}
+                        {currentYearObj.label} · {currentYearObj.status === 'FUTURE' ? 'Prép.' : 'Active'}
                       </span>
                     )}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  className="p-1.5 hover:bg-white/10 rounded-lg text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
+                  title="Fermer"
+                >
+                  <X size={16} />
+                </button>
               </div>
-              <button 
-                onClick={() => setShowForm(false)} 
-                className="p-1 hover:bg-white/10 rounded-lg text-slate-300 hover:text-white transition-all cursor-pointer"
-                title="Fermer"
-              >
-                <X size={18} />
-              </button>
-            </div>
 
-            {/* Form Content - Compact Visual Rhythm & Dense Responsive Layout */}
-            <form onSubmit={handleSave} className="flex-1 overflow-y-auto custom-scrollbar flex flex-col">
-              <div className="p-2 sm:p-3 space-y-2">
-                {/* Unified Target Session & Class Context Bar - Dense on Mobile, Tablet & Desktop */}
-                <div className="bg-slate-50/90 p-2 rounded-xl border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-1.5 sm:gap-2 items-center">
-                  {/* Session Target Indicator */}
-                  {currentYearObj && (
-                    <div className="sm:col-span-4 flex items-center gap-2 min-w-0">
-                      <div className={`p-1 rounded-lg text-white shrink-0 shadow-2xs ${
-                        currentYearObj.status === 'FUTURE' ? 'bg-amber-500' : 'bg-blue-600'
-                      }`}>
-                        <CalendarDays size={14} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-500 block leading-tight">Session cible</span>
-                        <div className="flex items-center gap-1 leading-tight">
-                          <span className="text-xs font-black text-slate-900 truncate">{currentYearObj.label}</span>
-                          <span className={`text-[8px] sm:text-[8.5px] px-1 py-0.2 rounded font-black uppercase tracking-wider shrink-0 ${
-                            currentYearObj.status === 'FUTURE' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'
-                          }`}>
-                            {currentYearObj.status === 'FUTURE' ? 'Prép.' : 'Active'}
-                          </span>
+              {/* Formulaire fluide & compact */}
+              <form onSubmit={handleSave} className="flex-1 overflow-y-auto custom-scrollbar flex flex-col min-h-0">
+                <div className="p-3 sm:p-3.5 space-y-2.5">
+                  {/* Cible : Session + Classe / Discipline / Formation */}
+                  <div className="bg-slate-50/90 p-2 sm:p-2.5 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:items-center gap-2">
+                    {currentYearObj && (
+                      <div className="flex items-center gap-2 sm:pr-3 sm:border-r sm:border-slate-200 shrink-0">
+                        <div className={`p-1.5 rounded-lg text-white shrink-0 ${
+                          currentYearObj.status === 'FUTURE' ? 'bg-amber-500' : 'bg-blue-600'
+                        }`}>
+                          <CalendarDays size={13} />
+                        </div>
+                        <div className="leading-tight">
+                          <span className="text-[10px] font-medium text-slate-500 block">{terminology.academicYear}</span>
+                          <span className="text-xs font-bold text-slate-900">{currentYearObj.label}</span>
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* Class Target Selector */}
-                  <div className={`${currentYearObj ? 'sm:col-span-8' : 'sm:col-span-12'} space-y-0.5`}>
-                    <div className="flex items-center justify-between">
-                      <label className="text-[9.5px] sm:text-[10px] font-black text-slate-700 uppercase tracking-wider flex items-center gap-1">
-                        <Layers size={11} className="text-blue-600" /> {terminology.class} ou Programme
-                      </label>
-                      {formData.class_id === 'ALL' && (
-                        <span className="text-[9px] font-bold text-blue-700 bg-blue-100/70 px-1.5 py-0.2 rounded">
-                          ✨ Grille globale ({validClasses.length} classes)
-                        </span>
-                      )}
-                    </div>
-                    <ClassSelectorPill
-                      classes={validClasses}
-                      selectedClassId={formData.class_id}
-                      onSelectClass={(id) => setFormData(prev => ({ ...prev, class_id: id }))}
-                      allowAll={!formData.id}
-                      allLabel={`✨ TOUTES LES CLASSES (${validClasses.length}) — Grille globale`}
-                      emptyLabel="-- Choisir la classe concernée --"
-                      variant="field"
-                      size="sm"
-                      colorScheme="blue"
-                      disabled={!!formData.id}
-                      portal={true}
-                      className="w-full"
-                    />
-                  </div>
-                </div>
-
-                {/* Admission & Re-enrollment Fees - Ultra Compact 2-Col Grid */}
-                <div className="bg-slate-50/80 p-2 rounded-xl border border-slate-200/80 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <div className="p-0.5 bg-white rounded-md shadow-2xs border border-slate-200 text-blue-600">
-                        <CreditCard size={12} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1">
+                          <Layers size={12} className="text-blue-600" /> {terminology.class} ciblée
+                        </label>
+                        {formData.class_id === 'ALL' && (
+                          <span className="text-[10px] font-semibold text-blue-700 bg-blue-100/80 px-1.5 py-0.5 rounded">
+                            Globale ({validClasses.length})
+                          </span>
+                        )}
                       </div>
-                      <h4 className="text-[10.5px] sm:text-[11px] font-black uppercase tracking-wider text-slate-800">
-                        Frais d'Admission & Réinscription
-                      </h4>
+                      <ClassSelectorPill
+                        classes={validClasses}
+                        selectedClassId={formData.class_id}
+                        onSelectClass={(id) => setFormData(prev => ({ ...prev, class_id: id }))}
+                        allowAll={!formData.id}
+                        allLabel={`Toutes les ${terminology.classes.toLowerCase()} (${validClasses.length}) — Grille globale`}
+                        emptyLabel={`-- Choisir une ${terminology.class.toLowerCase()} --`}
+                        variant="field"
+                        size="sm"
+                        colorScheme="blue"
+                        disabled={!!formData.id}
+                        portal={true}
+                        className="w-full"
+                      />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
+                  {/* Admission & Réinscription (2 colonnes sur sm+, empilé proprement sur mobile) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {/* Inscription */}
-                    <div className="space-y-0.5 bg-white p-1.5 sm:p-2 rounded-lg border border-slate-200/80">
-                      <div className="flex items-center justify-between gap-1">
-                        <label className="text-[9px] sm:text-[9.5px] font-black text-slate-700 uppercase tracking-wider truncate">
-                          {school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL' ? 'Admission / Inscription' : 'Inscription (Nouveau)'}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/90 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-700 truncate">
+                          {isHigherEdModal ? 'Admission / Inscription' : 'Inscription (Nouveau)'}
                         </label>
                         <button
                           type="button"
                           onClick={() => propagateFees('inscription')}
-                          className="text-[8.5px] text-blue-600 hover:text-blue-800 font-bold bg-blue-50 hover:bg-blue-100 px-1.5 py-0.2 rounded transition-all shrink-0 cursor-pointer"
-                          title="Propager ce montant à toutes les classes"
+                          className="text-[10px] text-blue-600 hover:text-blue-800 font-semibold bg-blue-50 hover:bg-blue-100 px-1.5 py-0.5 rounded-md transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                          title={`Appliquer à toutes les ${terminology.classes.toLowerCase()}`}
                         >
                           Appliquer partout
                         </button>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <input 
-                          type="number" 
+                      <div className="flex items-center gap-1.5 h-10 px-2.5 bg-slate-50 border border-slate-200 rounded-lg focus-within:bg-white focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15 transition-all">
+                        <span className="text-xs font-bold text-slate-400 shrink-0 select-none">
+                          {formData.inscription_currency === 'HTG' ? 'G' : '$'}
+                        </span>
+                        <input
+                          type="number"
                           inputMode="decimal"
                           min="0"
                           step="any"
-                          className="flex-1 min-w-0 h-10 sm:h-9 px-3 py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-lg text-sm sm:text-sm font-bold outline-none focus:border-emerald-500 focus:bg-white transition-all font-mono shadow-2xs" 
-                          value={formData.inscription_currency === 'HTG' ? formData.inscription_fee : formData.inscription_fee_usd} 
+                          className="flex-1 min-w-0 w-full bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-400 outline-none font-mono"
+                          value={formData.inscription_currency === 'HTG' ? formData.inscription_fee : formData.inscription_fee_usd}
                           onChange={(e) => {
                             const val = e.target.value;
                             if (formData.inscription_currency === 'HTG') {
-                              setFormData({...formData, inscription_fee: val, inscription_fee_usd: '0'});
+                              setFormData({ ...formData, inscription_fee: val, inscription_fee_usd: '0' });
                             } else {
-                              setFormData({...formData, inscription_fee_usd: val, inscription_fee: '0'});
-                            }
-                          }} 
-                          placeholder="0"
-                        />
-                        <SelectPill
-                          options={[
-                            { value: 'HTG', label: 'HTG' },
-                            { value: 'USD', label: 'USD' }
-                          ]}
-                          value={formData.inscription_currency}
-                          onChange={(newCurrency) => {
-                            const currentVal = formData.inscription_currency === 'HTG' ? formData.inscription_fee : formData.inscription_fee_usd;
-                            if (newCurrency === 'HTG') {
-                              setFormData({...formData, inscription_currency: 'HTG', inscription_fee: currentVal, inscription_fee_usd: '0'});
-                            } else {
-                              setFormData({...formData, inscription_currency: 'USD', inscription_fee_usd: currentVal, inscription_fee: '0'});
+                              setFormData({ ...formData, inscription_fee_usd: val, inscription_fee: '0' });
                             }
                           }}
-                          variant="field"
-                          size="sm"
-                          colorScheme="emerald"
-                          portal={true}
-                          className="w-20 sm:w-22 shrink-0"
+                          placeholder="0"
                         />
+                        {renderCurrencyToggle(
+                          formData.inscription_currency,
+                          (newCurrency) => {
+                            const currentVal = formData.inscription_currency === 'HTG' ? formData.inscription_fee : formData.inscription_fee_usd;
+                            if (newCurrency === 'HTG') {
+                              setFormData({ ...formData, inscription_currency: 'HTG', inscription_fee: currentVal, inscription_fee_usd: '0' });
+                            } else {
+                              setFormData({ ...formData, inscription_currency: 'USD', inscription_fee_usd: currentVal, inscription_fee: '0' });
+                            }
+                          },
+                          'bg-emerald-600 text-white'
+                        )}
                       </div>
                     </div>
 
                     {/* Réinscription */}
-                    <div className="space-y-0.5 bg-white p-1.5 sm:p-2 rounded-lg border border-slate-200/80">
-                      <div className="flex items-center justify-between gap-1">
-                        <label className="text-[9px] sm:text-[9.5px] font-black text-slate-700 uppercase tracking-wider truncate">
-                          {school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL' ? 'Réinscription' : 'Réinscription (Ancien)'}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/90 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-700 truncate">
+                          {isHigherEdModal ? 'Réinscription' : 'Réinscription (Ancien)'}
                         </label>
                         <button
                           type="button"
                           onClick={() => propagateFees('reenrollment')}
-                          className="text-[8.5px] text-blue-600 hover:text-blue-800 font-bold bg-blue-50 hover:bg-blue-100 px-1.5 py-0.2 rounded transition-all shrink-0 cursor-pointer"
-                          title="Propager ce montant à toutes les classes"
+                          className="text-[10px] text-blue-600 hover:text-blue-800 font-semibold bg-blue-50 hover:bg-blue-100 px-1.5 py-0.5 rounded-md transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                          title={`Appliquer à toutes les ${terminology.classes.toLowerCase()}`}
                         >
                           Appliquer partout
                         </button>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <input 
-                          type="number" 
+                      <div className="flex items-center gap-1.5 h-10 px-2.5 bg-slate-50 border border-slate-200 rounded-lg focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/15 transition-all">
+                        <span className="text-xs font-bold text-slate-400 shrink-0 select-none">
+                          {formData.reenrollment_currency === 'HTG' ? 'G' : '$'}
+                        </span>
+                        <input
+                          type="number"
                           inputMode="decimal"
                           min="0"
                           step="any"
-                          className="flex-1 min-w-0 h-10 sm:h-9 px-3 py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-lg text-sm sm:text-sm font-bold outline-none focus:border-indigo-500 focus:bg-white transition-all font-mono shadow-2xs" 
-                          value={formData.reenrollment_currency === 'HTG' ? formData.reenrollment_fee : formData.reenrollment_fee_usd} 
+                          className="flex-1 min-w-0 w-full bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-400 outline-none font-mono"
+                          value={formData.reenrollment_currency === 'HTG' ? formData.reenrollment_fee : formData.reenrollment_fee_usd}
                           onChange={(e) => {
                             const val = e.target.value;
                             if (formData.reenrollment_currency === 'HTG') {
-                              setFormData({...formData, reenrollment_fee: val, reenrollment_fee_usd: '0'});
+                              setFormData({ ...formData, reenrollment_fee: val, reenrollment_fee_usd: '0' });
                             } else {
-                              setFormData({...formData, reenrollment_fee_usd: val, reenrollment_fee: '0'});
-                            }
-                          }} 
-                          placeholder="0"
-                        />
-                        <SelectPill
-                          options={[
-                            { value: 'HTG', label: 'HTG' },
-                            { value: 'USD', label: 'USD' }
-                          ]}
-                          value={formData.reenrollment_currency}
-                          onChange={(newCurrency) => {
-                            const currentVal = formData.reenrollment_currency === 'HTG' ? formData.reenrollment_fee : formData.reenrollment_fee_usd;
-                            if (newCurrency === 'HTG') {
-                              setFormData({...formData, reenrollment_currency: 'HTG', reenrollment_fee: currentVal, reenrollment_fee_usd: '0'});
-                            } else {
-                              setFormData({...formData, reenrollment_currency: 'USD', reenrollment_fee_usd: currentVal, reenrollment_fee: '0'});
+                              setFormData({ ...formData, reenrollment_fee_usd: val, reenrollment_fee: '0' });
                             }
                           }}
-                          variant="field"
-                          size="sm"
-                          colorScheme="indigo"
-                          portal={true}
-                          className="w-20 sm:w-22 shrink-0"
+                          placeholder="0"
                         />
+                        {renderCurrencyToggle(
+                          formData.reenrollment_currency,
+                          (newCurrency) => {
+                            const currentVal = formData.reenrollment_currency === 'HTG' ? formData.reenrollment_fee : formData.reenrollment_fee_usd;
+                            if (newCurrency === 'HTG') {
+                              setFormData({ ...formData, reenrollment_currency: 'HTG', reenrollment_fee: currentVal, reenrollment_fee_usd: '0' });
+                            } else {
+                              setFormData({ ...formData, reenrollment_currency: 'USD', reenrollment_fee_usd: currentVal, reenrollment_fee: '0' });
+                            }
+                          },
+                          'bg-indigo-600 text-white'
+                        )}
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Tuition & Payment Schedule - Compact Rhythm & Ergonomics */}
-                <div className="bg-blue-50/40 p-2 sm:p-2.5 rounded-xl border border-blue-200/80 space-y-1.5 sm:space-y-2">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
-                      <div className="p-0.5 bg-blue-600 text-white rounded-md shadow-2xs">
-                        <TrendingUp size={12} />
+                  {/* Scolarité / Frais Académiques / Frais de Formation & Échéancier */}
+                  <div className="bg-blue-50/45 p-2.5 rounded-xl border border-blue-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="p-1 bg-blue-600 text-white rounded-md shrink-0">
+                          <TrendingUp size={12} />
+                        </div>
+                        <h4 className="text-xs font-bold text-slate-900 truncate">{terminology.tuition}</h4>
                       </div>
-                      <h4 className="text-[10.5px] sm:text-[11px] font-black uppercase tracking-wider text-blue-950">{terminology.tuition}</h4>
+                      <button
+                        type="button"
+                        onClick={() => propagateFees('tuition')}
+                        className="text-[10px] text-blue-700 hover:text-blue-900 font-semibold bg-blue-100/80 hover:bg-blue-200/80 px-1.5 py-0.5 rounded-md transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                        title={`Appliquer à toutes les ${terminology.classes.toLowerCase()}`}
+                      >
+                        Appliquer partout
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => propagateFees('tuition')}
-                      className="text-[8.5px] text-blue-700 hover:text-blue-900 font-bold bg-blue-100/70 hover:bg-blue-200/80 px-1.5 py-0.2 rounded transition-all shrink-0 cursor-pointer"
-                      title="Propager ce montant de scolarité à toutes les classes"
-                    >
-                      Appliquer partout
-                    </button>
-                  </div>
 
-                  {/* Tuition Total + Currency */}
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative flex-1">
-                      <input 
-                        type="number" 
+                    <div className="flex items-center gap-1.5 h-10 px-2.5 bg-white border border-slate-200 rounded-lg focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/15 transition-all">
+                      <span className="text-xs font-bold text-blue-500 shrink-0 select-none">
+                        {formData.tuition_currency === 'HTG' ? 'G' : '$'}
+                      </span>
+                      <input
+                        type="number"
                         inputMode="decimal"
                         min="0"
                         step="any"
-                        className="w-full h-10 sm:h-9.5 px-3 py-2 bg-white text-slate-900 border border-slate-200 rounded-lg text-sm sm:text-base font-black outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/10 transition-all font-mono shadow-2xs" 
-                        value={formData.tuition_currency === 'HTG' ? formData.tuition_fee : formData.tuition_fee_usd} 
+                        className="flex-1 min-w-0 w-full bg-transparent text-sm sm:text-base font-bold text-slate-900 placeholder:text-slate-400 outline-none font-mono"
+                        value={formData.tuition_currency === 'HTG' ? formData.tuition_fee : formData.tuition_fee_usd}
                         onChange={(e) => {
                           const val = e.target.value;
                           if (formData.tuition_currency === 'HTG') {
-                            setFormData({...formData, tuition_fee: val, tuition_fee_usd: '0'});
+                            setFormData({ ...formData, tuition_fee: val, tuition_fee_usd: '0' });
                           } else {
-                            setFormData({...formData, tuition_fee_usd: val, tuition_fee: '0'});
+                            setFormData({ ...formData, tuition_fee_usd: val, tuition_fee: '0' });
                           }
-                        }} 
-                        placeholder={`Total ${terminology.tuition}`}
+                        }}
+                        placeholder={`Total ${terminology.tuition.toLowerCase()}`}
                       />
+                      {renderCurrencyToggle(
+                        formData.tuition_currency,
+                        (newCurrency) => {
+                          const currentVal = formData.tuition_currency === 'HTG' ? formData.tuition_fee : formData.tuition_fee_usd;
+                          if (newCurrency === 'HTG') {
+                            setFormData({ ...formData, tuition_currency: 'HTG', tuition_fee: currentVal, tuition_fee_usd: '0' });
+                          } else {
+                            setFormData({ ...formData, tuition_currency: 'USD', tuition_fee_usd: currentVal, tuition_fee: '0' });
+                          }
+                        },
+                        'bg-blue-600 text-white'
+                      )}
                     </div>
-                    <SelectPill
-                      options={[
-                        { value: 'HTG', label: 'HTG (G)' },
-                        { value: 'USD', label: 'USD ($)' }
-                      ]}
-                      value={formData.tuition_currency}
-                      onChange={(newCurrency) => {
-                        const currentVal = formData.tuition_currency === 'HTG' ? formData.tuition_fee : formData.tuition_fee_usd;
-                        if (newCurrency === 'HTG') {
-                          setFormData({...formData, tuition_currency: 'HTG', tuition_fee: currentVal, tuition_fee_usd: '0'});
-                        } else {
-                          setFormData({...formData, tuition_currency: 'USD', tuition_fee_usd: currentVal, tuition_fee: '0'});
-                        }
-                      }}
-                      variant="field"
-                      size="sm"
-                      colorScheme="blue"
-                      portal={true}
-                      className="w-24 sm:w-28 shrink-0"
-                    />
-                  </div>
 
-                  {/* Predefined Models & Installments List */}
-                  <div className="pt-1.5 border-t border-blue-200/50 space-y-1">
-                    <div className="flex items-center justify-between gap-1 flex-wrap">
-                      <span className="text-[9px] sm:text-[9.5px] font-black uppercase tracking-wider text-blue-800">
-                        Modèles d'Échéancier
-                      </span>
-                      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-                        {(school?.school_type === 'UNIVERSITY' || school?.school_type === 'PROFESSIONAL') ? (
-                          <>
-                            <button 
-                              type="button"
-                              onClick={() => {
-                                const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
-                                const amount = Math.round((val / 2) * 100) / 100;
-                                setFormData({...formData, payment_structure: [
-                                  { label: '1er Semestre', amount: amount },
-                                  { label: '2ème Semestre', amount: val - amount }
-                                ]});
-                              }}
-                              className="text-[9px] font-bold text-blue-700 bg-white px-1.5 py-0.5 rounded-md border border-blue-200 hover:bg-blue-50 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
-                            >
-                              2 Semestres
-                            </button>
-                            <button 
-                              type="button"
-                              onClick={() => {
-                                const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
-                                const amount = Math.round((val / 3) * 100) / 100;
-                                setFormData({...formData, payment_structure: [
-                                  { label: '1er Versement', amount: amount },
-                                  { label: '2ème Versement', amount: amount },
-                                  { label: 'Solde final', amount: val - (amount * 2) }
-                                ]});
-                              }}
-                              className="text-[9px] font-bold text-blue-700 bg-white px-1.5 py-0.5 rounded-md border border-blue-200 hover:bg-blue-50 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
-                            >
-                              3 Versements
-                            </button>
-                            <button 
-                              type="button"
-                              onClick={() => {
-                                const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
-                                const amount = Math.round((val / 4) * 100) / 100;
-                                setFormData({...formData, payment_structure: [
-                                  { label: '1er Versement', amount: amount },
-                                  { label: '2ème Versement', amount: amount },
-                                  { label: '3ème Versement', amount: amount },
-                                  { label: 'Solde final', amount: val - (amount * 3) }
-                                ]});
-                              }}
-                              className="text-[9px] font-bold text-blue-700 bg-white px-1.5 py-0.5 rounded-md border border-blue-200 hover:bg-blue-50 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
-                            >
-                              4 Versements
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button 
-                              type="button"
-                              onClick={() => {
-                                const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
-                                const amount = Math.round((val / 3) * 100) / 100;
-                                setFormData({...formData, payment_structure: [
-                                  { label: '1er Trimestre', amount: amount },
-                                  { label: '2ème Trimestre', amount: amount },
-                                  { label: '3ème Trimestre', amount: val - (amount * 2) }
-                                ]});
-                              }}
-                              className="text-[9px] font-bold text-blue-700 bg-white px-1.5 py-0.5 rounded-md border border-blue-200 hover:bg-blue-50 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
-                            >
-                              3 Tranches
-                            </button>
-                            <button 
-                              type="button"
-                              onClick={() => {
-                                const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
-                                const amount = Math.round((val / 10) * 100) / 100;
-                                setFormData({...formData, payment_structure: Array.from({ length: 10 }).map((_, i) => ({
-                                  label: `Mois ${i + 1}`, amount: i === 9 ? val - (amount * 9) : amount
-                                }))});
-                              }}
-                              className="text-[9px] font-bold text-blue-700 bg-white px-1.5 py-0.5 rounded-md border border-blue-200 hover:bg-blue-50 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
-                            >
-                              10 Mois
-                            </button>
-                          </>
-                        )}
-                        <button 
-                          type="button"
-                          onClick={() => {
-                            const newStructure = [...(formData.payment_structure || [])];
-                            newStructure.push({ label: `${newStructure.length + 1}${newStructure.length === 0 ? 'er' : 'ème'} Versement`, amount: 0 });
-                            setFormData({...formData, payment_structure: newStructure});
-                          }}
-                          className="text-[9px] font-black text-white bg-blue-600 hover:bg-blue-700 px-2 py-0.5 rounded-md transition-all shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                        >
-                          <Plus size={11} /> Ajouter
-                        </button>
+                    {/* Échéancier */}
+                    <div className="pt-1.5 border-t border-blue-200/50 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[11px] font-semibold text-blue-900">Échéancier</span>
+                        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                          {isHigherEdModal ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
+                                  const amount = Math.round((val / 2) * 100) / 100;
+                                  setFormData({ ...formData, payment_structure: [
+                                    { label: '1er Semestre', amount },
+                                    { label: '2ème Semestre', amount: val - amount }
+                                  ] });
+                                }}
+                                className="text-[10px] font-semibold text-blue-700 bg-white px-2 py-1 rounded-md border border-blue-200 hover:bg-blue-50 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                2 Semestres
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
+                                  const amount = Math.round((val / 3) * 100) / 100;
+                                  setFormData({ ...formData, payment_structure: [
+                                    { label: '1er Versement', amount },
+                                    { label: '2ème Versement', amount },
+                                    { label: 'Solde final', amount: val - (amount * 2) }
+                                  ] });
+                                }}
+                                className="text-[10px] font-semibold text-blue-700 bg-white px-2 py-1 rounded-md border border-blue-200 hover:bg-blue-50 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                3 Versements
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
+                                  const amount = Math.round((val / 4) * 100) / 100;
+                                  setFormData({ ...formData, payment_structure: [
+                                    { label: '1er Versement', amount },
+                                    { label: '2ème Versement', amount },
+                                    { label: '3ème Versement', amount },
+                                    { label: 'Solde final', amount: val - (amount * 3) }
+                                  ] });
+                                }}
+                                className="text-[10px] font-semibold text-blue-700 bg-white px-2 py-1 rounded-md border border-blue-200 hover:bg-blue-50 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                4 Versements
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
+                                  const amount = Math.round((val / 3) * 100) / 100;
+                                  setFormData({ ...formData, payment_structure: [
+                                    { label: '1er Trimestre', amount },
+                                    { label: '2ème Trimestre', amount },
+                                    { label: '3ème Trimestre', amount: val - (amount * 2) }
+                                  ] });
+                                }}
+                                className="text-[10px] font-semibold text-blue-700 bg-white px-2 py-1 rounded-md border border-blue-200 hover:bg-blue-50 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                3 Tranches
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee || '0') : parseFloat(formData.tuition_fee_usd || '0');
+                                  const amount = Math.round((val / 10) * 100) / 100;
+                                  setFormData({ ...formData, payment_structure: Array.from({ length: 10 }).map((_, i) => ({
+                                    label: `Mois ${i + 1}`, amount: i === 9 ? val - (amount * 9) : amount
+                                  })) });
+                                }}
+                                className="text-[10px] font-semibold text-blue-700 bg-white px-2 py-1 rounded-md border border-blue-200 hover:bg-blue-50 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                10 Mois
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newStructure = [...(formData.payment_structure || [])];
+                              newStructure.push({ label: `${newStructure.length + 1}${newStructure.length === 0 ? 'er' : 'ème'} Versement`, amount: 0 });
+                              setFormData({ ...formData, payment_structure: newStructure });
+                            }}
+                            className="text-[10px] font-bold text-white bg-blue-600 hover:bg-blue-700 px-2 py-1 rounded-md transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          >
+                            <Plus size={11} /> Ajouter
+                          </button>
+                        </div>
                       </div>
-                    </div>
 
-                    {/* Responsive Installments List - Dynamic on Mobile, Tablet & Desktop */}
-                    <div className="space-y-1">
                       {(formData.payment_structure || []).length === 0 ? (
-                        <p className="text-[9px] text-blue-600/70 font-bold italic text-center py-1.5 bg-white/70 rounded-lg border border-blue-100">
-                          Structure par incréments libres (par défaut)
+                        <p className="text-[11px] text-blue-700/75 text-center py-1 bg-white/70 rounded-lg border border-blue-100">
+                          Versements libres par défaut
                         </p>
                       ) : (
-                        <div className="space-y-1.5 max-h-48 sm:max-h-52 overflow-y-auto custom-scrollbar pr-0.5">
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto custom-scrollbar pr-0.5">
                           {formData.payment_structure?.map((step, idx) => (
-                            <div key={idx} className="p-2 sm:p-1.5 bg-white rounded-xl border border-blue-100/90 shadow-2xs hover:border-blue-200 transition-colors">
-                              {/* Responsive Adaptive Grid: stacked & spacious on mobile, compact single-line on tablet/desktop */}
-                              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
-                                {/* Libellé */}
-                                <div className="flex-1 min-w-0">
-                                  <input 
-                                    type="text"
-                                    placeholder={`Libellé ${idx + 1}`}
-                                    className="w-full h-9 sm:h-8 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-blue-500 focus:bg-white transition-all"
-                                    value={step.label}
-                                    onChange={(e) => {
-                                      const newStructure = [...formData.payment_structure!];
-                                      newStructure[idx].label = e.target.value;
-                                      setFormData({...formData, payment_structure: newStructure});
-                                    }}
-                                  />
-                                </div>
-
-                                {/* Montant, Date & Supprimer */}
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <div className="flex-1 sm:w-28 sm:flex-none">
-                                    <input 
-                                      type="number" 
-                                      inputMode="decimal"
-                                      min="0"
-                                      step="any"
-                                      placeholder="Montant"
-                                      className="w-full h-9 sm:h-8 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs sm:text-xs font-bold text-slate-900 outline-none focus:border-blue-500 focus:bg-white transition-all font-mono text-right"
-                                      value={step.amount || ''}
-                                      onChange={(e) => {
-                                        const newStructure = [...formData.payment_structure!];
-                                        newStructure[idx].amount = parseFloat(e.target.value) || 0;
-                                        setFormData({...formData, payment_structure: newStructure});
-                                      }}
-                                    />
-                                  </div>
-                                  <div className="flex-1 sm:w-32 sm:flex-none">
-                                    <input 
-                                      type="date" 
-                                      className="w-full h-9 sm:h-8 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-blue-500 focus:bg-white transition-all"
-                                      value={step.due_date || ''}
-                                      onChange={(e) => {
-                                        const newStructure = [...formData.payment_structure!];
-                                        newStructure[idx].due_date = e.target.value;
-                                        setFormData({...formData, payment_structure: newStructure});
-                                      }}
-                                    />
-                                  </div>
-                                  <button 
-                                    type="button"
-                                    onClick={() => {
-                                      const newStructure = formData.payment_structure!.filter((_, i) => i !== idx);
-                                      setFormData({...formData, payment_structure: newStructure});
-                                    }}
-                                    className="h-9 w-9 sm:h-8 sm:w-8 flex items-center justify-center text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0 border border-rose-100"
-                                    title="Supprimer ce versement"
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                </div>
+                            <div key={idx} className="p-1.5 bg-white rounded-lg border border-blue-100 flex flex-col sm:flex-row sm:items-center gap-1.5">
+                              <input
+                                type="text"
+                                placeholder={`Libellé ${idx + 1}`}
+                                className="flex-1 min-w-0 h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-semibold text-slate-900 outline-none focus:border-blue-500 focus:bg-white transition-all"
+                                value={step.label}
+                                onChange={(e) => {
+                                  const newStructure = [...formData.payment_structure!];
+                                  newStructure[idx].label = e.target.value;
+                                  setFormData({ ...formData, payment_structure: newStructure });
+                                }}
+                              />
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min="0"
+                                  step="any"
+                                  placeholder="Montant"
+                                  className="flex-1 sm:w-28 sm:flex-none h-8 px-2 bg-slate-50 border border-slate-200 rounded-md text-xs font-bold text-slate-900 outline-none focus:border-blue-500 focus:bg-white transition-all font-mono text-right"
+                                  value={step.amount || ''}
+                                  onChange={(e) => {
+                                    const newStructure = [...formData.payment_structure!];
+                                    newStructure[idx].amount = parseFloat(e.target.value) || 0;
+                                    setFormData({ ...formData, payment_structure: newStructure });
+                                  }}
+                                />
+                                <input
+                                  type="date"
+                                  className="flex-1 sm:w-32 sm:flex-none h-8 px-2 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-800 outline-none focus:border-blue-500 focus:bg-white transition-all"
+                                  value={step.due_date || ''}
+                                  onChange={(e) => {
+                                    const newStructure = [...formData.payment_structure!];
+                                    newStructure[idx].due_date = e.target.value;
+                                    setFormData({ ...formData, payment_structure: newStructure });
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const newStructure = formData.payment_structure!.filter((_, i) => i !== idx);
+                                    setFormData({ ...formData, payment_structure: newStructure });
+                                  }}
+                                  className="h-8 w-8 flex items-center justify-center text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer shrink-0 border border-rose-100"
+                                  title="Supprimer ce versement"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
                               </div>
                             </div>
                           ))}
 
-                          {/* Summary Check - Ultra Compact */}
-                          <div className="flex items-center justify-between px-2 py-1 bg-blue-100/60 rounded-lg text-xs">
-                            <span className="text-[9px] font-black text-blue-900 uppercase">Total Échéancier :</span>
-                            <span className={`text-[11px] font-black ${(formData.payment_structure?.reduce((acc, s) => acc + s.amount, 0) || 0) !== (formData.tuition_currency === 'HTG' ? parseFloat(formData.tuition_fee) : parseFloat(formData.tuition_fee_usd)) ? 'text-rose-600' : 'text-emerald-700'}`}>
-                              {(formData.payment_structure?.reduce((acc, s) => acc + s.amount, 0) || 0).toLocaleString()} {formData.tuition_currency === 'HTG' ? 'G' : '$'}
+                          <div className="flex items-center justify-between px-2.5 py-1 bg-blue-100/70 rounded-lg text-xs">
+                            <span className="text-[11px] font-semibold text-blue-900">Total échéancier</span>
+                            <span className={`font-bold tabular-nums ${Math.abs(structureSum - currentTuitionNum) > 0.01 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                              {fmtMoney(structureSum)} {formData.tuition_currency === 'HTG' ? 'G' : '$'}
                             </span>
                           </div>
 
-                          {(() => {
-                             const sum = formData.payment_structure?.reduce((acc, s) => acc + (parseFloat(s.amount.toString()) || 0), 0) || 0;
-                             const currentFee = parseFloat(formData.tuition_currency === 'HTG' ? (formData.tuition_fee || '0') : (formData.tuition_fee_usd || '0')) || 0;
-                             if (sum > 0 && Math.abs(sum - currentFee) > 0.01) {
-                               return (
-                                 <div className="p-1.5 bg-rose-50 border border-rose-200 rounded-lg flex flex-col sm:flex-row items-center justify-between gap-1">
-                                   <p className="text-[9px] text-rose-700 font-bold leading-tight">
-                                     Écart : Total versements ({sum.toLocaleString()} {formData.tuition_currency === 'HTG' ? 'G' : '$'}) ≠ Scolarité ({currentFee.toLocaleString()} {formData.tuition_currency === 'HTG' ? 'G' : '$'})
-                                   </p>
-                                   <button 
-                                     type="button"
-                                     onClick={() => {
-                                       if (formData.tuition_currency === 'HTG') {
-                                         setFormData({...formData, tuition_fee: sum.toString()});
-                                       } else {
-                                         setFormData({...formData, tuition_fee_usd: sum.toString()});
-                                       }
-                                     }}
-                                     className="text-[8.5px] font-bold text-white bg-rose-600 hover:bg-rose-700 px-2 py-0.5 rounded transition-all shadow-2xs whitespace-nowrap cursor-pointer"
-                                   >
-                                     Fixer à {sum.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 2})} {formData.tuition_currency === 'HTG' ? 'G' : '$'}
-                                   </button>
-                                 </div>
-                               );
-                             }
-                             return null;
-                          })()}
+                          {structureSum > 0 && Math.abs(structureSum - currentTuitionNum) > 0.01 && (
+                            <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                              <p className="text-[11px] text-rose-700 font-semibold leading-tight">
+                                Écart : {fmtMoney(structureSum)} ≠ {fmtMoney(currentTuitionNum)} {formData.tuition_currency === 'HTG' ? 'G' : '$'}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (formData.tuition_currency === 'HTG') {
+                                    setFormData({ ...formData, tuition_fee: structureSum.toString() });
+                                  } else {
+                                    setFormData({ ...formData, tuition_fee_usd: structureSum.toString() });
+                                  }
+                                }}
+                                className="text-[10px] font-bold text-white bg-rose-600 hover:bg-rose-700 px-2 py-1 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Ajuster à {fmtMoney(structureSum)} {formData.tuition_currency === 'HTG' ? 'G' : '$'}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
                   </div>
-                </div>
 
-                {/* Misc Fees Section - Compact & Unified */}
-                <div className="bg-slate-50/80 p-2 sm:p-2.5 rounded-xl border border-slate-200/80 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <div className="p-0.5 bg-white rounded-md shadow-2xs border border-slate-200 text-indigo-600">
-                        <Plus size={12} />
-                      </div>
-                      <h4 className="text-[10.5px] sm:text-[11px] font-black uppercase tracking-wider text-slate-900">
-                        Frais Divers (Optionnel)
-                      </h4>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => propagateFees('misc')}
-                      className="text-[8.5px] text-indigo-700 hover:text-indigo-900 font-bold bg-indigo-50 hover:bg-indigo-100/80 px-1.5 py-0.2 rounded transition-all shrink-0 cursor-pointer border border-indigo-200/60"
-                      title="Propager ces frais divers à toutes les classes"
-                    >
-                      Appliquer partout
-                    </button>
-                  </div>
-                  
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
-                    <div className="sm:col-span-7 flex items-center gap-1.5">
-                      <input 
-                        type="number" 
-                        inputMode="decimal"
-                        min="0"
-                        step="any"
-                        className="flex-1 min-w-0 h-10 sm:h-9 px-3 py-2 bg-white text-slate-900 border border-slate-200 rounded-lg text-sm sm:text-sm font-bold outline-none focus:border-emerald-500 transition-all font-mono shadow-2xs" 
-                        placeholder="0.00"
-                        value={formData.misc_currency === 'USD' ? formData.misc_fee_usd : formData.misc_fee_htg} 
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (formData.misc_currency === 'USD') {
-                            setFormData({...formData, misc_fee_usd: val, misc_fee_htg: '0'});
-                          } else {
-                            setFormData({...formData, misc_fee_htg: val, misc_fee_usd: '0'});
-                          }
-                        }} 
-                      />
-                      <SelectPill
-                        options={[
-                          { value: 'USD', label: 'USD ($)' },
-                          { value: 'HTG', label: 'HTG (G)' }
-                        ]}
-                        value={formData.misc_currency}
-                        onChange={(newCurrency) => {
-                          const currentVal = formData.misc_currency === 'USD' ? formData.misc_fee_usd : formData.misc_fee_htg;
-                          if (newCurrency === 'USD') {
-                            setFormData({...formData, misc_currency: 'USD', misc_fee_usd: currentVal, misc_fee_htg: '0'});
-                          } else {
-                            setFormData({...formData, misc_currency: 'HTG', misc_fee_htg: currentVal, misc_fee_usd: '0'});
-                          }
-                        }}
-                        variant="field"
-                        size="sm"
-                        colorScheme="slate"
-                        portal={true}
-                        className="w-24 sm:w-28 shrink-0"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-5">
-                      <button 
+                  {/* Frais divers (optionnel) */}
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/80 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800">
+                        Frais divers <span className="text-slate-400 font-normal">(optionnel)</span>
+                      </span>
+                      <button
                         type="button"
-                        className="w-full min-h-[40px] sm:min-h-[36px] flex items-center gap-2 cursor-pointer px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg hover:border-rose-300 transition-all text-left shadow-2xs" 
-                        onClick={() => setFormData({...formData, is_misc_mandatory: !formData.is_misc_mandatory})}
+                        onClick={() => propagateFees('misc')}
+                        className="text-[10px] text-indigo-700 hover:text-indigo-900 font-semibold bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.5 rounded-md transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                        title={`Appliquer à toutes les ${terminology.classes.toLowerCase()}`}
                       >
-                        <div className={`w-4 h-4 rounded border flex items-center justify-center transition-all flex-shrink-0 ${formData.is_misc_mandatory ? 'bg-rose-600 border-rose-600 shadow-2xs' : 'bg-white border-slate-300'}`}>
-                          {formData.is_misc_mandatory && <CheckCircle2 size={11} className="text-white" />}
-                        </div>
-                        <div className="min-w-0">
-                          <span className="text-[10.5px] font-bold text-slate-800 leading-none block">Frais obligatoires</span>
-                          <span className="text-[9px] text-slate-500 font-medium block leading-tight truncate">À acquitter en priorité</span>
-                        </div>
+                        Appliquer partout
                       </button>
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <div className="sm:col-span-7 flex items-center gap-1.5 h-9 px-2.5 bg-white border border-slate-200 rounded-lg focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/15 transition-all">
+                        <span className="text-xs font-bold text-slate-400 shrink-0 select-none">
+                          {formData.misc_currency === 'HTG' ? 'G' : '$'}
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="any"
+                          className="flex-1 min-w-0 w-full bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-400 outline-none font-mono"
+                          placeholder="0"
+                          value={formData.misc_currency === 'USD' ? formData.misc_fee_usd : formData.misc_fee_htg}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (formData.misc_currency === 'USD') {
+                              setFormData({ ...formData, misc_fee_usd: val, misc_fee_htg: '0' });
+                            } else {
+                              setFormData({ ...formData, misc_fee_htg: val, misc_fee_usd: '0' });
+                            }
+                          }}
+                        />
+                        {renderCurrencyToggle(
+                          formData.misc_currency,
+                          (newCurrency) => {
+                            const currentVal = formData.misc_currency === 'USD' ? formData.misc_fee_usd : formData.misc_fee_htg;
+                            if (newCurrency === 'USD') {
+                              setFormData({ ...formData, misc_currency: 'USD', misc_fee_usd: currentVal, misc_fee_htg: '0' });
+                            } else {
+                              setFormData({ ...formData, misc_currency: 'HTG', misc_fee_htg: currentVal, misc_fee_usd: '0' });
+                            }
+                          },
+                          'bg-slate-800 text-white'
+                        )}
+                      </div>
+
+                      <div className="sm:col-span-5">
+                        <button
+                          type="button"
+                          className={`w-full h-9 flex items-center gap-2 cursor-pointer px-3 rounded-lg border transition-all text-left ${
+                            formData.is_misc_mandatory
+                              ? 'bg-rose-50 border-rose-200 text-rose-800'
+                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                          }`}
+                          onClick={() => setFormData({ ...formData, is_misc_mandatory: !formData.is_misc_mandatory })}
+                        >
+                          <div className={`w-4 h-4 rounded border flex items-center justify-center transition-all shrink-0 ${formData.is_misc_mandatory ? 'bg-rose-600 border-rose-600' : 'bg-white border-slate-300'}`}>
+                            {formData.is_misc_mandatory && <CheckCircle2 size={11} className="text-white" />}
+                          </div>
+                          <span className="text-xs font-semibold truncate">Frais obligatoires</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* Subtitle / Safety Note */}
-                <div className="bg-blue-50/70 px-2 py-1 border-l-2 border-blue-600 flex items-center gap-1.5 rounded-lg">
-                  <Info className="text-blue-600 shrink-0" size={12} />
-                  <p className="text-[9.5px] font-bold text-blue-900 leading-tight truncate">
-                    Tarifs appliqués automatiquement lors des nouvelles {terminology.enrollments.toLowerCase()} pour {currentYearObj?.label}.
+                {/* Footer compact */}
+                <div className="px-3.5 sm:px-4 py-2.5 bg-white border-t border-slate-200 sticky bottom-0 z-10 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2 mt-auto shrink-0">
+                  <p className="text-[11px] text-slate-500 flex items-center gap-1.5 truncate">
+                    <Info className="text-blue-500 shrink-0" size={13} />
+                    <span className="truncate">Appliqué aux nouvelles {terminology.enrollments.toLowerCase()} · {currentYearObj?.label}</span>
                   </p>
+                  <div className="flex items-center justify-end gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowForm(false)}
+                      className="px-3 py-1.5 text-slate-600 font-semibold text-xs hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      disabled={isSubmitting}
+                      type="submit"
+                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-semibold text-xs sm:text-sm transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-sm active:scale-95 cursor-pointer"
+                    >
+                      {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                      {formData.id ? 'Mettre à jour' : 'Valider la tarification'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-
-              {/* Sticky Compact Footer */}
-              <div className="px-3.5 sm:px-5 py-2 bg-white border-t border-slate-200 sticky bottom-0 z-10 flex items-center justify-end gap-2 mt-auto shrink-0">
-                <button 
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  className="px-3 py-1 text-slate-600 font-bold text-xs hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
-                >
-                  Annuler
-                </button>
-                <button 
-                  disabled={isSubmitting} 
-                  type="submit" 
-                  className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-sm active:scale-95 cursor-pointer"
-                >
-                  {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} 
-                  {formData.id ? 'Mettre à jour' : 'Valider la tarification'}
-                </button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <Modal
         isOpen={showMigrateModal}
@@ -2469,7 +2623,7 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <Sparkles size={16} />
                 </div>
                 <div>
-                  <h3 className="text-xs sm:text-sm font-black tracking-tight font-serif">Propagation Globale des Frais</h3>
+                  <h3 className="text-sm font-bold tracking-tight">Propagation Globale des Frais</h3>
                   <p className="text-[9.5px] sm:text-[10px] text-blue-300 font-bold uppercase tracking-wider">
                     Application d'un tarif uniforme en 1 clic
                   </p>
@@ -2703,7 +2857,7 @@ const FeePlanningView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <SlidersHorizontal size={16} />
                 </div>
                 <div>
-                  <h3 className="text-xs sm:text-sm font-black tracking-tight font-serif">Ajustement & Réévaluation Globale</h3>
+                  <h3 className="text-sm font-bold tracking-tight">Ajustement & Réévaluation Globale</h3>
                   <p className="text-[9.5px] sm:text-[10px] text-emerald-300 font-bold uppercase tracking-wider">
                     Majoration ou montant forfaitaire en 1 clic
                   </p>

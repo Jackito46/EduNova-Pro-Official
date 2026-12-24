@@ -1070,13 +1070,13 @@ export const DatePickerPill: React.FC<DatePickerPillProps> = ({
               )}
               <div className="flex items-center gap-1.5 min-w-0">
                 {/* Full date format on 2xl, standard on sm/md/lg, concise on mobile */}
-                <span className="truncate text-xs font-bold sm:font-black text-slate-900 capitalize hidden 2xl:inline">
+                <span className={`truncate text-xs font-bold sm:font-black ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} hidden 2xl:inline`}>
                   {fullFormattedDisplay}
                 </span>
-                <span className="truncate text-xs font-bold sm:font-black text-slate-900 capitalize hidden sm:inline 2xl:hidden">
+                <span className={`truncate text-xs font-bold sm:font-black ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} hidden sm:inline 2xl:hidden`}>
                   {standardFormattedDisplay}
                 </span>
-                <span className="truncate text-xs font-bold sm:font-black text-slate-900 capitalize sm:hidden">
+                <span className={`truncate text-xs font-bold sm:font-black ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} sm:hidden`}>
                   {shortFormattedDisplay}
                 </span>
                 {showTodayBadge && isToday && !isBirthDate && (

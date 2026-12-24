@@ -113,7 +113,7 @@ interface SettingsViewProps {
 }
 
 const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
-  const { terminology, campuses, refreshCampuses, school, refreshSchool, isModuleEnabled } = useSchool();
+  const { terminology, campuses, refreshCampuses, school, refreshSchool } = useSchool();
   const userCampus = user.campus_id ? campuses.find(c => c.id === user.campus_id) : null;
   const canManageAllCampuses = checkCanAccessAllCampuses(user, campuses);
   const isSuperAdmin = Boolean(user.is_super_admin || (user.role as any) === UserRole.SUPER_ADMIN || (user.role as any) === 'SUPER_ADMIN');
@@ -1249,6 +1249,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
   const [editDocDescription, setEditDocDescription] = useState('');
   const [editDocRequired, setEditDocRequired] = useState(true);
   const [showPresetsMenu, setShowPresetsMenu] = useState(false);
+  const [showDocSuggestions, setShowDocSuggestions] = useState(false);
 
   const connectedSchoolType = (schoolData.school_type || school?.school_type || 'CLASSIC') as string;
   const activeTerminology = useMemo(() => {
@@ -1401,6 +1402,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
     setNewDocName(suggestion.name);
     setNewDocDescription(suggestion.description);
     setNewDocRequired(suggestion.required);
+    setShowDocSuggestions(false);
   };
 
   const handleRemoveCustomDocument = async (docId: string) => {
@@ -1755,6 +1757,14 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
   };
 
   const handleUpdatePassword = async () => {
+    if (isLocalDeploymentMode()) {
+      toast.info("Le changement de mot de passe nécessite la connexion Cloud.");
+      return;
+    }
+    if (!isOnline || isBrowserStrictlyOffline()) {
+      toast.error("Connexion Internet requise pour modifier le mot de passe.");
+      return;
+    }
     if (securityData.newPassword !== securityData.confirmPassword) {
       toast.error("Les mots de passe ne correspondent pas");
       return;
@@ -2067,10 +2077,13 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
   };
 
   if (loading) {
+    const loadingType = schoolData.school_type || school?.school_type || 'CLASSIC';
+    const loadingTitle = loadingType === 'UNIVERSITY' ? 'Université' : loadingType === 'PROFESSIONAL' ? 'Centre' : 'Établissement';
+    const loadingYears = loadingType === 'UNIVERSITY' ? 'années académiques' : loadingType === 'PROFESSIONAL' ? 'sessions de formation' : 'années scolaires';
     return (
       <FluidLoadingState
-        message="Chargement : Identité Établissement..."
-        subtext="Récupération des paramètres système, années scolaires et préférences locales..."
+        message={`Chargement : Identité ${loadingTitle}...`}
+        subtext={`Récupération des paramètres, ${loadingYears} et préférences...`}
       />
     );
   }
@@ -2087,28 +2100,79 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
     );
   }
 
+  const isLocalMode = isLocalDeploymentMode();
+  const isStrictlyOffline = !isOnline || isBrowserStrictlyOffline();
+
+  const schoolTypeMeta = connectedSchoolType === 'UNIVERSITY'
+    ? {
+        badge: 'Universitaire',
+        tabBadge: 'UNIV.',
+        profileLabel: 'Profil Université',
+        identityTitle: "Identité de l'Université",
+        multiCampusLabel: 'Multi-Campus',
+        campusTab: 'Facultés / Campus',
+        campusTabCompact: 'Facultés & Campus',
+        campusTabShort: 'Campus',
+        campusBadge: 'Campus',
+        institutionShort: "l'université",
+        subtitle: "Paramètres de votre institution universitaire",
+        Icon: GraduationCap,
+        badgeClass: 'bg-purple-50 text-purple-700 border-purple-200'
+      }
+    : connectedSchoolType === 'PROFESSIONAL'
+    ? {
+        badge: 'Professionnel',
+        tabBadge: 'CENTRE',
+        profileLabel: 'Profil Centre',
+        identityTitle: 'Identité du Centre',
+        multiCampusLabel: 'Multi-Annexes',
+        campusTab: 'Centres / Annexes',
+        campusTabCompact: 'Centres & Annexes',
+        campusTabShort: 'Annexes',
+        campusBadge: 'Annexe',
+        institutionShort: 'le centre',
+        subtitle: "Paramètres de votre centre de formation",
+        Icon: Wrench,
+        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200'
+      }
+    : {
+        badge: 'Classique',
+        tabBadge: 'ÉCOLE',
+        profileLabel: 'Profil Établissement',
+        identityTitle: "Identité de l'Établissement",
+        multiCampusLabel: 'Multi-Annexes',
+        campusTab: 'Filières / Annexes',
+        campusTabCompact: 'Filières & Annexes',
+        campusTabShort: 'Annexes',
+        campusBadge: 'Annexe',
+        institutionShort: "l'établissement",
+        subtitle: "Paramètres de votre établissement scolaire",
+        Icon: School,
+        badgeClass: 'bg-blue-50 text-blue-700 border-blue-200'
+      };
+
   const tabs = [
     { 
       id: 'school', 
-      label: 'Profil Établissement', 
-      labelDesktopCompact: 'Profil Établissement',
+      label: schoolTypeMeta.profileLabel, 
+      labelDesktopCompact: schoolTypeMeta.profileLabel,
       labelTablet: 'Profil',
       labelMobile: 'Profil',
-      icon: School 
+      icon: schoolTypeMeta.Icon 
     },
     ...((school?.has_multi_campus) ? [{ 
       id: 'campuses', 
-      label: 'Filières / Annexes', 
-      labelDesktopCompact: 'Filières & Annexes',
-      labelTablet: 'Annexes',
-      labelMobile: 'Annexes',
+      label: schoolTypeMeta.campusTab, 
+      labelDesktopCompact: schoolTypeMeta.campusTabCompact,
+      labelTablet: schoolTypeMeta.campusTabShort,
+      labelMobile: schoolTypeMeta.campusTabShort,
       icon: MapPin 
     }] : []),
     { 
       id: 'academic', 
-      label: terminology.academicYears, 
-      labelDesktopCompact: terminology.academicYears,
-      labelTablet: 'Années Scolaires',
+      label: activeTerminology.academicYears, 
+      labelDesktopCompact: activeTerminology.academicYears,
+      labelTablet: activeTerminology.academicYears,
       labelMobile: 'Années',
       icon: Calendar 
     },
@@ -2146,28 +2210,78 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
     }
   ];
 
+  const SchoolTypeIcon = schoolTypeMeta.Icon;
+
   return (
     <div className="max-w-7xl mx-auto space-y-4 pb-12">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-      <div>
-       <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tighter">Configuration Système</h2>
-       <p className="text-slate-600 mt-1 font-medium text-xs sm:text-sm tracking-tight">Paramètres généraux et préférences de votre établissement</p>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
+      <div className="min-w-0">
+       <div className="flex items-center gap-2 flex-wrap">
+        <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tighter">Configuration Système</h2>
+        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${schoolTypeMeta.badgeClass}`}>
+          <SchoolTypeIcon size={11} />
+          {schoolTypeMeta.badge}
+        </span>
+       </div>
+       <p className="text-slate-500 mt-0.5 font-medium text-xs tracking-tight">{schoolTypeMeta.subtitle}</p>
       </div>
-      <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+      <div className="flex items-center gap-2 flex-wrap">
        {isSuperAdmin && (
          <>
-           <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200/80 text-emerald-700 rounded-xl text-xs font-semibold shadow-xs" title="Synchronisation temps réel Supabase Cloud active">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>Synchro Cloud Automatique</span>
-           </div>
+           {isLocalMode ? (
+             <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200/80 text-emerald-800 rounded-xl text-xs font-semibold shadow-2xs" title="Mode Serveur Local / LAN actif — données stockées localement">
+              <HardDrive size={13} className="text-emerald-600" />
+              <span>Synchro Locale</span>
+             </div>
+           ) : isStrictlyOffline ? (
+             <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-50 border border-amber-200/80 text-amber-800 rounded-xl text-xs font-semibold shadow-2xs" title="Connexion Cloud interrompue — consultation en cache local">
+              <AlertTriangle size={13} className="text-amber-600" />
+              <span>Hors-ligne</span>
+             </div>
+           ) : (
+             <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200/80 text-emerald-700 rounded-xl text-xs font-semibold shadow-2xs" title="Synchronisation temps réel Cloud active">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>Synchro Cloud</span>
+             </div>
+           )}
 
            <Link
-            to="/super-admin/system-health?tab=database"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer active:scale-95 shadow-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200/80"
-            title="Ouvrir la Console Santé Système & Diagnostic de Latence Supabase (Super Admin)"
+            to={
+              isLocalMode
+                ? '/super-admin/system-health?tab=infrastructure'
+                : isStrictlyOffline
+                ? '/super-admin/system-health?tab=pwa'
+                : '/super-admin/system-health?tab=database'
+            }
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer active:scale-95 shadow-2xs ${
+              isLocalMode
+                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200/80'
+                : isStrictlyOffline
+                ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200/80'
+                : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200/80'
+            }`}
+            title={
+              isLocalMode
+                ? 'Ouvrir le diagnostic du serveur local / LAN'
+                : isStrictlyOffline
+                ? 'Consulter le cache local et le mode hors-ligne'
+                : 'Ouvrir le diagnostic de latence de la base Cloud'
+            }
            >
-            <Activity size={14} className="text-indigo-600" />
-            <span>Diagnostic Latence BD</span>
+            {isLocalMode ? (
+              <HardDrive size={13} className="text-emerald-600" />
+            ) : isStrictlyOffline ? (
+              <AlertTriangle size={13} className="text-amber-600" />
+            ) : (
+              <Activity size={13} className="text-indigo-600" />
+            )}
+            <span>
+              {isLocalMode
+                ? 'Diagnostic Local'
+                : isStrictlyOffline
+                ? 'État Hors-ligne'
+                : 'Diagnostic BD'}
+            </span>
            </Link>
          </>
        )}
@@ -2175,9 +2289,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
        <button 
         onClick={fetchData} 
         title="Actualiser les paramètres"
-        className="p-2 sm:p-2.5 bg-white border border-slate-200 text-slate-700 hover:text-slate-900 rounded-xl hover:bg-slate-50 transition-all shadow-xs cursor-pointer active:scale-95"
+        className="p-2 bg-white border border-slate-200 text-slate-700 hover:text-slate-900 rounded-xl hover:bg-slate-50 transition-all shadow-2xs cursor-pointer active:scale-95"
        >
-        <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+        <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
        </button>
       </div>
      </div>
@@ -2203,22 +2317,22 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
        </div>
      )}
 
-     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
-       <div className="lg:col-span-4 xl:col-span-4 2xl:col-span-3 space-y-6">
-        <div className="bg-white p-2 sm:p-2.5 lg:p-3 rounded-2xl shadow-xs border border-slate-200/80 flex flex-row lg:flex-col gap-1.5 sm:gap-2 overflow-x-auto lg:overflow-visible no-scrollbar">
+     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6">
+       <div className="lg:col-span-4 xl:col-span-3 space-y-4">
+        <div className="bg-white p-1.5 sm:p-2 lg:p-2.5 rounded-2xl shadow-xs border border-slate-200/80 flex flex-row lg:flex-col gap-1 sm:gap-1.5 overflow-x-auto lg:overflow-visible no-scrollbar">
          {tabs.map(item => (
           <button 
            key={item.id} 
            onClick={() => handleSelectTab(item.id as SettingsTab)}
            title={item.label}
-           className={`shrink-0 lg:shrink w-auto lg:w-full flex items-center justify-between gap-2 px-3 sm:px-3.5 xl:px-4 py-2.5 sm:py-3 rounded-xl text-xs xl:text-[13px] font-bold tracking-tight transition-all cursor-pointer text-left ${
+           className={`shrink-0 lg:shrink w-auto lg:w-full flex items-center justify-between gap-2 px-2.5 sm:px-3 xl:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs xl:text-[13px] font-bold tracking-tight transition-all cursor-pointer text-left ${
              activeTab === item.id 
-               ? 'bg-slate-900 text-white shadow-md shadow-slate-900/10' 
+               ? 'bg-slate-900 text-white shadow-sm shadow-slate-900/10' 
                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
            }`}
           >
-           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-             <item.icon size={18} className={`shrink-0 ${activeTab === item.id ? 'text-white' : 'text-slate-500'}`} />
+           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+             <item.icon size={17} className={`shrink-0 ${activeTab === item.id ? 'text-white' : 'text-slate-500'}`} />
              <span className="min-w-0 flex-1 truncate">
                {/* Écrans 2XL et ultra-larges (≥ 1536px) : Libellé exhaustif */}
                <span className="hidden 2xl:inline">{item.label}</span>
@@ -2236,7 +2350,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                  ? 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/30'
                  : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
              }`}>
-               École
+               {schoolTypeMeta.tabBadge}
              </span>
            )}
           </button>
@@ -2283,7 +2397,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
        )}
       </div>
 
-      <div className="lg:col-span-8 xl:col-span-8 2xl:col-span-9">
+      <div className="lg:col-span-8 xl:col-span-9">
        {activeTab === 'school' && (
          <div className="space-y-3 sm:space-y-3.5 animate-in slide-in-from-right duration-500">
            {!canManageAllCampuses && (
@@ -2305,41 +2419,37 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
 
            <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
              {/* Header */}
-             <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between bg-slate-50/50 gap-2.5 sm:gap-3">
-               <div className="flex items-center gap-3">
-                 <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100 shrink-0">
-                   <Building2 size={20} />
+             <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/50 gap-2.5 sticky top-0 z-10 backdrop-blur-xs">
+               <div className="flex items-center gap-2.5 min-w-0">
+                 <div className="p-1.5 sm:p-2 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100 shrink-0">
+                   <Building2 size={18} />
                  </div>
-                 <div>
-                   <div className="flex items-center gap-2">
-                     <h3 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">Identité de l'Établissement</h3>
-                     {school?.has_multi_campus ? (
-                       <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold rounded-full flex items-center gap-1">
-                         <Layers size={10} /> Multi-Annexes
-                       </span>
-                     ) : (
-                       <span className="px-2 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-bold rounded-full">
-                         Site Unique
-                       </span>
-                     )}
-                   </div>
-                   <p className="text-xs text-slate-500 font-medium mt-0.5">Configuration des métadonnées officielles et visuelles</p>
+                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                   <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">{schoolTypeMeta.identityTitle}</h3>
+                   {school?.has_multi_campus ? (
+                     <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[9.5px] font-bold rounded-md flex items-center gap-1 shrink-0">
+                       <Layers size={10} /> {schoolTypeMeta.multiCampusLabel}
+                     </span>
+                   ) : (
+                     <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 text-[9.5px] font-bold rounded-md shrink-0">
+                       Site Unique
+                     </span>
+                   )}
                  </div>
                </div>
 
-               <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <button 
-                   onClick={handleUpdateSchool} 
-                   disabled={saving || !canManageAllCampuses} 
-                   className="flex-1 sm:flex-initial px-5 py-2 sm:py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl font-bold text-xs tracking-tight flex items-center justify-center gap-2 transition-all shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-                 >
-                   {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
-                   <span>Enregistrer</span>
-                 </button>
-               </div>
+               <button 
+                 onClick={handleUpdateSchool} 
+                 disabled={saving || !canManageAllCampuses} 
+                 className="px-3.5 sm:px-4 py-1.5 sm:py-2 bg-slate-900 hover:bg-black text-white rounded-xl font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all shadow-xs active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+                 title={!canManageAllCampuses ? "Modification réservée au Siège Social" : "Enregistrer les modifications"}
+               >
+                 {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                 <span>Enregistrer</span>
+               </button>
              </div>
 
-             <div className="p-3 sm:p-4 md:p-5 space-y-3 sm:space-y-4">
+             <div className="p-3 sm:p-4 md:p-5 space-y-3.5">
                {!canManageAllCampuses && userCampus && (
                  <div className="space-y-2 bg-indigo-50/20 border border-indigo-100/60 p-2.5 sm:p-3 rounded-xl relative overflow-hidden">
                    <div className="absolute right-0 top-0 p-2 text-indigo-500/10 pointer-events-none">
@@ -2369,8 +2479,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                        />
                      </div>
                      <div className="md:col-span-2">
-                       <p className="text-[11px] sm:text-xs font-semibold text-indigo-950 leading-relaxed italic bg-indigo-50/55 border border-indigo-100/40 p-2 sm:p-2.5 rounded-xl">
-                         💡 Informations locales rattachées : Vos actions d'inscription, de saisie de notes et de perception de scolarités sont centralisées ou consolidées sous le nom géographique de l'annexe <strong className="font-bold">"{userCampus.name}"</strong>. Toute modification structurelle ou d'adresse locale doit faire l'objet d'une validation auprès du Siège Social.
+                       <p className="text-[11px] font-medium text-indigo-900 bg-indigo-50/55 border border-indigo-100/50 px-2.5 py-1.5 rounded-lg">
+                         Opérations rattachées à <strong className="font-bold">{userCampus.name}</strong>. Modifications structurelles gérées par le Siège Social.
                        </p>
                      </div>
                    </div>
@@ -2378,39 +2488,39 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                )}
 
                {/* Groupe: Informations Générales */}
-               <div className="space-y-2">
-                 <div className="flex items-center gap-2 pb-1 border-b border-slate-100 group">
-                   <div className="w-1.5 h-3.5 bg-slate-900 rounded-full"></div>
-                   <h4 className="text-[10px] sm:text-[11px] font-black text-slate-800 uppercase tracking-wider">Informations Générales</h4>
+               <div className="space-y-1.5">
+                 <div className="flex items-center gap-1.5 pb-1 border-b border-slate-100">
+                   <div className="w-1 h-3 bg-slate-900 rounded-full"></div>
+                   <h4 className="text-[10.5px] font-black text-slate-800 uppercase tracking-wider">Informations Générales</h4>
                  </div>
-                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-2.5">
+                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">Nom de l'Établissement</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">Nom de l'Établissement</label>
                      <input 
                        type="text" 
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.name || ''}
                        onChange={e => setSchoolData({...schoolData, name: e.target.value})}
                        disabled={!canManageAllCampuses}
                      />
                    </div>
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">Signataire Officiel</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">Signataire Officiel</label>
                      <input 
                        type="text" 
                        placeholder="Ex: Jacques ETIENNE"
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.director_name || ''}
                        onChange={e => setSchoolData({...schoolData, director_name: e.target.value})}
                        disabled={!canManageAllCampuses}
                      />
                    </div>
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">Titre du Signataire</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">Titre du Signataire</label>
                      <input 
                        type="text" 
-                       placeholder="Ex: La Direction Pédagogique, Le Doyen, Le Rectorat..."
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       placeholder="Ex: Directeur, Doyen, Recteur"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.global_settings?.signature_title || ''}
                        onChange={e => {
                          const currentGs = typeof schoolData.global_settings === 'object' ? (schoolData.global_settings || {}) : {};
@@ -2426,9 +2536,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                      />
                    </div>
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">Langue & Format Date</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">Langue & Format Date</label>
                      <select
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.global_settings?.locale || 'fr-FR'}
                        onChange={e => {
                          const currentGs = typeof schoolData.global_settings === 'object' ? (schoolData.global_settings || {}) : {};
@@ -2442,18 +2552,18 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                        }}
                        disabled={!canManageAllCampuses}
                      >
-                       <option value="fr-FR">Français (ex: 16 août 2026 - Fait à ...)</option>
-                       <option value="ht-HT">Kreyòl Ayisyen (ex: 16 out 2026 - Fèt nan ...)</option>
-                       <option value="en-US">English (ex: August 16, 2026 - Issued in ...)</option>
-                       <option value="es-ES">Español (ex: 16 de agosto de 2026 - Expedido en ...)</option>
+                       <option value="fr-FR">Français (16 août 2026)</option>
+                       <option value="ht-HT">Kreyòl Ayisyen (16 out 2026)</option>
+                       <option value="en-US">English (August 16, 2026)</option>
+                       <option value="es-ES">Español (16 ago 2026)</option>
                      </select>
                    </div>
                    <div className="md:col-span-2 space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">Devise / Slogan</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">Devise / Slogan</label>
                      <input 
                        type="text" 
-                       placeholder="Ex: Excellence - Savoir - Discipline"
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       placeholder="Ex: Excellence · Savoir · Discipline"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.motto || ''}
                        onChange={e => setSchoolData({...schoolData, motto: e.target.value})}
                        disabled={!canManageAllCampuses}
@@ -2462,40 +2572,40 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                  </div>
                </div>
 
-               {/* Groupe: Identification Légale & Fondation */}
-               <div className="space-y-2">
-                 <div className="flex items-center gap-2 pb-1 border-b border-slate-100">
-                   <div className="w-1.5 h-3.5 bg-slate-900 rounded-full"></div>
-                   <h4 className="text-[10px] sm:text-[11px] font-black text-slate-800 uppercase tracking-wider">Identification Légale & Fondation</h4>
+               {/* Groupe: Identification Légale */}
+               <div className="space-y-1.5">
+                 <div className="flex items-center gap-1.5 pb-1 border-b border-slate-100">
+                   <div className="w-1 h-3 bg-slate-900 rounded-full"></div>
+                   <h4 className="text-[10.5px] font-black text-slate-800 uppercase tracking-wider">Identification Légale</h4>
                  </div>
-                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-2.5">
+                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">Année de Fondation</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">Année de Fondation</label>
                      <input 
                        type="number" 
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.foundation_year || ''}
                        onChange={e => setSchoolData({...schoolData, foundation_year: e.target.value})}
                        disabled={!canManageAllCampuses}
                      />
                    </div>
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">NIF (Fiscal)</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">NIF (Fiscal)</label>
                      <input 
                        type="text" 
                        placeholder="000-000-000-0"
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.nif || ''}
                        onChange={e => setSchoolData({...schoolData, nif: e.target.value})}
                        disabled={!canManageAllCampuses}
                      />
                    </div>
                    <div className="space-y-0.5 sm:col-span-2 md:col-span-1">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 block truncate">N° Agrément / Licence</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 block truncate">N° Agrément / Licence</label>
                      <input 
                        type="text" 
                        placeholder="MENFP-..."
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.license_number || ''}
                        onChange={e => setSchoolData({...schoolData, license_number: e.target.value})}
                        disabled={!canManageAllCampuses}
@@ -2504,47 +2614,47 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                  </div>
                </div>
 
-               {/* Groupe: Coordonnées & Contact */}
-               <div className="space-y-2">
-                 <div className="flex items-center gap-2 pb-1 border-b border-slate-100">
-                   <div className="w-1.5 h-3.5 bg-slate-900 rounded-full"></div>
-                   <h4 className="text-[10px] sm:text-[11px] font-black text-slate-800 uppercase tracking-wider">Coordonnées & Contact</h4>
+               {/* Groupe: Coordonnées */}
+               <div className="space-y-1.5">
+                 <div className="flex items-center gap-1.5 pb-1 border-b border-slate-100">
+                   <div className="w-1 h-3 bg-slate-900 rounded-full"></div>
+                   <h4 className="text-[10.5px] font-black text-slate-800 uppercase tracking-wider">Coordonnées</h4>
                  </div>
-                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-2.5">
-                   <div className="md:col-span-2 space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 truncate"><MapPin size={12} /> Adresse Physique</label>
+                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                   <div className="sm:col-span-2 lg:col-span-3 space-y-0.5">
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 flex items-center gap-1 truncate"><MapPin size={11} /> Adresse Physique</label>
                      <input 
                        type="text" 
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                        value={schoolData.address || ''}
                        onChange={e => setSchoolData({...schoolData, address: e.target.value})}
                        disabled={!canManageAllCampuses}
                      />
                    </div>
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 truncate"><Phone size={12} /> Téléphone</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 flex items-center gap-1 truncate"><Phone size={11} /> Téléphone</label>
                      <input 
                        type="text" 
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all"
                        value={schoolData.phone || ''}
                        onChange={e => setSchoolData({...schoolData, phone: e.target.value})}
                      />
                    </div>
                    <div className="space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 truncate"><Mail size={12} /> Email</label>
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 flex items-center gap-1 truncate"><Mail size={11} /> Email</label>
                      <input 
                        type="email" 
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all"
                        value={schoolData.email || ''}
                        onChange={e => setSchoolData({...schoolData, email: e.target.value})}
                      />
                    </div>
-                   <div className="md:col-span-2 space-y-0.5">
-                     <label className="text-[10px] font-black text-slate-800 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 truncate"><Globe size={12} /> Site Web</label>
+                   <div className="sm:col-span-2 lg:col-span-1 space-y-0.5">
+                     <label className="text-[10px] font-bold text-slate-700 uppercase tracking-wider ml-0.5 flex items-center gap-1 truncate"><Globe size={11} /> Site Web</label>
                      <input 
                        type="text" 
-                       placeholder="https://www.ecole.com"
-                       className="w-full px-3 py-1.5 sm:py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-bold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 shadow-2xs transition-all font-mono"
+                       placeholder="www.ecole.ht"
+                       className="w-full px-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-[13px] font-semibold outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 transition-all font-mono"
                        value={schoolData.website || ''}
                        onChange={e => setSchoolData({...schoolData, website: e.target.value})}
                      />
@@ -2552,29 +2662,24 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                  </div>
                </div>
 
-               {/* Option Multi-Annexes */}
-               <div className="pt-2 sm:pt-2.5 border-t border-slate-100">
-                 <div className="flex items-center justify-between p-2.5 sm:p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 gap-2.5">
-                   <div className="flex items-center gap-2.5">
-                     <div className="p-1.5 sm:p-2 bg-indigo-50 text-indigo-600 rounded-xl shrink-0">
-                       <Layers size={16} />
+               {/* Options Plateforme (Multi-Annexes & Passerelles API) */}
+               <div className="pt-2 sm:pt-2.5 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                 <div className="flex items-center justify-between p-2.5 sm:p-3 bg-slate-50/70 rounded-xl border border-slate-200/80 gap-2.5">
+                   <div className="flex items-center gap-2.5 min-w-0">
+                     <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg shrink-0">
+                       <Layers size={15} />
                      </div>
-                     <div>
-                       <div className="flex items-center gap-2">
-                         <p className="text-xs font-bold text-slate-900">Gestion Multi-Annexes / Campus</p>
+                     <div className="min-w-0">
+                       <div className="flex items-center gap-1.5 flex-wrap">
+                         <p className="text-xs font-bold text-slate-900 leading-tight">Multi-Annexes</p>
                          {(isSuperAdmin ? schoolData.has_multi_campus : school?.has_multi_campus) ? (
-                           <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[9px] font-bold rounded-md">Actif</span>
+                           <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[9px] font-bold rounded leading-none">Actif</span>
                          ) : (
-                           <span className="px-1.5 py-0.5 bg-slate-200 text-slate-600 text-[9px] font-bold rounded-md">Campus unique</span>
+                           <span className="px-1.5 py-0.5 bg-slate-200 text-slate-600 text-[9px] font-bold rounded leading-none">Unique</span>
                          )}
                        </div>
-                       <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium mt-0.5">
-                         {isSuperAdmin 
-                           ? "Activer ou désactiver l'architecture multi-sites pour cet établissement."
-                           : school?.has_multi_campus 
-                             ? "Votre établissement dispose de la gestion multi-annexes active."
-                             : "Pour débloquer la gestion multi-annexes, contactez votre chargé de compte EduNova."
-                         }
+                       <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 truncate">
+                         Gestion multi-sites / campus
                        </p>
                      </div>
                    </div>
@@ -2592,68 +2697,50 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                    ) : (
                      <div className="shrink-0">
                        {school?.has_multi_campus ? (
-                         <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1">
-                           <CheckCircle2 size={13} /> Activé
-                         </span>
+                         <CheckCircle2 size={15} className="text-emerald-600" />
                        ) : (
-                         <span className="text-xs font-semibold text-slate-400 flex items-center gap-1">
-                           <Lock size={13} /> Restreint
-                         </span>
+                         <Lock size={14} className="text-slate-400" />
                        )}
                      </div>
                    )}
                  </div>
-               </div>
 
-               {/* Option Passerelles de Paiement API */}
-               <div className="pt-2 sm:pt-2.5 border-t border-slate-100">
-                 <div className="flex items-center justify-between p-2.5 sm:p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 gap-2.5">
-                   <div className="flex items-center gap-2.5">
-                     <div className="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
-                       <Smartphone size={16} />
+                 <div className="flex items-center justify-between p-2.5 sm:p-3 bg-slate-50/70 rounded-xl border border-slate-200/80 gap-2.5">
+                   <div className="flex items-center gap-2.5 min-w-0">
+                     <div className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg shrink-0">
+                       <Smartphone size={15} />
                      </div>
-                     <div>
-                       <div className="flex items-center gap-2">
-                         <p className="text-xs font-bold text-slate-900">Passerelles de Paiement API (MonCash / Natcash)</p>
+                     <div className="min-w-0">
+                       <div className="flex items-center gap-1.5 flex-wrap">
+                         <p className="text-xs font-bold text-slate-900 leading-tight">Passerelles API</p>
                          {(isSuperAdmin ? schoolData.has_api_gateways : school?.has_api_gateways) ? (
-                           <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[9px] font-bold rounded-md">Actif</span>
+                           <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[9px] font-bold rounded leading-none">Actif</span>
                          ) : (
-                           <span className="px-1.5 py-0.5 bg-slate-200 text-slate-600 text-[9px] font-bold rounded-md">Inactif</span>
+                           <span className="px-1.5 py-0.5 bg-slate-200 text-slate-600 text-[9px] font-bold rounded leading-none">Inactif</span>
                          )}
                        </div>
-                       <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium mt-0.5">
-                         {isSuperAdmin 
-                           ? "Activer ou désactiver l'intégration des passerelles électroniques et des clés API pour cet établissement."
-                           : school?.has_api_gateways 
-                             ? "Votre établissement dispose de l'automatisation des passerelles MonCash/Natcash active."
-                             : "Pour débloquer les passerelles de paiement automatiques, contactez l'administrateur EduNova."
-                         }
+                       <p className="text-[10.5px] text-slate-500 font-medium mt-0.5 truncate">
+                         MonCash &amp; Natcash automatisés
                        </p>
                      </div>
                    </div>
 
                    {isSuperAdmin ? (
-                     <div className="flex items-center gap-2 shrink-0">
-                       <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                         <input 
-                           type="checkbox" 
-                           className="sr-only peer" 
-                           checked={!!schoolData.has_api_gateways}
-                           onChange={e => setSchoolData({...schoolData, has_api_gateways: e.target.checked})}
-                         />
-                         <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
-                       </label>
-                     </div>
+                     <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                       <input 
+                         type="checkbox" 
+                         className="sr-only peer" 
+                         checked={!!schoolData.has_api_gateways}
+                         onChange={e => setSchoolData({...schoolData, has_api_gateways: e.target.checked})}
+                       />
+                       <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                     </label>
                    ) : (
                      <div className="shrink-0">
                        {school?.has_api_gateways ? (
-                         <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1">
-                           <CheckCircle2 size={13} /> Activé
-                         </span>
+                         <CheckCircle2 size={15} className="text-emerald-600" />
                        ) : (
-                         <span className="text-xs font-semibold text-slate-400 flex items-center gap-1">
-                           <Lock size={13} /> Restreint
-                         </span>
+                         <Lock size={14} className="text-slate-400" />
                        )}
                      </div>
                    )}
@@ -2686,10 +2773,10 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                        </div>
                      </div>
 
-                     <div className="flex-1 space-y-1.5 w-full">
-                       <div>
+                     <div className="flex-1 space-y-1.5 w-full min-w-0">
+                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                          <h5 className="text-xs sm:text-[13px] font-bold text-slate-900">Logo de l'Établissement</h5>
-                         <p className="text-[10px] sm:text-[11px] text-slate-600 font-medium italic">Format carré (PNG ou JPG), max 2 Mo.</p>
+                         <span className="text-[10.5px] text-slate-500 font-medium">PNG/JPG · max 2 Mo</span>
                        </div>
                        
                        <div className="flex flex-wrap items-center gap-1.5">
@@ -2719,35 +2806,31 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                            title="Lier via une adresse web externe"
                          >
                            <LinkIcon size={11} />
-                           <span>{showExternalLogoInput ? 'Masquer lien web' : 'Lier URL web'}</span>
+                           <span>{showExternalLogoInput ? 'Masquer lien' : 'Lier URL web'}</span>
                          </button>
-                       </div>
 
-                       {/* Status Badges - completely concealing internal Supabase storage URLs */}
-                       {Boolean(schoolData.logo_url && (schoolData.logo_url.includes('supabase.co') || schoolData.logo_url.includes('/storage/v1/object/') || schoolData.logo_url.includes('data_logos'))) && (
-                         isLocalDeploymentMode() ? (
-                           <div className="flex items-center gap-1.5 text-[10.5px] text-amber-800 font-bold bg-amber-50/90 px-2.5 py-1 rounded-lg border border-amber-200/80 w-fit shadow-2xs">
-                             <AlertCircle size={13} className="text-amber-600 shrink-0" />
-                             <span>Logo hébergé sur le Cloud (hors-ligne) • Cliquez sur « Changer le logo » puis Enregistrer pour le stocker en local</span>
-                           </div>
-                         ) : (
-                           <div className="flex items-center gap-1.5 text-[10.5px] text-indigo-700 font-bold bg-indigo-50/90 px-2.5 py-1 rounded-lg border border-indigo-200/70 w-fit shadow-2xs">
-                             <ShieldCheck size={13} className="text-indigo-600 shrink-0" />
-                             <span>Logo officiel actif • Hébergé sur le Cloud Sécurisé</span>
-                           </div>
-                         )
-                       )}
+                         {/* Status Badge inline */}
+                         {Boolean(schoolData.logo_url && (schoolData.logo_url.includes('supabase.co') || schoolData.logo_url.includes('/storage/v1/object/') || schoolData.logo_url.includes('data_logos'))) && (
+                           isLocalDeploymentMode() ? (
+                             <span className="inline-flex items-center gap-1 text-[10px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/80">
+                               <AlertCircle size={11} className="text-amber-600 shrink-0" />
+                               Réimporter en local
+                             </span>
+                           ) : (
+                             <span className="inline-flex items-center gap-1 text-[10px] text-indigo-700 font-bold bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200/70">
+                               <ShieldCheck size={11} className="text-indigo-600 shrink-0" />
+                               Actif
+                             </span>
+                           )
+                         )}
 
-                       {Boolean(schoolData.logo_url && schoolData.logo_url.startsWith('data:')) && (
-                         <div className="flex items-center gap-1.5 text-[10.5px] text-emerald-700 font-bold bg-emerald-50/90 px-2.5 py-1 rounded-lg border border-emerald-200/70 w-fit shadow-2xs">
-                           <Check size={12} className="text-emerald-600 shrink-0" />
-                           <span>
-                             {isLocalDeploymentMode()
-                               ? 'Logo intégré en base locale (100 % hors-ligne & réseau LAN)'
-                               : 'Logo importé via fichier local • Prêt à être enregistré'}
+                         {Boolean(schoolData.logo_url && schoolData.logo_url.startsWith('data:')) && (
+                           <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/70">
+                             <Check size={11} className="text-emerald-600 shrink-0" />
+                             {isLocalDeploymentMode() ? 'Local actif' : 'Prêt à enregistrer'}
                            </span>
-                         </div>
-                       )}
+                         )}
+                       </div>
 
                        {/* Optional External URL Input (only shown when requested or if an external non-storage URL is set) */}
                        {(showExternalLogoInput || (schoolData.logo_url && !schoolData.logo_url.startsWith('data:') && !schoolData.logo_url.includes('supabase.co') && !schoolData.logo_url.includes('/storage/'))) && (
@@ -2784,482 +2867,432 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                            )}
                          </div>
                        )}
- "                    </div>
+                     </div>
                    </div>
                  </div>
                </div>
 
-               {/* Configuration des Modules */}
+               {/* Configuration des Modules — grille compacte 3 colonnes */}
                <div className="pt-2 sm:pt-2.5 border-t border-slate-100">
                  <div className="flex items-center gap-2 mb-2">
-                   <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg"><ShieldCheck size={13} /></div>
-                   <h4 className="text-[10px] sm:text-[11px] font-black text-slate-900 uppercase tracking-wider">Configuration des Modules</h4>
+                   <div className="p-1 bg-indigo-50 text-indigo-600 rounded-lg"><ShieldCheck size={13} /></div>
+                   <h4 className="text-[10px] sm:text-[11px] font-black text-slate-900 uppercase tracking-wider">Modules de l'établissement</h4>
                  </div>
 
-                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-2.5">
-                   {/* Module Présences */}
-                   <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200 flex items-start gap-2.5">
-                     <div className="relative inline-flex items-center mt-0.5 shrink-0">
-                       <input 
-                         type="checkbox" 
-                         id="module_presences_toggle"
-                         className="sr-only peer" 
-                         checked={schoolData.global_settings?.modules?.presences ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')}
-                         onChange={e => handleToggleModule('presences', e.target.checked)}
-                         disabled={!canManageAllCampuses}
-                       />
-                       <div onClick={() => {
-                         if (canManageAllCampuses) {
-                           const currentVal = schoolData.global_settings?.modules?.presences ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL');
-                           handleToggleModule('presences', !currentVal);
-                         }
-                       }} className={`w-9 h-5 rounded-full cursor-pointer relative transition-all duration-300 ${(schoolData.global_settings?.modules?.presences ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')) ? 'bg-indigo-600' : 'bg-slate-200'} ${!canManageAllCampuses ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                         <div className={`w-4 h-4 bg-white rounded-full absolute top-[2px] transition-all duration-300 shadow-xs ${(schoolData.global_settings?.modules?.presences ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')) ? 'left-[18px]' : 'left-[2px]'}`}></div>
+                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                   {[
+                     {
+                       id: 'module_presences_toggle',
+                       key: 'presences' as const,
+                       label: 'Présences',
+                       desc: 'Appel quotidien & assiduité',
+                       checked: schoolData.global_settings?.modules?.presences ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')
+                     },
+                     {
+                       id: 'module_discipline_toggle',
+                       key: 'discipline' as const,
+                       label: 'Discipline',
+                       desc: 'Incidents, blâmes & sanctions',
+                       checked: schoolData.global_settings?.modules?.discipline ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')
+                     },
+                     {
+                       id: 'module_inventory_toggle',
+                       key: 'inventory' as const,
+                       label: 'Fournitures & Stocks',
+                       desc: 'Boutique, livres & uniformes',
+                       checked: schoolData.global_settings?.modules?.inventory ?? true
+                     }
+                   ].map(mod => (
+                     <button
+                       key={mod.id}
+                       type="button"
+                       disabled={!canManageAllCampuses}
+                       onClick={() => canManageAllCampuses && handleToggleModule(mod.key, !mod.checked)}
+                       className={`text-left p-2.5 sm:p-3 rounded-xl border transition-all flex items-start justify-between gap-2.5 ${
+                         mod.checked
+                           ? 'bg-indigo-50/40 border-indigo-200 hover:border-indigo-300'
+                           : 'bg-white border-slate-200 hover:border-slate-300'
+                       } ${!canManageAllCampuses ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                     >
+                       <div className="min-w-0">
+                         <span className="text-xs font-bold text-slate-900 block leading-tight truncate">
+                           {mod.label}
+                         </span>
+                         <span className="text-[10.5px] text-slate-500 font-medium block mt-0.5 leading-snug">
+                           {mod.desc}
+                         </span>
                        </div>
-                     </div>
-                     <div>
-                       <label htmlFor="module_presences_toggle" className="text-xs font-bold text-slate-900 cursor-pointer block">Module Présences</label>
-                       <p className="text-[11px] text-slate-600 mt-0.5 font-medium leading-relaxed">
-                         Activer le registre d'appel quotidien, les feuilles de présences et le suivi d'assiduité.
-                       </p>
-                     </div>
-                   </div>
-
-                   {/* Module Discipline */}
-                   <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200 flex items-start gap-2.5">
-                     <div className="relative inline-flex items-center mt-0.5 shrink-0">
-                       <input 
-                         type="checkbox" 
-                         id="module_discipline_toggle"
-                         className="sr-only peer" 
-                         checked={schoolData.global_settings?.modules?.discipline ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')}
-                         onChange={e => handleToggleModule('discipline', e.target.checked)}
-                         disabled={!canManageAllCampuses}
-                       />
-                       <div onClick={() => {
-                         if (canManageAllCampuses) {
-                           const currentVal = schoolData.global_settings?.modules?.discipline ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL');
-                           handleToggleModule('discipline', !currentVal);
-                         }
-                       }} className={`w-9 h-5 rounded-full cursor-pointer relative transition-all duration-300 ${(schoolData.global_settings?.modules?.discipline ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')) ? 'bg-indigo-600' : 'bg-slate-200'} ${!canManageAllCampuses ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                         <div className={`w-4 h-4 bg-white rounded-full absolute top-[2px] transition-all duration-300 shadow-xs ${(schoolData.global_settings?.modules?.discipline ?? (schoolData.school_type !== 'UNIVERSITY' && schoolData.school_type !== 'PROFESSIONAL')) ? 'left-[18px]' : 'left-[2px]'}`}></div>
-                       </div>
-                     </div>
-                     <div>
-                       <label htmlFor="module_discipline_toggle" className="text-xs font-bold text-slate-900 cursor-pointer block">Module Discipline</label>
-                       <p className="text-[11px] text-slate-600 mt-0.5 font-medium leading-relaxed">
-                         Activer le suivi disciplinaire, blâmes, retenues, suspensions et incidents.
-                       </p>
-                     </div>
-                   </div>
-
-                   {/* Module Fournitures, Livres, Uniformes & Stocks */}
-                   <div className="bg-slate-50/80 p-2.5 sm:p-3 rounded-xl border border-slate-200 flex items-start gap-2.5 md:col-span-2">
-                     <div className="relative inline-flex items-center mt-0.5 shrink-0">
-                       <input 
-                         type="checkbox" 
-                         id="module_inventory_toggle"
-                         className="sr-only peer" 
-                         checked={schoolData.global_settings?.modules?.inventory ?? true}
-                         onChange={e => handleToggleModule('inventory', e.target.checked)}
-                         disabled={!canManageAllCampuses}
-                       />
-                       <div onClick={() => {
-                         if (canManageAllCampuses) {
-                           const currentVal = schoolData.global_settings?.modules?.inventory ?? true;
-                           handleToggleModule('inventory', !currentVal);
-                         }
-                       }} className={`w-9 h-5 rounded-full cursor-pointer relative transition-all duration-300 ${(schoolData.global_settings?.modules?.inventory ?? true) ? 'bg-indigo-600' : 'bg-slate-200'} ${!canManageAllCampuses ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                         <div className={`w-4 h-4 bg-white rounded-full absolute top-[2px] transition-all duration-300 shadow-xs ${(schoolData.global_settings?.modules?.inventory ?? true) ? 'left-[18px]' : 'left-[2px]'}`}></div>
-                       </div>
-                     </div>
-                     <div>
-                       <label htmlFor="module_inventory_toggle" className="text-xs font-bold text-slate-900 cursor-pointer block">Module Fournitures, Livres, Uniformes & Stocks</label>
-                       <p className="text-[11px] text-slate-600 mt-0.5 font-medium leading-relaxed">
-                         Activer le catalogue annuel, la boutique (POS) et la gestion des stocks pour les manuels, accessoires, fournitures et uniformes.
-                       </p>
-                       {(schoolData.global_settings?.modules?.inventory ?? true) && !isModuleEnabled('inventory') && (
-                         <p className="text-[10.5px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-1 mt-1.5 font-semibold inline-block">
-                           Actuellement suspendu au niveau plateforme (Super Admin → Configuration → Modules).
-                         </p>
-                       )}
-                     </div>
-                   </div>
+                       <span
+                         aria-hidden="true"
+                         className={`w-8 h-[18px] rounded-full relative transition-colors shrink-0 mt-0.5 ${
+                           mod.checked ? 'bg-indigo-600' : 'bg-slate-200'
+                         }`}
+                       >
+                         <span
+                           className={`w-3.5 h-3.5 bg-white rounded-full absolute top-[2px] transition-all shadow-2xs ${
+                             mod.checked ? 'left-[16px]' : 'left-[2px]'
+                           }`}
+                         />
+                       </span>
+                     </button>
+                   ))}
                  </div>
                </div>
 
-                {/* Pièces Justificatives Exigées à l'Inscription / Admission - Moderne, Fluide & Compact */}
-                <div className="pt-2 sm:pt-2.5 border-t border-slate-100">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-2.5">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0 shadow-2xs">
-                        <FileCheck size={16} />
-                      </div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-xs sm:text-sm font-black text-slate-900 tracking-tight uppercase">
-                          Pièces Exigées à l'{activeTerminology.enrollment}
-                        </h4>
-                        <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 border ${
-                           connectedSchoolType === 'UNIVERSITY'
-                             ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                             : connectedSchoolType === 'PROFESSIONAL'
-                             ? 'bg-amber-50 text-amber-800 border-amber-200'
-                             : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                         }`}>
-                          {connectedSchoolType === 'UNIVERSITY' ? (
-                            <><GraduationCap size={11} /> Enseignement Supérieur</>
-                          ) : connectedSchoolType === 'PROFESSIONAL' ? (
-                            <><Wrench size={11} /> Formation Pro</>
-                          ) : (
-                            <><BookOpen size={11} /> Scolaire K-12</>
-                          )}
-                        </span>
-                      </div>
-                    </div>
-
-                    {canManageAllCampuses && (
-                      <div className="flex items-center gap-1.5 self-start sm:self-auto shrink-0 relative">
-                        {/* Menu Standards Prédéfinis */}
-                        <div className="relative">
-                          <button
-                            type="button"
-                            onClick={() => setShowPresetsMenu(!showPresetsMenu)}
-                            disabled={isSavingDocs}
-                            className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 hover:border-slate-300 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                            title="Choisir un standard officiel"
-                          >
-                            <Layers size={13} className="text-indigo-600" />
-                            <span>Standards Officiels</span>
-                            <ChevronDown size={11} className={`transition-transform duration-200 ${showPresetsMenu ? "rotate-180" : ""}`} />
-                          </button>
-
-                          {showPresetsMenu && (
-                            <div className="absolute right-0 top-full mt-1.5 w-72 bg-white rounded-xl shadow-xl border border-slate-200 p-1.5 z-30 space-y-1 animate-in fade-in zoom-in-95">
-                              <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                                Appliquer un standard officiel
-                              </div>
-                              {DOCUMENT_PRESETS.map(preset => (
-                                <button
-                                  key={preset.id}
-                                  type="button"
-                                  onClick={() => handleApplyPreset(preset)}
-                                  className="w-full text-left p-2 rounded-lg hover:bg-slate-50 transition-all flex flex-col gap-0.5 cursor-pointer group"
-                                >
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-xs font-bold text-slate-900 group-hover:text-indigo-600">
-                                      {preset.label}
-                                    </span>
-                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
-                                      {preset.badge}
-                                    </span>
-                                  </div>
-                                  <span className="text-[10px] text-slate-500 leading-tight">
-                                    {preset.description}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Bouton Réinitialiser au type connecté */}
-                        <button
-                          type="button"
-                          onClick={handleResetDocsToDefault}
-                          disabled={isSavingDocs}
-                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer border border-slate-200/60 shadow-2xs"
-                          title="Restaurer la liste recommandée par défaut pour votre type d'établissement"
-                        >
-                          <RefreshCw size={12} className={isSavingDocs ? "animate-spin text-indigo-600" : "text-slate-500"} />
-                          <span>Par défaut</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Form to add a new document requirement with clean layout */}
-                  {canManageAllCampuses && (
-                    <div className="bg-slate-50/80 p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 mb-3 space-y-2.5 shadow-2xs">
-                      <div className="flex items-center gap-1.5 text-xs font-black text-slate-800 tracking-tight">
-                        <Plus size={13} className="text-indigo-600" />
-                        <span>Ajouter une pièce justificative</span>
-                      </div>
-
-                      {/* Suggestions contextuelles rapides en pills cliquables */}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] font-bold text-slate-400 flex items-center gap-1 shrink-0">
-                          <Sparkles size={11} className="text-amber-500" />
-                          Suggestions :
-                        </span>
-                        {activeSchoolSuggestions.map((sug, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => handleApplySuggestion(sug)}
-                            className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 transition-all cursor-pointer shadow-2xs"
-                            title={`Cliquer pour pré-remplir: ${sug.description}`}
-                          >
-                            + {sug.name}
-                          </button>
-                        ))}
-                      </div>
-
-                      <form onSubmit={handleAddCustomDocument} className="space-y-2.5 pt-0.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                          <div className="sm:col-span-6 space-y-1">
-                            <label className="text-[10.5px] font-bold text-slate-700 block">
-                              Intitulé de la pièce *
-                            </label>
-                            <input
-                              type="text"
-                              placeholder={
-                                connectedSchoolType === 'UNIVERSITY'
-                                  ? "Ex: Relevé de Notes du Baccalauréat (S4 / Bac II)..."
-                                  : connectedSchoolType === 'PROFESSIONAL'
-                                  ? "Ex: Pièce d'Identité (CIN/NIF), Diplôme Technique..."
-                                  : "Ex: Acte de Naissance / Extrait d'Archives, Bulletins..."
-                              }
-                              value={newDocName}
-                              onChange={e => setNewDocName(e.target.value)}
-                              className="w-full px-3 py-1.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-900 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 shadow-2xs transition-all"
-                            />
-                          </div>
-                          <div className="sm:col-span-6 space-y-1">
-                            <label className="text-[10.5px] font-bold text-slate-700 block">
-                              Consignes ou description (optionnel)
-                            </label>
-                            <input
-                              type="text"
-                              placeholder={
-                                connectedSchoolType === 'UNIVERSITY'
-                                  ? "Ex: Diplôme original légalisé par le MENFP..."
-                                  : connectedSchoolType === 'PROFESSIONAL'
-                                  ? "Ex: Justificatif des prérequis techniques..."
-                                  : "Ex: Document officiel légalisé, carnet pédiatrique..."
-                              }
-                              value={newDocDescription}
-                              onChange={e => setNewDocDescription(e.target.value)}
-                              className="w-full px-3 py-1.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-900 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 shadow-2xs transition-all"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                          <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={newDocRequired}
-                              onChange={e => setNewDocRequired(e.target.checked)}
-                              className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
-                            />
-                            <span>Obligatoire à l'{activeTerminology.enrollment.toLowerCase()}</span>
-                          </label>
-
-                          <button
-                            type="submit"
-                            disabled={isSavingDocs || !newDocName.trim()}
-                            className="px-3 py-1.5 bg-slate-900 hover:bg-black disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
-                          >
-                            <Plus size={13} />
-                            <span>Ajouter la pièce</span>
-                          </button>
-                        </div>
-                      </form>
-                    </div>
-                  )}
-
-                  {/* List of configured documents with inline editing and ordering */}
-                  <div className="space-y-2">
-                    {currentConfiguredDocs.length === 0 ? (
-                      <div className="p-4 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-500 text-xs font-medium">
-                        Aucune pièce justificative configurée pour les {activeTerminology.enrollments.toLowerCase()} de cet établissement.
-                      </div>
-                    ) : (
-                      currentConfiguredDocs.map((doc, idx) => (
-                        <div 
-                          key={doc.id || idx}
-                          className="bg-white p-2.5 sm:p-3 rounded-2xl border border-slate-200/80 flex flex-col gap-2 shadow-2xs hover:shadow-xs hover:border-slate-300 transition-all"
-                        >
-                          {editingDocId === doc.id ? (
-                            /* Mode Édition en ligne */
-                            <div className="space-y-2.5 p-1">
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-indigo-700 flex items-center gap-1">
-                                  <Edit2 size={12} /> Modifier la pièce #{idx + 1}
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={handleSaveEditDoc}
-                                    disabled={isSavingDocs || !editDocName.trim()}
-                                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
-                                  >
-                                    <Check size={12} /> Enregistrer
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={handleCancelEditDoc}
-                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <XCircle size={12} /> Annuler
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                                <div className="sm:col-span-6 space-y-1">
-                                  <label className="text-[10.5px] font-bold text-slate-700 block">Intitulé *</label>
-                                  <input
-                                    type="text"
-                                    value={editDocName}
-                                    onChange={e => setEditDocName(e.target.value)}
-                                    className="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-xl text-xs font-medium text-slate-900 outline-none focus:ring-1 focus:ring-indigo-600 shadow-2xs"
-                                  />
-                                </div>
-                                <div className="sm:col-span-6 space-y-1">
-                                  <label className="text-[10.5px] font-bold text-slate-700 block">Description / Consignes</label>
-                                  <input
-                                    type="text"
-                                    value={editDocDescription}
-                                    onChange={e => setEditDocDescription(e.target.value)}
-                                    className="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-xl text-xs font-medium text-slate-900 outline-none focus:ring-1 focus:ring-indigo-600 shadow-2xs"
-                                  />
-                                </div>
-                              </div>
-
-                              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
-                                <input
-                                  type="checkbox"
-                                  checked={editDocRequired}
-                                  onChange={e => setEditDocRequired(e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
-                                />
-                                <span>Obligatoire à l'{activeTerminology.enrollment.toLowerCase()}</span>
-                              </label>
-                            </div>
-                          ) : (
-                            /* Mode Affichage standard - Compact & Propre */
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                              <div className="flex items-start gap-2.5 min-w-0">
-                                <div className="w-6 h-6 rounded-lg bg-slate-100 border border-slate-200/70 text-slate-700 font-mono font-black text-xs flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
-                                  {idx + 1}
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <h5 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
-                                      {doc.name}
-                                    </h5>
-                                    <button
-                                      type="button"
-                                      onClick={() => canManageAllCampuses && handleToggleDocRequired(doc.id, !!doc.required)}
-                                      disabled={!canManageAllCampuses || isSavingDocs}
-                                      className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider transition-all border ${
-                                        doc.required 
-                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100' 
-                                          : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-                                      } ${!canManageAllCampuses ? 'cursor-default' : 'cursor-pointer shadow-2xs active:scale-95'}`}
-                                      title="Cliquer pour basculer entre obligatoire et facultatif"
-                                    >
-                                      {doc.required ? 'Obligatoire' : 'Facultatif'}
-                                    </button>
-                                  </div>
-                                  {doc.description && (
-                                    <p className="text-[11px] text-slate-500 font-medium mt-0.5 leading-snug">
-                                      {doc.description}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-
-                              {canManageAllCampuses && (
-                                <div className="flex items-center gap-1 self-end sm:self-center shrink-0 border-t sm:border-t-0 border-slate-100 pt-1.5 sm:pt-0">
-                                  {/* Réorganiser Ordre */}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMoveDoc(idx, 'up')}
-                                    disabled={idx === 0 || isSavingDocs}
-                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-20 disabled:hover:bg-transparent rounded-lg transition-all cursor-pointer"
-                                    title="Déplacer vers le haut"
-                                  >
-                                    <ArrowUp size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMoveDoc(idx, 'down')}
-                                    disabled={idx === currentConfiguredDocs.length - 1 || isSavingDocs}
-                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-20 disabled:hover:bg-transparent rounded-lg transition-all cursor-pointer"
-                                    title="Déplacer vers le bas"
-                                  >
-                                    <ArrowDown size={13} />
-                                  </button>
-
-                                  {/* Modifier */}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditDoc(doc)}
-                                    disabled={isSavingDocs}
-                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all cursor-pointer ml-0.5"
-                                    title="Modifier cette pièce"
-                                  >
-                                    <Edit2 size={13} />
-                                  </button>
-
-                                  {/* Supprimer */}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveCustomDocument(doc.id)}
-                                    disabled={isSavingDocs}
-                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer"
-                                    title="Supprimer cette pièce"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-
-               {/* Zone de Danger - Moderne, Ergonomique & Compact */}
-               {canManageAllCampuses && (
-                 <div className="pt-2 sm:pt-2.5 border-t border-rose-100/90">
-                   <div className="flex items-center gap-2.5 mb-2.5">
-                     <div className="w-8 h-8 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
-                       <AlertTriangle size={15} />
+               {/* Pièces Exigées - Moderne, Compact & Fluide */}
+               <div className="pt-2 sm:pt-2.5 border-t border-slate-100">
+                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+                   <div className="flex items-center gap-2 flex-wrap">
+                     <div className="p-1 bg-indigo-50 text-indigo-600 rounded-lg shrink-0">
+                       <FileCheck size={13} />
                      </div>
-                     <div className="flex items-center gap-2 flex-wrap">
-                       <h4 className="text-xs sm:text-sm font-black text-rose-900 tracking-tight uppercase">
-                         Zone de Danger
-                       </h4>
-                       <span className="px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 border bg-rose-50 text-rose-700 border-rose-200/80 shadow-2xs">
-                         Action Irréversible
-                       </span>
-                     </div>
+                     <h4 className="text-[10.5px] font-black text-slate-900 tracking-wider uppercase">
+                       Pièces exigées ({activeTerminology.enrollment.toLowerCase()})
+                     </h4>
+                     <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold flex items-center gap-1 border ${
+                       connectedSchoolType === 'UNIVERSITY'
+                         ? 'bg-indigo-50 text-indigo-700 border-indigo-200/70'
+                         : connectedSchoolType === 'PROFESSIONAL'
+                         ? 'bg-amber-50 text-amber-800 border-amber-200/70'
+                         : 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
+                     }`}>
+                       {connectedSchoolType === 'UNIVERSITY' ? (
+                         <><GraduationCap size={10} /> Supérieur</>
+                       ) : connectedSchoolType === 'PROFESSIONAL' ? (
+                         <><Wrench size={10} /> Formation Pro</>
+                       ) : (
+                         <><BookOpen size={10} /> Scolaire K-12</>
+                       )}
+                     </span>
                    </div>
 
-                   {isPrimaryAdmin ? (
-                     <div className="bg-rose-50/40 p-3 sm:p-3.5 rounded-2xl border border-rose-200/90 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-2xs hover:shadow-xs transition-all">
-                       <div className="space-y-1 min-w-0 max-w-2xl">
-                         <div className="flex items-center gap-2 flex-wrap">
-                           <h5 className="text-xs sm:text-sm font-bold text-rose-950 tracking-tight">
-                             Vider les informations de l'établissement
-                           </h5>
-                           <span className="px-2 py-0.5 bg-rose-100/90 text-rose-800 text-[9.5px] font-black uppercase tracking-wider rounded-full flex items-center gap-1 border border-rose-200/80 shadow-2xs">
-                             <Crown size={10} className="text-amber-600" /> Droit Fondateur
-                           </span>
-                         </div>
-                         <p className="text-[11px] text-rose-800/80 font-medium leading-snug">
-                           Cette action supprimera de manière définitive toutes les données opérationnelles associées à cet établissement tout en conservant la structure générale de votre école.
-                         </p>
-                         <div className="pt-0.5 flex items-center gap-1.5">
-                           <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/95 border border-rose-200/80 text-[10.5px] font-bold text-rose-900 shadow-2xs">
-                             <ShieldCheck size={12} className="text-emerald-600 shrink-0" />
-                             <span>Privilège vérifié : <span className="underline decoration-rose-300 font-semibold">{user.email}</span> (1er Administrateur Système)</span>
+                   {canManageAllCampuses && (
+                     <div className="flex items-center gap-1.5 self-start sm:self-auto shrink-0 relative">
+                       <div className="relative">
+                         <button
+                           type="button"
+                           onClick={() => setShowPresetsMenu(!showPresetsMenu)}
+                           disabled={isSavingDocs}
+                           className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 hover:border-slate-300 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+                           title="Choisir un standard officiel"
+                         >
+                           <Layers size={12} className="text-indigo-600" />
+                           <span>Standards</span>
+                           <ChevronDown size={11} className={`transition-transform duration-200 ${showPresetsMenu ? "rotate-180" : ""}`} />
+                         </button>
+
+                         {showPresetsMenu && (
+                           <div className="absolute right-0 top-full mt-1.5 w-72 bg-white rounded-xl shadow-xl border border-slate-200 p-1.5 z-30 space-y-1 animate-in fade-in zoom-in-95">
+                             <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                               Standard officiel
+                             </div>
+                             {DOCUMENT_PRESETS.map(preset => (
+                               <button
+                                 key={preset.id}
+                                 type="button"
+                                 onClick={() => handleApplyPreset(preset)}
+                                 className="w-full text-left p-2 rounded-lg hover:bg-slate-50 transition-all flex flex-col gap-0.5 cursor-pointer group"
+                               >
+                                 <div className="flex items-center justify-between">
+                                   <span className="text-xs font-bold text-slate-900 group-hover:text-indigo-600">
+                                     {preset.label}
+                                   </span>
+                                   <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                     {preset.badge}
+                                   </span>
+                                 </div>
+                                 <span className="text-[10px] text-slate-500 leading-tight">
+                                   {preset.description}
+                                 </span>
+                               </button>
+                             ))}
                            </div>
+                         )}
+                       </div>
+
+                       <button
+                         type="button"
+                         onClick={handleResetDocsToDefault}
+                         disabled={isSavingDocs}
+                         className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
+                         title="Restaurer la liste recommandée par défaut"
+                       >
+                         <RefreshCw size={11} className={isSavingDocs ? "animate-spin text-indigo-600" : "text-slate-500"} />
+                         <span>Par défaut</span>
+                       </button>
+                     </div>
+                   )}
+                 </div>
+
+                 {/* Formulaire compact d'ajout avec suggestions repliables */}
+                 {canManageAllCampuses && (
+                   <div className="bg-slate-50/70 p-2.5 sm:p-3 rounded-xl border border-slate-200/80 mb-2 space-y-2">
+                     <div className="flex items-center justify-between gap-2">
+                       <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800">
+                         <Plus size={12} className="text-indigo-600" />
+                         Ajouter une pièce
+                       </span>
+
+                       <button
+                         type="button"
+                         onClick={() => setShowDocSuggestions(prev => !prev)}
+                         className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border transition-all flex items-center gap-1 cursor-pointer ${
+                           showDocSuggestions
+                             ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                             : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-200 hover:text-indigo-700'
+                         }`}
+                       >
+                         <Sparkles size={10.5} className={showDocSuggestions ? 'text-indigo-600' : 'text-amber-500'} />
+                         <span>Suggestions</span>
+                         <ChevronDown size={10.5} className={`transition-transform duration-150 ${showDocSuggestions ? 'rotate-180' : ''}`} />
+                       </button>
+                     </div>
+
+                     {showDocSuggestions && (
+                       <div className="flex items-center gap-1.5 flex-wrap pt-1 pb-0.5 border-t border-slate-200/60 animate-in fade-in duration-150">
+                         {activeSchoolSuggestions.map((sug, i) => (
+                           <button
+                             key={i}
+                             type="button"
+                             onClick={() => handleApplySuggestion(sug)}
+                             className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 transition-all cursor-pointer"
+                             title={sug.description}
+                           >
+                             + {sug.name}
+                           </button>
+                         ))}
+                       </div>
+                     )}
+
+                     <form onSubmit={handleAddCustomDocument} className="space-y-2">
+                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                         <div className="sm:col-span-5 space-y-0.5">
+                           <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                             Pièce *
+                           </label>
+                           <input
+                             type="text"
+                             placeholder={
+                               connectedSchoolType === 'UNIVERSITY'
+                                 ? "Ex: Relevé Baccalauréat"
+                                 : connectedSchoolType === 'PROFESSIONAL'
+                                 ? "Ex: Pièce d'identité (CIN/NIF)"
+                                 : "Ex: Acte de naissance"
+                             }
+                             value={newDocName}
+                             onChange={e => setNewDocName(e.target.value)}
+                             className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-900 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 transition-all"
+                           />
+                         </div>
+                         <div className="sm:col-span-7 space-y-0.5">
+                           <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                             Consigne (optionnel)
+                           </label>
+                           <input
+                             type="text"
+                             placeholder={
+                               connectedSchoolType === 'UNIVERSITY'
+                                 ? "Ex: Original légalisé"
+                                 : connectedSchoolType === 'PROFESSIONAL'
+                                 ? "Ex: Prérequis technique"
+                                 : "Ex: Copie certifiée conforme"
+                             }
+                             value={newDocDescription}
+                             onChange={e => setNewDocDescription(e.target.value)}
+                             className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-900 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 transition-all"
+                           />
+                         </div>
+                       </div>
+
+                       <div className="flex items-center justify-between gap-2">
+                         <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                           <input
+                             type="checkbox"
+                             checked={newDocRequired}
+                             onChange={e => setNewDocRequired(e.target.checked)}
+                             className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
+                           />
+                           <span>Obligatoire</span>
+                         </label>
+
+                         <button
+                           type="submit"
+                           disabled={isSavingDocs || !newDocName.trim()}
+                           className="px-3 py-1 bg-slate-900 hover:bg-black disabled:opacity-45 text-white text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+                         >
+                           <Plus size={13} />
+                           <span>Ajouter</span>
+                         </button>
+                       </div>
+                     </form>
+                   </div>
+                 )}
+
+                 {/* Liste compacte à séparateurs fins */}
+                 {currentConfiguredDocs.length === 0 ? (
+                   <div className="p-3.5 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-500 text-xs font-medium">
+                     Aucune pièce configurée pour les {activeTerminology.enrollments.toLowerCase()}.
+                   </div>
+                 ) : (
+                   <div className="bg-white rounded-xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden">
+                     {currentConfiguredDocs.map((doc, idx) => (
+                       <div
+                         key={doc.id || idx}
+                         className="px-2.5 sm:px-3 py-2 hover:bg-slate-50/70 transition-colors"
+                       >
+                         {editingDocId === doc.id ? (
+                           <div className="space-y-2 py-0.5">
+                             <div className="flex items-center justify-between gap-2">
+                               <span className="text-[11px] font-bold text-indigo-700 flex items-center gap-1">
+                                 <Edit2 size={11} /> Modifier #{idx + 1}
+                               </span>
+                               <div className="flex items-center gap-1.5">
+                                 <button
+                                   type="button"
+                                   onClick={handleSaveEditDoc}
+                                   disabled={isSavingDocs || !editDocName.trim()}
+                                   className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
+                                 >
+                                   <Check size={11} /> Enregistrer
+                                 </button>
+                                 <button
+                                   type="button"
+                                   onClick={handleCancelEditDoc}
+                                   className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
+                                 >
+                                   <XCircle size={11} /> Annuler
+                                 </button>
+                               </div>
+                             </div>
+
+                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                               <div className="sm:col-span-5 space-y-0.5">
+                                 <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">Pièce *</label>
+                                 <input
+                                   type="text"
+                                   value={editDocName}
+                                   onChange={e => setEditDocName(e.target.value)}
+                                   className="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-medium text-slate-900 outline-none focus:ring-1 focus:ring-indigo-600"
+                                 />
+                               </div>
+                               <div className="sm:col-span-7 space-y-0.5">
+                                 <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">Consigne</label>
+                                 <input
+                                   type="text"
+                                   value={editDocDescription}
+                                   onChange={e => setEditDocDescription(e.target.value)}
+                                   className="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-medium text-slate-900 outline-none focus:ring-1 focus:ring-indigo-600"
+                                 />
+                               </div>
+                             </div>
+
+                             <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                               <input
+                                 type="checkbox"
+                                 checked={editDocRequired}
+                                 onChange={e => setEditDocRequired(e.target.checked)}
+                                 className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
+                               />
+                               <span>Obligatoire</span>
+                             </label>
+                           </div>
+                         ) : (
+                           <div className="flex items-center justify-between gap-2">
+                             <div className="flex items-start gap-2.5 min-w-0">
+                               <span className="w-5 h-5 rounded-md bg-slate-100 text-slate-600 font-mono font-bold text-[10.5px] flex items-center justify-center shrink-0 mt-0.5">
+                                 {idx + 1}
+                               </span>
+                               <div className="min-w-0">
+                                 <div className="flex items-center gap-1.5 flex-wrap">
+                                   <span className="text-xs sm:text-[13px] font-bold text-slate-900 leading-tight">
+                                     {doc.name}
+                                   </span>
+                                   <button
+                                     type="button"
+                                     onClick={() => canManageAllCampuses && handleToggleDocRequired(doc.id, !!doc.required)}
+                                     disabled={!canManageAllCampuses || isSavingDocs}
+                                     className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider transition-all border leading-none ${
+                                       doc.required
+                                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100'
+                                         : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                                     } ${!canManageAllCampuses ? 'cursor-default' : 'cursor-pointer'}`}
+                                     title="Basculer obligatoire / facultatif"
+                                   >
+                                     {doc.required ? 'Obligatoire' : 'Facultatif'}
+                                   </button>
+                                 </div>
+                                 {doc.description && (
+                                   <p className="text-[11px] text-slate-500 leading-snug truncate max-w-full">
+                                     {doc.description}
+                                   </p>
+                                 )}
+                               </div>
+                             </div>
+
+                             {canManageAllCampuses && (
+                               <div className="flex items-center gap-0.5 shrink-0">
+                                 <button
+                                   type="button"
+                                   onClick={() => handleMoveDoc(idx, 'up')}
+                                   disabled={idx === 0 || isSavingDocs}
+                                   className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-20 disabled:hover:bg-transparent rounded-md transition-all cursor-pointer"
+                                   title="Monter"
+                                 >
+                                   <ArrowUp size={12} />
+                                 </button>
+                                 <button
+                                   type="button"
+                                   onClick={() => handleMoveDoc(idx, 'down')}
+                                   disabled={idx === currentConfiguredDocs.length - 1 || isSavingDocs}
+                                   className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-20 disabled:hover:bg-transparent rounded-md transition-all cursor-pointer"
+                                   title="Descendre"
+                                 >
+                                   <ArrowDown size={12} />
+                                 </button>
+                                 <button
+                                   type="button"
+                                   onClick={() => handleStartEditDoc(doc)}
+                                   disabled={isSavingDocs}
+                                   className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-md transition-all cursor-pointer"
+                                   title="Modifier"
+                                 >
+                                   <Edit2 size={12} />
+                                 </button>
+                                 <button
+                                   type="button"
+                                   onClick={() => handleRemoveCustomDocument(doc.id)}
+                                   disabled={isSavingDocs}
+                                   className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-all cursor-pointer"
+                                   title="Supprimer"
+                                 >
+                                   <Trash2 size={12} />
+                                 </button>
+                               </div>
+                             )}
+                           </div>
+                         )}
+                       </div>
+                     ))}
+                   </div>
+                 )}
+               </div>
+
+               {/* Zone de Danger — Ligne unique sobre */}
+               {canManageAllCampuses && (
+                 <div className="pt-2.5 border-t border-slate-100">
+                   {isPrimaryAdmin ? (
+                     <div className="bg-rose-50/40 px-3 py-2.5 rounded-xl border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                       <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                         <div className="p-1.5 bg-rose-100/80 text-rose-600 rounded-lg shrink-0">
+                           <AlertTriangle size={14} />
+                         </div>
+                         <div className="min-w-0">
+                           <h5 className="text-xs font-bold text-rose-950 leading-tight">
+                             Réinitialiser l'établissement
+                           </h5>
+                           <p className="text-[11px] text-rose-800/80 leading-snug">
+                             Supprime définitivement les données opérationnelles en conservant la structure.
+                           </p>
                          </div>
                        </div>
 
@@ -3270,54 +3303,27 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                            setConfirmUserEmail('');
                            setIsCleanModalOpen(true);
                          }}
-                         className="w-full md:w-auto px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 shadow-2xs shrink-0 active:scale-95 cursor-pointer"
+                         className="w-full sm:w-auto px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shrink-0 active:scale-95 cursor-pointer"
                        >
                          <Trash2 size={13} />
                          <span>Vider les données</span>
                        </button>
                      </div>
                    ) : (
-                     <div className="bg-slate-50/80 p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-2xs">
-                       <div className="space-y-1 min-w-0 max-w-2xl">
-                         <div className="flex items-center gap-2 flex-wrap">
-                           <h5 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
-                             Réinitialisation Verrouillée (Accès Sécurisé)
-                           </h5>
-                           <span className="px-2 py-0.5 bg-slate-200/80 text-slate-700 text-[9.5px] font-black uppercase tracking-wider rounded-full flex items-center gap-1 border border-slate-300/80">
-                             <Lock size={10} /> Restreint
-                           </span>
-                         </div>
-                         <p className="text-[11px] text-slate-500 font-medium leading-snug">
-                           La réinitialisation globale des données est réservée au <strong>Premier Administrateur Système (Fondateur)</strong> {primaryAdmin?.full_name ? ' (' + primaryAdmin.full_name + ')' : ''} ou au Super-Admin EduNova.
+                     <div className="bg-slate-50/70 px-3 py-2.5 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                       <div className="flex items-center gap-2.5 min-w-0">
+                         <Lock size={14} className="text-slate-400 shrink-0" />
+                         <p className="text-[11px] text-slate-600 font-medium leading-snug">
+                           Réinitialisation réservée au fondateur{primaryAdmin?.full_name ? ` (${primaryAdmin.full_name})` : ''} ou au Super-Admin.
                          </p>
                        </div>
-                       <div className="px-2.5 py-1 bg-slate-200/70 text-slate-700 rounded-xl text-xs font-bold shrink-0 flex items-center gap-1.5 border border-slate-300/60">
-                         <ShieldAlert size={13} className="text-slate-500" />
-                         <span>Accès non autorisé</span>
-                       </div>
+                       <span className="text-[10.5px] font-bold text-slate-500 shrink-0">
+                         Accès restreint
+                       </span>
                      </div>
                    )}
                  </div>
                )}
-
-               {/* Bottom Action Bar */}
-               <div className="pt-2.5 sm:pt-3 flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-slate-100">
-                 <div className="flex items-center gap-2">
-                   <div className="w-6 h-6 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-600 flex items-center justify-center shrink-0 shadow-2xs">
-                     <AlertCircle size={13} />
-                   </div>
-                   <p className="text-[10.5px] font-bold text-slate-600 uppercase tracking-tight">Vérifiez vos informations avant de confirmer.</p>
-                 </div>
-                 <button 
-                   onClick={handleUpdateSchool} 
-                   disabled={saving || !canManageAllCampuses} 
-                   className="w-full sm:w-auto px-5 py-2 bg-slate-900 hover:bg-black text-white rounded-xl font-bold text-xs tracking-wide uppercase flex items-center justify-center gap-2 transition-all shadow-xs active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                   title={!canManageAllCampuses ? "Modification réservée au Siège Social" : "Enregistrer les modifications"}
-                 >
-                   {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                   <span>Enregistrer les modifications</span>
-                 </button>
-               </div>
 
              </div>
            </div>
@@ -3723,35 +3729,30 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
              </div>
            )}
 
-           <div className="bg-white rounded-xl shadow-2xs border border-slate-200/90 overflow-hidden">
-             <div className="p-2.5 sm:p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/70">
-               <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                 <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100 shadow-2xs">
-                   <CircleDollarSign size={15} />
+           <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
+             <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-100 flex items-center justify-between gap-2.5 bg-slate-50/50 flex-wrap">
+               <div className="flex items-center gap-2.5 min-w-0">
+                 <div className="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100 shrink-0">
+                   <CircleDollarSign size={16} />
                  </div>
-                 <div className="min-w-0">
-                   <div className="flex items-center gap-2 flex-wrap">
-                     <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900">
-                       Finance & Devises
-                     </h3>
-                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border ${
-                       schoolData.global_settings?.multi_currency_enabled
-                         ? "bg-indigo-50 text-indigo-700 border-indigo-200/80"
-                         : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
-                     }`}>
-                       {schoolData.global_settings?.multi_currency_enabled
-                         ? `${schoolData.global_settings?.primary_currency || "HTG"} ↔ ${schoolData.global_settings?.secondary_currency || "USD"}`
-                         : `${schoolData.global_settings?.primary_currency || "HTG"} (Mono-devise)`}
-                     </span>
-                   </div>
-                   <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
-                     Configuration des devises d'affichage et du taux de change de référence
-                   </p>
+                 <div className="flex items-center gap-2 flex-wrap min-w-0">
+                   <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">
+                     Finance &amp; Devises
+                   </h3>
+                   <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-bold font-mono border shrink-0 ${
+                     schoolData.global_settings?.multi_currency_enabled
+                       ? "bg-indigo-50 text-indigo-700 border-indigo-200/70"
+                       : "bg-emerald-50 text-emerald-700 border-emerald-200/70"
+                   }`}>
+                     {schoolData.global_settings?.multi_currency_enabled
+                       ? `${schoolData.global_settings?.primary_currency || "HTG"} ↔ ${schoolData.global_settings?.secondary_currency || "USD"}`
+                       : `${schoolData.global_settings?.primary_currency || "HTG"}`}
+                   </span>
                  </div>
                </div>
 
-               <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                  {schoolData.global_settings?.multi_currency_enabled && (
+               <div className="flex items-center gap-1.5 shrink-0">
+                 {schoolData.global_settings?.multi_currency_enabled && (
                    <button
                      type="button"
                      disabled={!canManageAllCampuses}
@@ -3766,20 +3767,19 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                        setSchoolData({...schoolData, global_settings: updatedSettings});
                        toast.info(`Devises inversées : ${s} ↔ ${p}`);
                      }}
-                     className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs active:scale-95 disabled:opacity-50 cursor-pointer"
+                     className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
                      title="Inverser les devises principale et secondaire"
                    >
                      <RefreshCw size={12} className="text-emerald-600" />
-                     <span className="hidden sm:inline">Inverser devises</span>
-                     <span className="sm:hidden">Inverser</span>
+                     <span>Inverser</span>
                    </button>
-                  )}
+                 )}
 
                  <button 
                    type="button"
                    onClick={handleUpdateSchool} 
                    disabled={saving || !canManageAllCampuses} 
-                   className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all shadow-2xs active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                   className="px-3.5 sm:px-4 py-1.5 bg-slate-900 hover:bg-black text-white rounded-xl font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                  >
                    {saving ? <Loader2 size={13} className="animate-spin text-emerald-400" /> : <Save size={13} className="text-emerald-400" />}
                    <span>Enregistrer</span>
@@ -3787,276 +3787,248 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                </div>
              </div>
 
-             <div className="p-3 sm:p-3.5 space-y-3 sm:space-y-3.5">
-               {/* Régime Monétaire : Mono-Devise vs Multi-Devises */}
-               <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 space-y-2">
-                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                   <div className="space-y-0.5">
-                     <div className="text-xs font-bold text-slate-900 flex items-center gap-2 flex-wrap">
-                       <span>Régime Monétaire de l'Établissement</span>
-                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                         schoolData.global_settings?.multi_currency_enabled 
-                           ? "bg-indigo-50 text-indigo-700 border border-indigo-200" 
-                           : "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                       }`}>
-                         {schoolData.global_settings?.multi_currency_enabled ? "Double Devise (USD / HTG)" : "Mono-Devise (Devise Unique)"}
-                       </span>
-                     </div>
-                     <p className="text-[11px] text-slate-500">
-                       {schoolData.global_settings?.multi_currency_enabled 
-                         ? "Barèmes en USD et conversions au taux du jour activés. Les outils de diagnostic et conciliation USD sont disponibles."
-                         : "L'établissement facture et encaisse exclusivement en monnaie unique. Les diagnostics et conversions USD sont masqués du système."}
-                     </p>
-                   </div>
-
-                   <label className="relative inline-flex items-center cursor-pointer shrink-0 self-start sm:self-center">
-                     <input 
-                       type="checkbox" 
-                       className="sr-only peer"
-                       checked={Boolean(schoolData.global_settings?.multi_currency_enabled)}
-                       disabled={!canManageAllCampuses}
-                       onChange={(e) => {
-                         const isEnabled = e.target.checked;
-                         setSchoolData({
-                           ...schoolData,
-                           global_settings: {
-                             ...(schoolData.global_settings || {}),
-                             multi_currency_enabled: isEnabled
-                           }
-                         });
-                         toast.info(isEnabled 
-                           ? "Mode Multi-devises activé (Barème USD et taux de change disponibles)" 
-                           : "Mode Mono-devise activé (Diagnostics et conversions USD masqués)"
-                         );
-                       }}
-                     />
-                     <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                   </label>
-                 </div>
-               </div>
-
-                {/* Sélecteurs des Devises */}
-                <div className={`grid grid-cols-1 ${schoolData.global_settings?.multi_currency_enabled ? "sm:grid-cols-2" : ""} gap-2.5 sm:gap-3 bg-slate-50/80 p-2.5 sm:p-3 rounded-lg border border-slate-200/80`}>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-slate-700 tracking-tight ml-0.5">
-                      {schoolData.global_settings?.multi_currency_enabled ? "Devise Principale (Affichage)" : "Devise Officielle Unique de l'Établissement"}
-                    </label>
-                    <select 
-                      className="w-full px-2.5 py-1.5 sm:py-2 bg-white text-slate-900 border border-slate-200 rounded-lg text-xs font-bold outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 shadow-2xs transition-all cursor-pointer disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500"
-                      value={schoolData.global_settings?.primary_currency || "HTG"}
-                      disabled={!canManageAllCampuses}
-                      onChange={e => {
-                        const selectedPrimary = e.target.value;
-                        const currentSecondary = schoolData.global_settings?.secondary_currency || (selectedPrimary === "HTG" ? "USD" : "HTG");
-                        const newSecondary = selectedPrimary === currentSecondary ? (selectedPrimary === "HTG" ? "USD" : "HTG") : currentSecondary;
-                        const updatedSettings = {
-                          ...(schoolData.global_settings || {}),
-                          primary_currency: selectedPrimary,
-                          secondary_currency: newSecondary
-                        };
-                        setSchoolData({...schoolData, global_settings: updatedSettings});
-                      }}
-                    >
-                      <option value="HTG">Gourde Haïtienne (HTG)</option>
-                      <option value="USD">Dollar Américain (USD)</option>
-                    </select>
-                  </div>
-
-                  {schoolData.global_settings?.multi_currency_enabled && (
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-slate-700 tracking-tight ml-0.5">Devise Secondaire (Référence)</label>
-                      <select 
-                        className="w-full px-2.5 py-1.5 sm:py-2 bg-white text-slate-900 border border-slate-200 rounded-lg text-xs font-bold outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 shadow-2xs transition-all cursor-pointer disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500"
-                        value={schoolData.global_settings?.secondary_currency || "USD"}
-                        disabled={!canManageAllCampuses}
-                        onChange={e => {
-                          const selectedSecondary = e.target.value;
-                          const currentPrimary = schoolData.global_settings?.primary_currency || (selectedSecondary === "USD" ? "HTG" : "USD");
-                          const newPrimary = selectedSecondary === currentPrimary ? (selectedSecondary === "USD" ? "HTG" : "USD") : currentPrimary;
-                          const updatedSettings = {
-                            ...(schoolData.global_settings || {}),
-                            primary_currency: newPrimary,
-                            secondary_currency: selectedSecondary
-                          };
-                          setSchoolData({...schoolData, global_settings: updatedSettings});
-                        }}
-                      >
-                        <option value="USD">Dollar Américain (USD)</option>
-                        <option value="HTG">Gourde Haïtienne (HTG)</option>
-                      </select>
-                    </div>
-                  )}
-                </div>
-                {schoolData.global_settings?.multi_currency_enabled ? (
-                  <>
-               {/* Bloc Taux de Référence Actuel & Mise à jour rapide (Unifié) */}
-               <div className="bg-slate-900 rounded-xl p-3 sm:p-3.5 text-white shadow-md border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 relative overflow-hidden">
-                 <div className="absolute -right-4 -bottom-4 text-white/[0.04] pointer-events-none">
-                   <CircleDollarSign size={80} />
-                 </div>
-                 
-                 <div className="space-y-0.5 relative z-10 min-w-0">
-                   <div className="flex items-center gap-1.5">
-                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-                     <span className="text-emerald-400 text-[10px] font-bold tracking-wider uppercase">Taux de Référence Actuel</span>
-                   </div>
-                   <div className="text-xl sm:text-2xl font-black font-mono tracking-tight text-white flex items-baseline gap-1.5">
-                     <span>1 USD =</span>
-                     <span className="text-emerald-400">{exchangeRate?.rate_usd_to_htg || '---'}</span>
-                     <span className="text-slate-300 text-sm font-bold">HTG</span>
-                   </div>
+             <div className="p-3 sm:p-4 md:p-5 space-y-3.5">
+               {/* Régime Monétaire */}
+               <div className="bg-slate-50/70 px-3 py-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between gap-3">
+                 <div className="min-w-0">
+                   <p className="text-xs font-bold text-slate-900 leading-tight">
+                     Régime monétaire
+                   </p>
+                   <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                     {schoolData.global_settings?.multi_currency_enabled 
+                       ? "Double devise (USD / HTG) activée"
+                       : "Facturation en monnaie unique"}
+                   </p>
                  </div>
 
-                 {/* Nouveau Taux Compact */}
-                 <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
-                   <div className="relative">
-                     <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold font-mono text-xs">HTG</span>
-                     <input 
-                       type="number" 
-                       step="0.01"
-                       min="0"
-                       placeholder="Nouveau taux (ex: 135)"
-                       className="w-full sm:w-44 pl-11 pr-2.5 py-1.5 bg-slate-800/90 text-white placeholder:text-slate-500 border border-slate-700 rounded-lg text-xs font-mono font-bold outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20 transition-all disabled:opacity-60"
-                       value={newExchangeRate}
-                       disabled={!canManageAllCampuses}
-                       onChange={e => setNewExchangeRate(e.target.value)}
-                       onKeyDown={e => {
-                         if (e.key === 'Enter' && newExchangeRate && canManageAllCampuses && !saving) {
-                           handleUpdateExchangeRate();
+                 <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                   <input 
+                     type="checkbox" 
+                     className="sr-only peer"
+                     checked={Boolean(schoolData.global_settings?.multi_currency_enabled)}
+                     disabled={!canManageAllCampuses}
+                     onChange={(e) => {
+                       const isEnabled = e.target.checked;
+                       setSchoolData({
+                         ...schoolData,
+                         global_settings: {
+                           ...(schoolData.global_settings || {}),
+                           multi_currency_enabled: isEnabled
                          }
-                       }}
-                     />
-                   </div>
-                   <button 
-                     type="button"
-                     onClick={handleUpdateExchangeRate} 
-                     disabled={saving || !newExchangeRate || !canManageAllCampuses} 
-                     className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 active:scale-95 shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed transition-all shrink-0 cursor-pointer"
-                   >
-                     {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} 
-                     <span>Appliquer</span>
-                   </button>
-                 </div>
+                       });
+                       toast.info(isEnabled 
+                         ? "Mode multi-devises activé" 
+                         : "Mode mono-devise activé"
+                       );
+                     }}
+                   />
+                   <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                 </label>
                </div>
 
-               {/* Historique des Taux */}
-               <div className="space-y-2 pt-1">
-                 <div className="flex items-center justify-between">
-                   <div className="flex items-center gap-2">
-                     <div className="w-6 h-6 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
-                       <RefreshCw size={12} />
-                     </div>
-                     <h4 className="text-xs font-bold text-slate-900 tracking-tight">
-                       Historique des Taux <span className="text-slate-400 font-normal">({exchangeRates.length})</span>
-                     </h4>
-                   </div>
+               {/* Sélecteurs des Devises */}
+               <div className={`grid grid-cols-1 ${schoolData.global_settings?.multi_currency_enabled ? "sm:grid-cols-2" : ""} gap-2.5`}>
+                 <div className="space-y-1">
+                   <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 block">
+                     {schoolData.global_settings?.multi_currency_enabled ? "Devise principale" : "Devise officielle"}
+                   </label>
+                   <select 
+                     className="w-full px-3 py-1.5 bg-slate-50 focus:bg-white text-slate-900 border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-slate-900 transition-colors cursor-pointer disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500"
+                     value={schoolData.global_settings?.primary_currency || "HTG"}
+                     disabled={!canManageAllCampuses}
+                     onChange={e => {
+                       const selectedPrimary = e.target.value;
+                       const currentSecondary = schoolData.global_settings?.secondary_currency || (selectedPrimary === "HTG" ? "USD" : "HTG");
+                       const newSecondary = selectedPrimary === currentSecondary ? (selectedPrimary === "HTG" ? "USD" : "HTG") : currentSecondary;
+                       const updatedSettings = {
+                         ...(schoolData.global_settings || {}),
+                         primary_currency: selectedPrimary,
+                         secondary_currency: newSecondary
+                       };
+                       setSchoolData({...schoolData, global_settings: updatedSettings});
+                     }}
+                   >
+                     <option value="HTG">Gourde Haïtienne (HTG)</option>
+                     <option value="USD">Dollar Américain (USD)</option>
+                   </select>
                  </div>
 
-                 <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs">
-                   <div className="overflow-x-auto custom-scrollbar">
-                     <table className="w-full text-left border-collapse min-w-[400px]">
-                       <thead>
-                         <tr className="bg-slate-50/80 border-b border-slate-200/80">
-                           <th className="px-3 py-2 text-[10px] font-bold text-slate-600 uppercase tracking-wider">Date</th>
-                           <th className="px-3 py-2 text-[10px] font-bold text-slate-600 uppercase tracking-wider">Taux (USD/HTG)</th>
-                           <th className="px-3 py-2 text-[10px] font-bold text-slate-600 uppercase tracking-wider text-right">Statut</th>
-                         </tr>
-                       </thead>
-                       <tbody className="divide-y divide-slate-100">
-                         {(() => {
-                           const pageSize = 5;
-                           const totalPages = Math.ceil(exchangeRates.length / pageSize) || 1;
-                           const currentPage = Math.min(exchangeRatePage, totalPages);
-                           const paginatedRates = exchangeRates.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-
-                           if (exchangeRates.length === 0) {
-                             return (
-                               <tr>
-                                 <td colSpan={3} className="px-4 py-6 text-center">
-                                   <div className="flex flex-col items-center justify-center text-slate-400 space-y-1">
-                                     <CircleDollarSign size={20} className="opacity-30" />
-                                     <p className="text-xs font-bold text-slate-600">Aucun historique de taux</p>
-                                     <p className="text-[11px] font-medium text-slate-400">Les taux enregistrés apparaîtront ici.</p>
-                                   </div>
-                                 </td>
-                               </tr>
-                             );
-                           }
-
-                           return paginatedRates.map((rate, idx) => {
-                             const absoluteIndex = (currentPage - 1) * pageSize + idx;
-                             return (
-                               <tr key={rate.id} className="hover:bg-slate-50/60 transition-colors">
-                                 <td className="px-3 py-2 text-xs font-medium text-slate-600 whitespace-nowrap">
-                                   {new Date(rate.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                                 </td>
-                                 <td className="px-3 py-2 text-xs font-bold font-mono text-slate-900">
-                                   1 USD = {rate.rate_usd_to_htg} HTG
-                                 </td>
-                                 <td className="px-3 py-2 text-right">
-                                   {absoluteIndex === 0 ? (
-                                     <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-md text-[10px] font-bold uppercase tracking-wider">Actuel</span>
-                                   ) : (
-                                     <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md text-[10px] font-bold uppercase tracking-wider">Ancien</span>
-                                   )}
-                                 </td>
-                               </tr>
-                             );
-                           });
-                         })()}
-                       </tbody>
-                     </table>
+                 {schoolData.global_settings?.multi_currency_enabled && (
+                   <div className="space-y-1">
+                     <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 block">
+                       Devise secondaire
+                     </label>
+                     <select 
+                       className="w-full px-3 py-1.5 bg-slate-50 focus:bg-white text-slate-900 border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-slate-900 transition-colors cursor-pointer disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500"
+                       value={schoolData.global_settings?.secondary_currency || "USD"}
+                       disabled={!canManageAllCampuses}
+                       onChange={e => {
+                         const selectedSecondary = e.target.value;
+                         const currentPrimary = schoolData.global_settings?.primary_currency || (selectedSecondary === "USD" ? "HTG" : "USD");
+                         const newPrimary = selectedSecondary === currentPrimary ? (selectedSecondary === "USD" ? "HTG" : "USD") : currentPrimary;
+                         const updatedSettings = {
+                           ...(schoolData.global_settings || {}),
+                           primary_currency: newPrimary,
+                           secondary_currency: selectedSecondary
+                         };
+                         setSchoolData({...schoolData, global_settings: updatedSettings});
+                       }}
+                     >
+                       <option value="USD">Dollar Américain (USD)</option>
+                       <option value="HTG">Gourde Haïtienne (HTG)</option>
+                     </select>
                    </div>
+                 )}
+               </div>
 
-                   {/* Pagination Footer */}
-                   {exchangeRates.length > 5 && (
-                     <div className="flex items-center justify-between px-3 py-2 bg-slate-50/80 border-t border-slate-200/80 text-xs text-slate-600">
-                       <span className="font-medium text-slate-500 text-[11px]">
-                         Page <strong className="text-slate-800 font-mono">{exchangeRatePage}</strong> sur <strong className="text-slate-800 font-mono">{Math.ceil(exchangeRates.length / 5) || 1}</strong> ({exchangeRates.length} au total)
-                       </span>
+               {schoolData.global_settings?.multi_currency_enabled ? (
+                 <>
+                   {/* Taux actuel & Mise à jour */}
+                   <div className="bg-slate-900 rounded-xl p-3 sm:p-3.5 text-white border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                     <div className="min-w-0">
                        <div className="flex items-center gap-1.5">
-                         <button
-                           type="button"
-                           disabled={exchangeRatePage <= 1}
-                           onClick={() => setExchangeRatePage(p => Math.max(1, p - 1))}
-                           className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 transition-all shadow-2xs flex items-center gap-1 text-[11px] font-bold cursor-pointer"
-                         >
-                           <ChevronLeft size={13} /> Précédent
-                         </button>
-                         <button
-                           type="button"
-                           disabled={exchangeRatePage >= Math.ceil(exchangeRates.length / 5)}
-                           onClick={() => setExchangeRatePage(p => Math.min(Math.ceil(exchangeRates.length / 5), p + 1))}
-                           className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 transition-all shadow-2xs flex items-center gap-1 text-[11px] font-bold cursor-pointer"
-                         >
-                           Suivant <ChevronRight size={13} />
-                         </button>
+                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+                         <span className="text-emerald-400 text-[10px] font-bold tracking-wider uppercase">Taux actuel</span>
+                       </div>
+                       <div className="text-lg sm:text-xl font-black font-mono tracking-tight text-white flex items-baseline gap-1.5">
+                         <span>1 USD =</span>
+                         <span className="text-emerald-400">{exchangeRate?.rate_usd_to_htg || '---'}</span>
+                         <span className="text-slate-300 text-xs font-bold">HTG</span>
                        </div>
                      </div>
-                   )}
+
+                     <div className="flex items-center gap-2 shrink-0">
+                       <div className="relative flex-1 sm:flex-initial">
+                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold font-mono text-[11px]">HTG</span>
+                         <input 
+                           type="number" 
+                           step="0.01"
+                           min="0"
+                           placeholder="Ex: 135"
+                           className="w-full sm:w-32 pl-10 pr-2.5 py-1.5 bg-slate-800 text-white placeholder:text-slate-500 border border-slate-700 rounded-lg text-xs font-mono font-bold outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20 transition-all disabled:opacity-60"
+                           value={newExchangeRate}
+                           disabled={!canManageAllCampuses}
+                           onChange={e => setNewExchangeRate(e.target.value)}
+                           onKeyDown={e => {
+                             if (e.key === 'Enter' && newExchangeRate && canManageAllCampuses && !saving) {
+                               handleUpdateExchangeRate();
+                             }
+                           }}
+                         />
+                       </div>
+                       <button 
+                         type="button"
+                         onClick={handleUpdateExchangeRate} 
+                         disabled={saving || !newExchangeRate || !canManageAllCampuses} 
+                         className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-all shrink-0 cursor-pointer"
+                       >
+                         {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} 
+                         <span>Appliquer</span>
+                       </button>
+                     </div>
+                   </div>
+
+                   {/* Historique des Taux */}
+                   <div className="space-y-1.5 pt-1">
+                     <div className="flex items-center gap-1.5">
+                       <RefreshCw size={12} className="text-slate-500" />
+                       <h4 className="text-[10.5px] font-black text-slate-800 uppercase tracking-wider">
+                         Historique <span className="text-slate-400 font-semibold">({exchangeRates.length})</span>
+                       </h4>
+                     </div>
+
+                     <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
+                       <div className="overflow-x-auto custom-scrollbar">
+                         <table className="w-full text-left border-collapse min-w-[320px]">
+                           <thead>
+                             <tr className="bg-slate-50/70 border-b border-slate-100">
+                               <th className="px-3 py-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Date</th>
+                               <th className="px-3 py-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Taux</th>
+                               <th className="px-3 py-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wider text-right">Statut</th>
+                             </tr>
+                           </thead>
+                           <tbody className="divide-y divide-slate-100">
+                             {(() => {
+                               const pageSize = 5;
+                               const totalPages = Math.ceil(exchangeRates.length / pageSize) || 1;
+                               const currentPage = Math.min(exchangeRatePage, totalPages);
+                               const paginatedRates = exchangeRates.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+                               if (exchangeRates.length === 0) {
+                                 return (
+                                   <tr>
+                                     <td colSpan={3} className="px-4 py-5 text-center text-xs text-slate-400 font-medium">
+                                       Aucun taux enregistré
+                                     </td>
+                                   </tr>
+                                 );
+                               }
+
+                               return paginatedRates.map((rate, idx) => {
+                                 const absoluteIndex = (currentPage - 1) * pageSize + idx;
+                                 return (
+                                   <tr key={rate.id} className="hover:bg-slate-50/60 transition-colors">
+                                     <td className="px-3 py-1.5 text-xs font-medium text-slate-600 whitespace-nowrap">
+                                       {new Date(rate.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                     </td>
+                                     <td className="px-3 py-1.5 text-xs font-bold font-mono text-slate-900">
+                                       1 USD = {rate.rate_usd_to_htg} HTG
+                                     </td>
+                                     <td className="px-3 py-1.5 text-right">
+                                       {absoluteIndex === 0 ? (
+                                         <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded text-[9.5px] font-bold uppercase tracking-wider">Actuel</span>
+                                       ) : (
+                                         <span className="px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded text-[9.5px] font-bold uppercase tracking-wider">Ancien</span>
+                                       )}
+                                     </td>
+                                   </tr>
+                                 );
+                               });
+                             })()}
+                           </tbody>
+                         </table>
+                       </div>
+
+                       {exchangeRates.length > 5 && (
+                         <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50/70 border-t border-slate-100 text-xs">
+                           <span className="font-mono text-[11px] font-semibold text-slate-500">
+                             {exchangeRatePage} / {Math.ceil(exchangeRates.length / 5) || 1}
+                           </span>
+                           <div className="flex items-center gap-1">
+                             <button
+                               type="button"
+                               disabled={exchangeRatePage <= 1}
+                               onClick={() => setExchangeRatePage(p => Math.max(1, p - 1))}
+                               className="p-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 transition-all cursor-pointer"
+                               title="Précédent"
+                             >
+                               <ChevronLeft size={13} />
+                             </button>
+                             <button
+                               type="button"
+                               disabled={exchangeRatePage >= Math.ceil(exchangeRates.length / 5)}
+                               onClick={() => setExchangeRatePage(p => Math.min(Math.ceil(exchangeRates.length / 5), p + 1))}
+                               className="p-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 transition-all cursor-pointer"
+                               title="Suivant"
+                             >
+                               <ChevronRight size={13} />
+                             </button>
+                           </div>
+                         </div>
+                       )}
+                     </div>
+                   </div>
+                 </>
+               ) : (
+                 <div className="px-3 py-2.5 bg-emerald-50/60 border border-emerald-200/70 rounded-xl flex items-center gap-2.5 text-xs">
+                   <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+                   <p className="text-[11.5px] text-slate-700 font-medium">
+                     Devise unique <strong className="font-mono text-emerald-800">{schoolData.global_settings?.primary_currency || "HTG"}</strong> — aucune conversion requise.
+                   </p>
                  </div>
-                </div>
-                  </>
-                ) : (
-                  <div className="p-3.5 bg-emerald-50/60 border border-emerald-200/70 rounded-xl flex items-start sm:items-center gap-3 text-xs text-slate-700">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 border border-emerald-200 shadow-2xs">
-                      <CheckCircle2 size={16} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                        <span>Mode Mono-Devise Actif :</span>
-                        <span className="font-mono text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded font-black">
-                          {schoolData.global_settings?.primary_currency || "HTG"}
-                        </span>
-                      </p>
-                      <p className="text-[11px] text-slate-600 mt-0.5">
-                        Tous les frais de scolarité, encaissements de caisse, factures et salaires sont gérés exclusivement dans cette monnaie officielle unique. Aucun calcul de conversion, aucun barème en devises étrangères ni aucun taux de change n'est requis.
-                      </p>
-                    </div>
-                  </div>
-                )}
-               </div>
+               )}
              </div>
+           </div>
            </div>
        )}
         {activeTab === 'payment_methods' && (
@@ -4157,36 +4129,41 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
         )}
 
         {activeTab === 'security' && (
-          <div className="space-y-3 sm:space-y-3.5 animate-in slide-in-from-right duration-500">
+          <div className="space-y-2.5 animate-in slide-in-from-right duration-300">
             {!canManageAllCampuses && (
-              <div className="bg-amber-50/90 border border-amber-200/80 p-2.5 sm:p-3 rounded-xl flex items-center justify-between gap-3 text-xs text-amber-900 shadow-xs">
+              <div className="bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-900">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Lock size={15} className="text-amber-700 shrink-0" />
-                  <p className="font-medium text-[11px] sm:text-xs leading-tight truncate sm:whitespace-normal">
-                    <strong className="font-bold">Droits limités (Annexe) :</strong> Vous pouvez modifier votre mot de passe. Les règles globales d'établissement sont administrées par le Siège.
-                  </p>
+                  <Lock size={14} className="text-amber-700 shrink-0" />
+                  <span className="font-medium text-[11px] sm:text-xs truncate">
+                    Accès limité ({schoolTypeMeta.campusBadge}) — mot de passe uniquement.
+                  </span>
                 </div>
-                <span className="px-2 py-0.5 bg-amber-100 text-amber-900 font-mono text-[10px] font-bold rounded uppercase shrink-0">
-                  Annexe
+                <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 font-mono text-[9.5px] font-bold rounded uppercase shrink-0">
+                  {schoolTypeMeta.campusBadge}
                 </span>
               </div>
             )}
 
-            {/* Sécurité du Compte (Accès & Authentification) */}
-            <div className="bg-white rounded-xl shadow-2xs border border-slate-200/90 overflow-hidden">
-              <div className="p-2.5 sm:p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 bg-slate-50/70">
-                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-slate-900 text-emerald-400 flex items-center justify-center shrink-0 border border-slate-800 shadow-2xs">
-                    <Key size={15} />
+            {/* 1. Mot de passe */}
+            <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+              <div className="px-3 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-slate-900 text-emerald-400 flex items-center justify-center shrink-0">
+                    <Key size={14} />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900">
-                        Sécurité du Compte & Authentification
+                        Mot de passe
                       </h3>
+                      {(isLocalMode || isStrictlyOffline) && (
+                        <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                          {isLocalMode ? 'Cloud requis' : 'Hors-ligne'}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
-                      Compte connecté : <strong className="text-slate-700 font-semibold font-mono">{user.email}</strong>
+                    <p className="text-[11px] text-slate-500 font-mono truncate">
+                      {user.email}
                     </p>
                   </div>
                 </div>
@@ -4194,83 +4171,71 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                 <button 
                   type="button"
                   onClick={handleUpdatePassword} 
-                  disabled={saving || !securityData.newPassword || !securityData.confirmPassword} 
-                  className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all shadow-2xs active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 self-end sm:self-center cursor-pointer"
-                  title="Valider la mise à jour du mot de passe"
+                  disabled={saving || isLocalMode || isStrictlyOffline || !securityData.newPassword || !securityData.confirmPassword} 
+                  className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+                  title={isLocalMode || isStrictlyOffline ? "Connexion Cloud requise" : "Mettre à jour le mot de passe"}
                 >
-                  {saving ? (
-                    <>
-                      <Loader2 size={13} className="animate-spin text-emerald-400" />
-                      <span>Mise à jour...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save size={13} className="text-emerald-400" />
-                      <span className="hidden sm:inline">Changer le mot de passe</span>
-                      <span className="sm:hidden">Enregistrer</span>
-                    </>
-                  )}
+                  {saving ? <Loader2 size={12} className="animate-spin text-emerald-400" /> : <Save size={12} className="text-emerald-400" />}
+                  <span>Mettre à jour</span>
                 </button>
               </div>
 
-              <div className="p-3 sm:p-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+              <div className="p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 ml-0.5">
-                      <span>Nouveau mot de passe</span>
-                      <span className={`text-[10px] font-medium ${securityData.newPassword.length >= 6 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                        {securityData.newPassword.length >= 6 ? '✓ 6 car. min' : '6 car. min'}
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                      <span>Nouveau</span>
+                      <span className={`text-[10px] ${securityData.newPassword.length >= 6 ? 'text-emerald-600 font-bold' : 'text-slate-400 font-medium'}`}>
+                        {securityData.newPassword.length >= 6 ? '✓ 6+ car.' : 'Min. 6 car.'}
                       </span>
                     </div>
                     <div className="relative">
                       <input 
                         type={showPassword ? "text" : "password"}
-                        className="w-full pl-3 pr-9 py-1.5 sm:py-2 bg-slate-50/70 text-slate-900 border border-slate-200 rounded-lg text-xs font-mono font-bold tracking-wider outline-none focus:bg-white focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-all shadow-2xs placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400"
-                        placeholder="Au moins 6 caractères"
+                        disabled={isLocalMode || isStrictlyOffline}
+                        className="w-full pl-3 pr-9 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-lg text-xs font-mono font-bold tracking-wider outline-none focus:bg-white focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-all placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 disabled:opacity-60"
+                        placeholder="Nouveau mot de passe"
                         value={securityData.newPassword}
                         onChange={e => setSecurityData({...securityData, newPassword: e.target.value})}
                       />
                       <button 
                         type="button" 
                         onClick={() => setShowPassword(!showPassword)} 
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded transition-colors cursor-pointer"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
                         title={showPassword ? "Masquer" : "Afficher"}
                       >
-                        {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                        {showPassword ? <EyeOff size={13} /> : <Eye size={13} />}
                       </button>
                     </div>
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 ml-0.5">
-                      <span>Confirmer le mot de passe</span>
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                      <span>Confirmation</span>
                       {securityData.confirmPassword && (
                         <span className={`text-[10px] font-bold flex items-center gap-0.5 ${securityData.newPassword === securityData.confirmPassword ? 'text-emerald-600' : 'text-rose-600'}`}>
                           {securityData.newPassword === securityData.confirmPassword ? (
-                            <>
-                              <Check size={11} /> Identique
-                            </>
-                          ) : (
-                            'Différent'
-                          )}
+                            <><Check size={10} /> Identique</>
+                          ) : 'Différent'}
                         </span>
                       )}
                     </div>
                     <div className="relative">
                       <input 
                         type={showPassword ? "text" : "password"}
-                        className="w-full pl-3 pr-9 py-1.5 sm:py-2 bg-slate-50/70 text-slate-900 border border-slate-200 rounded-lg text-xs font-mono font-bold tracking-wider outline-none focus:bg-white focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-all shadow-2xs placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400"
-                        placeholder="Répétez le mot de passe"
+                        disabled={isLocalMode || isStrictlyOffline}
+                        className="w-full pl-3 pr-9 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-lg text-xs font-mono font-bold tracking-wider outline-none focus:bg-white focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-all placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 disabled:opacity-60"
+                        placeholder="Répéter le mot de passe"
                         value={securityData.confirmPassword}
                         onChange={e => setSecurityData({...securityData, confirmPassword: e.target.value})}
                       />
                       <button 
                         type="button" 
                         onClick={() => setShowPassword(!showPassword)} 
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded transition-colors cursor-pointer"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
                         title={showPassword ? "Masquer" : "Afficher"}
                       >
-                        {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                        {showPassword ? <EyeOff size={13} /> : <Eye size={13} />}
                       </button>
                     </div>
                   </div>
@@ -4278,105 +4243,90 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
               </div>
             </div>
 
-            {/* Politique d'Inactivité & Maintenance de Session */}
+            {/* 2. Verrouillage & Droits d'accès */}
             {(user.role === 'SUPER_ADMIN' || user.role === 'SCHOOL_ADMIN' || user.role === 'DIRECTOR' || user.is_super_admin) && (
               <>
-                <div className="bg-white rounded-xl shadow-2xs border border-slate-200/90 overflow-hidden">
-                  <div className="p-2.5 sm:p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 bg-slate-50/70">
-                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-100 shadow-2xs">
-                        <Clock size={15} />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900">
-                          Politique d'Inactivité & Verrouillage
-                        </h3>
-                        <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
-                          Verrouillage automatique de session après inactivité
-                        </p>
+                <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-100">
+                      <Clock size={14} />
+                    </div>
+                    <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900 truncate">
+                      Verrouillage d'inactivité
+                    </h3>
+                  </div>
+
+                  <div className="flex items-center flex-wrap gap-2 justify-between sm:justify-end">
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      {canManageAllCampuses && (
+                        <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                          {[5, 10, 15, 30, 60].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setSessionTimeoutInput(preset)}
+                              className={`px-2 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                                sessionTimeoutInput === preset
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'text-slate-600 hover:bg-white'
+                              }`}
+                            >
+                              {preset}m
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1">
+                        <input 
+                          type="number" 
+                          min={1} 
+                          max={120}
+                          className="w-14 px-2 py-1 bg-slate-50 text-slate-900 border border-slate-200 rounded-lg text-xs font-mono font-bold text-center outline-none focus:bg-white focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/10 disabled:opacity-60"
+                          value={sessionTimeoutInput}
+                          disabled={!canManageAllCampuses}
+                          onChange={e => setSessionTimeoutInput(Math.max(1, parseInt(e.target.value) || 1))}
+                        />
+                        <span className="text-[11px] font-bold font-mono text-slate-500">min</span>
                       </div>
                     </div>
-                    
+
                     <button 
                       type="button"
                       onClick={handleSaveSecurityPolicy} 
-                      disabled={saving || !canManageAllCampuses} 
-                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all shadow-2xs active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 self-end sm:self-center cursor-pointer"
+                      disabled={saving || !canManageAllCampuses || (isStrictlyOffline && !isLocalMode)} 
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
                     >
-                      {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                      {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
                       <span>Enregistrer</span>
                     </button>
                   </div>
-
-                  <div className="p-3 sm:p-3.5">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-slate-50/80 p-2.5 sm:p-3 rounded-lg border border-slate-200/80">
-                      <span className="text-xs font-bold text-slate-800">
-                        Délai d'inactivité avant verrouillage
-                      </span>
-                      
-                      <div className="flex items-center flex-wrap gap-2 shrink-0">
-                        {canManageAllCampuses && (
-                          <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
-                            {[5, 10, 15, 30, 60].map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                onClick={() => setSessionTimeoutInput(preset)}
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer ${
-                                  sessionTimeoutInput === preset
-                                    ? 'bg-indigo-600 text-white shadow-2xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                                }`}
-                              >
-                                {preset}m
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        <div className="flex items-center gap-1.5">
-                          <input 
-                            type="number" 
-                            min={1} 
-                            max={120}
-                            className="w-16 px-2.5 py-1 bg-white text-slate-900 border border-slate-200 rounded-lg text-xs font-mono font-bold text-center outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/10 disabled:opacity-75 disabled:bg-slate-100 disabled:text-slate-500 shadow-2xs"
-                            value={sessionTimeoutInput}
-                            disabled={!canManageAllCampuses}
-                            onChange={e => setSessionTimeoutInput(Math.max(1, parseInt(e.target.value) || 1))}
-                          />
-                          <span className="text-xs font-bold font-mono text-slate-600">min</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
                 </div>
 
-                {/* Maintenance & Synchronisation des Permissions */}
-                <div className="bg-white rounded-xl shadow-2xs border border-slate-200/90 overflow-hidden">
-                  <div className="p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/70">
-                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-100 shadow-2xs">
-                        <RefreshCw size={15} />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900">
-                          Maintenance & Droits d'Accès
-                        </h3>
-                        <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
-                          Resynchronisation des permissions et des profils de l'établissement
-                        </p>
-                      </div>
+                {/* 3. Droits d'accès */}
+                <div className="bg-white rounded-xl border border-slate-200/90 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-100">
+                      <RefreshCw size={14} />
                     </div>
-                    
-                    <button 
-                      type="button"
-                      onClick={handleRepairPermissions} 
-                      disabled={saving || !canManageAllCampuses}
-                      className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all shadow-2xs active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap self-end sm:self-center cursor-pointer"
-                    >
-                      {saving ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />} 
-                      <span>Réparer Permissions</span>
-                    </button>
+                    <div className="min-w-0">
+                      <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900 truncate">
+                        Droits d'accès
+                      </h3>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        Profils &amp; permissions de {schoolTypeMeta.institutionShort}
+                      </p>
+                    </div>
                   </div>
+                  
+                  <button 
+                    type="button"
+                    onClick={handleRepairPermissions} 
+                    disabled={saving || !canManageAllCampuses || (isStrictlyOffline && !isLocalMode)}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+                  >
+                    {saving ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />} 
+                    <span>Réparer</span>
+                  </button>
                 </div>
               </>
             )}
@@ -4750,15 +4700,15 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                 <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl border border-slate-200 space-y-2">
                   <p className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">Données incluses dans le paquet :</p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px] font-medium text-slate-700">
-                    <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Dossiers élèves</span>
+                    <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Dossiers {activeTerminology.students.toLowerCase()}</span>
                     <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Frais & Règlements</span>
-                    <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Notes & Bulletins</span>
+                    <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Notes & {activeTerminology.reportCardTitle}</span>
                     <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Personnel & Rôles</span>
                     <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Horaires de cours</span>
                     <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Présences & Retards</span>
                     <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Registre Discipline</span>
                     <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Caisse & Dépenses</span>
-                    <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Paramètres d'école</span>
+                    <span className="flex items-center gap-1.5"><CheckCircle2 size={12} className="text-emerald-600 shrink-0" /> Paramètres généraux</span>
                   </div>
                 </div>
 

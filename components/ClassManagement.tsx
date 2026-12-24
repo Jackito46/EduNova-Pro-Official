@@ -3598,121 +3598,118 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
   }
 
   return (
-    <div className="space-y-3.5 sm:space-y-4 animate-in fade-in duration-300 max-w-7xl mx-auto pb-16">
-      {/* Compact Modern Header */}
-      <header className="bg-white p-3.5 sm:p-4 rounded-2xl shadow-xs border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 bg-blue-50/80 text-blue-600 rounded-xl flex items-center justify-center shadow-2xs border border-blue-100/80 shrink-0">
-            <GraduationCap size={20} />
+    <div className="space-y-3 animate-in fade-in duration-300 max-w-7xl mx-auto pb-12">
+      {/* Compact Header */}
+      <header className="bg-white px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center border border-blue-100 shrink-0">
+            <GraduationCap size={17} />
           </div>
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-              Structure Académique
-            </h2>
-            <p className="text-slate-500 text-xs font-medium">
-              Gestion centralisée des {terminology.classes.toLowerCase()} & {terminology.subjects.toLowerCase()}
-            </p>
-          </div>
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+            Structure Académique
+          </h2>
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <div className="relative flex-1 sm:w-64">
+          <div className="relative flex-1 sm:w-60">
             <Search
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-              size={15}
+              size={14}
             />
             <input
               type="text"
               placeholder={`Filtrer les ${terminology.classes.toLowerCase()}...`}
-              className="w-full pl-9 pr-3 py-1.5 bg-slate-50/70 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10 outline-none transition-all shadow-2xs placeholder:text-slate-400"
+              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs font-medium focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10 outline-none transition-all placeholder:text-slate-400"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
           <button
             onClick={fetchData}
-            className="p-2 bg-slate-50 text-slate-600 rounded-xl hover:text-blue-600 hover:bg-slate-100 border border-slate-200/80 transition-all shadow-2xs cursor-pointer shrink-0"
+            className="p-2 bg-slate-50 text-slate-600 rounded-xl hover:text-blue-600 hover:bg-slate-100 border border-slate-200/80 transition-all cursor-pointer shrink-0"
             title="Rafraîchir"
           >
-            <RefreshCw size={15} />
+            <RefreshCw size={14} />
           </button>
         </div>
       </header>
 
       {notification && (
         <div
-          className={`p-3.5 rounded-xl flex items-center gap-2.5 animate-in slide-in-from-top duration-200 shadow-2xs ${notification.type === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200/80" : "bg-rose-50 text-rose-800 border border-rose-200/80"}`}
+          className={`px-3 py-2.5 rounded-xl flex items-center gap-2 animate-in slide-in-from-top duration-200 ${notification.type === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200/80" : "bg-rose-50 text-rose-800 border border-rose-200/80"}`}
         >
           {notification.type === "success" ? (
-            <CheckCircle2 size={18} className="shrink-0 text-emerald-600" />
+            <CheckCircle2 size={16} className="shrink-0 text-emerald-600" />
           ) : (
-            <AlertCircle size={18} className="shrink-0 text-rose-600" />
+            <AlertCircle size={16} className="shrink-0 text-rose-600" />
           )}
-          <p className="font-medium text-xs sm:text-sm">{notification.message}</p>
+          <p className="font-medium text-xs">{notification.message}</p>
           <button
             onClick={() => setNotification(null)}
             className="ml-auto p-1 hover:bg-black/5 rounded-lg text-slate-500 cursor-pointer"
           >
-            <X size={15} />
+            <X size={14} />
           </button>
         </div>
       )}
 
-      {/* Main Module Tabs (Classes, Subjects, Matrix, Dashboard) */}
-      <div className="bg-white p-1 rounded-2xl shadow-xs border border-slate-200/80 flex gap-1 overflow-x-auto custom-scrollbar">
+      {/* Main Module Tabs */}
+      <div className="bg-white p-1 rounded-xl border border-slate-200/80 flex gap-1 overflow-x-auto no-scrollbar">
         {[
           { id: "classes", label: terminology.classes, icon: GraduationCap },
           {
             id: "subjects",
-            label: `${terminology.subjects} Globales`,
+            label: terminology.subjects,
             icon: BookOpen,
           },
           {
             id: "matrix",
-            label: `Plan par ${terminology.class}`,
+            label: "Programmes",
             icon: Layers,
           },
           {
             id: "dashboard",
-            label: "Tableau de Bord",
+            label: "Outils",
             icon: Sparkles,
           },
         ].map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id as any)}
-            className={`flex-1 min-w-[120px] px-3.5 py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            className={`flex-1 min-w-[96px] px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === tab.id
-                ? "bg-blue-50 text-blue-700 shadow-2xs border border-blue-200/60"
+                ? "bg-blue-50 text-blue-700 border border-blue-200/60"
                 : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
             }`}
           >
-            <tab.icon size={15} />
+            <tab.icon size={14} />
             <span>{tab.label}</span>
           </button>
         ))}
       </div>
 
-      <div className="mt-3.5 sm:mt-4">
+      <div>
         {activeTab === "classes" && (
-          <div className="space-y-4 sm:space-y-5">
-            <div className="flex bg-slate-100/80 p-1 rounded-xl border border-slate-200/60 w-full max-w-2xl mx-auto mb-3.5 overflow-x-auto custom-scrollbar animate-in fade-in duration-200">
+          <div className="space-y-3.5">
+            <div className="flex bg-slate-100/80 p-1 rounded-xl border border-slate-200/60 w-full max-w-xl mx-auto overflow-x-auto no-scrollbar">
               {availableTabs.map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setAcademicTab(tab)}
-                  className={`flex-1 min-w-[100px] flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                  className={`flex-1 min-w-[84px] flex items-center justify-center gap-1.5 py-1 px-2.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                     academicTab === tab
                       ? "bg-white text-blue-700 shadow-2xs border border-slate-200/60"
                       : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
                   {tab === "Tous les cycles" ? (
-                    <Layers size={14} />
+                    <Layers size={13} />
                   ) : (
-                    <GraduationCap size={14} />
+                    <GraduationCap size={13} />
                   )}
-                  <span className="whitespace-nowrap">{tab}</span>
+                  <span className="whitespace-nowrap">
+                    {tab === "Tous les cycles" ? "Tous" : tab}
+                  </span>
                 </button>
               ))}
             </div>
@@ -3721,25 +3718,44 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
               const groupedAll = getGroupedClasses(classes, academicTab) || {};
               const groupedFiltered = getGroupedClasses(filteredClasses, academicTab) || {};
               const disciplines = Object.keys(groupedAll);
+              const canEditStructure =
+                user.role === UserRole.SUPER_ADMIN ||
+                user.role === UserRole.SCHOOL_ADMIN ||
+                user.role === UserRole.DIRECTOR;
 
               const renderGrids = () => (
-                <div className="space-y-4 sm:space-y-5 animate-in fade-in slide-in-from-bottom-3 duration-300">
+                <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-200">
                   {Object.entries(groupedFiltered)
                     .filter(
                       ([groupName]) => cycleTab === "Tous" || cycleTab === groupName,
                     )
                     .filter(([_, groupClasses]) => groupClasses.length > 0)
                     .map(([groupName, groupClasses]) => (
-                      <div key={groupName} className="space-y-3">
-                        <div className="flex items-center gap-2.5 border-b border-gray-200/80 pb-1.5">
-                          <h3 className="text-base font-extrabold text-gray-800">
-                            {groupName}
-                          </h3>
-                          <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-xs font-bold border border-blue-100">
-                            {groupClasses.length} {terminology.classes}
-                          </span>
+                      <div key={groupName} className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <h3 className="text-sm sm:text-base font-extrabold text-slate-800 truncate">
+                              {groupName}
+                            </h3>
+                            <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold border border-blue-100 shrink-0">
+                              {groupClasses.length}
+                            </span>
+                          </div>
+                          {canEditStructure && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(`/classes/ajouter?type=${academicTab}`)
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-300 text-xs font-bold transition-all cursor-pointer shrink-0"
+                              title={`Ajouter (${groupName.replace("Cycle: ", "")})`}
+                            >
+                              <Plus size={13} />
+                              <span className="hidden sm:inline">Ajouter</span>
+                            </button>
+                          )}
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
                           {groupClasses.map((cls) => {
                             const classAssocs = associations.filter((a) => a.class_id === cls.id);
                             const totalCoef = classAssocs.reduce(
@@ -3751,150 +3767,103 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                             return (
                               <div
                                 key={cls.id}
-                                className="bg-white rounded-xl p-3.5 sm:p-4 shadow-xs border border-gray-200/80 hover:shadow-md hover:border-blue-300 transition-all group relative overflow-hidden flex flex-col justify-between min-h-[220px]"
+                                className="bg-white rounded-xl p-3 border border-slate-200/80 hover:shadow-sm hover:border-blue-300 transition-all group flex flex-col justify-between gap-2.5"
                               >
-                                <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-blue-500/5 to-indigo-500/10 rounded-full -mr-12 -mt-12 pointer-events-none group-hover:scale-125 transition-transform duration-300"></div>
-
-                                <div className="relative z-10 flex flex-col h-full justify-between flex-1">
-                                  <div>
-                                    <div className="flex justify-between items-start mb-2">
-                                      <div className="w-8 h-8 sm:w-9 sm:h-9 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center shadow-2xs group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                                        <GraduationCap size={18} />
+                                <div className="space-y-2">
+                                  <div className="flex justify-between items-center gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <div className="w-7 h-7 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-colors shrink-0">
+                                        <GraduationCap size={15} />
                                       </div>
-
-                                      <div className="flex items-center gap-1.5">
-                                        {studentCount > 0 ? (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                                            <Users size={11} />
-                                            {studentCount} {academicTab === "Universitaire" ? "étudiant(s)" : academicTab === "Professionnelle" ? "apprenant(s)" : "élève(s)"}
-                                          </span>
-                                        ) : (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-500 border border-gray-200">
-                                            Structure active
+                                      <h4 className="text-sm font-bold text-slate-900 leading-tight truncate">
+                                        {formatDisciplineName(cls.name)}
+                                        {getRomanSuffix(cls.name) && (
+                                          <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-blue-50 text-blue-800 border border-blue-200 align-middle">
+                                            Niv. {getRomanSuffix(cls.name)}
                                           </span>
                                         )}
-
-                                        {(user.role === UserRole.SUPER_ADMIN ||
-                                          user.role === UserRole.SCHOOL_ADMIN ||
-                                          user.role === UserRole.DIRECTOR) && (
-                                          <div className="flex gap-1 ml-1 md:opacity-80 md:group-hover:opacity-100 transition-opacity">
-                                            <button
-                                              onClick={() =>
-                                                navigate(`/classes/modifier/${cls.id}`)
-                                              }
-                                              className="p-1 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
-                                              title="Modifier la structure"
-                                            >
-                                              <Edit2 size={14} />
-                                            </button>
-                                            <button
-                                              onClick={() =>
-                                                triggerDeleteClass(cls.id, cls.name)
-                                              }
-                                              className="p-1 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                              title={`Supprimer ce/cette ${terminology.class.toLowerCase()}`}
-                                            >
-                                              <Trash2 size={14} />
-                                            </button>
-                                          </div>
-                                        )}
-                                      </div>
+                                      </h4>
                                     </div>
 
-                                    <h4 className="text-sm sm:text-base font-bold text-gray-900 leading-tight flex flex-wrap items-center gap-1.5 mb-2.5">
-                                      <span>{formatDisciplineName(cls.name)}</span>
-                                      {getRomanSuffix(cls.name) && (
-                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-blue-100/85 text-blue-800 border border-blue-200">
-                                          Niveau {getRomanSuffix(cls.name)}
-                                        </span>
-                                      )}
-                                    </h4>
-
-                                    <div className="space-y-1.5 text-xs">
-                                      {/* Programme & Coefs */}
-                                      <div className="flex items-center justify-between p-2 bg-indigo-50/40 rounded-lg border border-indigo-100/80">
-                                        <div className="flex items-center gap-1.5">
-                                          <BookOpen size={14} className="text-indigo-600" />
-                                          <span className="font-semibold text-indigo-900 text-xs">
-                                            {terminology.subjects}
-                                          </span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="font-extrabold text-indigo-700 bg-white px-1.5 py-0.5 rounded border border-indigo-100 text-[11px] shadow-2xs">
-                                            {cls.subjects_count || 0} matière(s)
-                                          </span>
-                                          {totalCoef > 0 && (
-                                            <span className="text-[10px] font-extrabold text-indigo-600 bg-indigo-100/70 px-1.5 py-0.5 rounded">
-                                              {academicTab === "Universitaire" ? `${totalCoef} ECTS` : `Coef. ${totalCoef}`}
-                                            </span>
-                                          )}
-                                        </div>
+                                    {canEditStructure && (
+                                      <div className="flex items-center gap-0.5 shrink-0">
+                                        <button
+                                          onClick={() =>
+                                            navigate(`/classes/modifier/${cls.id}`)
+                                          }
+                                          className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                                          title="Modifier"
+                                        >
+                                          <Edit2 size={13} />
+                                        </button>
+                                        <button
+                                          onClick={() =>
+                                            triggerDeleteClass(cls.id, cls.name)
+                                          }
+                                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                          title={`Supprimer`}
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
                                       </div>
-
-                                      {/* Professeur Titulaire */}
-                                      <div className="flex items-center justify-between p-2 bg-gray-50/80 rounded-lg border border-gray-100">
-                                        <div className="flex items-center gap-1.5">
-                                          <UserCheck size={14} className="text-gray-500" />
-                                          <span className="font-semibold text-gray-600 text-xs">
-                                            {academicTab === "Universitaire" ? "Resp. Niveau" : "Titulaire"}
-                                          </span>
-                                        </div>
-                                        <span className={`font-bold text-[11px] truncate max-w-[130px] ${cls.teacher_name ? "text-gray-900" : "text-gray-400 italic font-normal"}`}>
-                                          {cls.teacher_name || "Non attribué"}
-                                        </span>
-                                      </div>
-
-                                      {/* Salle / Local */}
-                                      {cls.room && (
-                                        <div className="flex items-center justify-between p-2 bg-gray-50/80 rounded-lg border border-gray-100">
-                                          <div className="flex items-center gap-1.5">
-                                            <Building2 size={14} className="text-gray-500" />
-                                            <span className="font-semibold text-gray-600 text-xs">Salle / Local</span>
-                                          </div>
-                                          <span className="font-bold text-[11px] text-gray-900 bg-white px-2 py-0.5 rounded border border-gray-200">
-                                            {cls.room}
-                                          </span>
-                                        </div>
-                                      )}
-                                    </div>
+                                    )}
                                   </div>
 
-                                  <button
-                                    onClick={() => {
-                                      setActiveTab("matrix");
-                                      window.scrollTo({ top: 300, behavior: "smooth" });
-                                    }}
-                                    className="w-full py-2 mt-3 bg-gray-900 text-white rounded-xl text-xs font-bold hover:bg-blue-600 transition-colors shadow-2xs flex items-center justify-center gap-1.5 group/btn cursor-pointer"
-                                  >
-                                    <BookOpen size={13} className="group-hover/btn:scale-110 transition-transform" />
-                                    <span>Gérer le Programme & Cours</span>
-                                  </button>
+                                  <div className="flex items-center flex-wrap gap-1.5 text-[11px]">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                                      <Users size={10} />
+                                      {studentCount}{" "}
+                                      {academicTab === "Universitaire"
+                                        ? studentCount > 1 ? "étudiants" : "étudiant"
+                                        : academicTab === "Professionnelle"
+                                        ? studentCount > 1 ? "apprenants" : "apprenant"
+                                        : studentCount > 1 ? terminology.students.toLowerCase() : terminology.student.toLowerCase()}
+                                    </span>
+
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                                      <BookOpen size={10} />
+                                      {cls.subjects_count || 0}{" "}
+                                      {(cls.subjects_count || 0) > 1
+                                        ? terminology.subjects.toLowerCase()
+                                        : terminology.subject.toLowerCase()}
+                                    </span>
+
+                                    {totalCoef > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded-full font-bold text-indigo-600 bg-indigo-100/70">
+                                        {academicTab === "Universitaire" ? `${totalCoef} ECTS` : `Coef. ${totalCoef}`}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 pt-1.5 border-t border-slate-100">
+                                    <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                      <UserCheck size={12} className="text-slate-400 shrink-0" />
+                                      <span className={cls.teacher_name ? "font-semibold text-slate-700 truncate" : "italic text-slate-400"}>
+                                        {cls.teacher_name || "Non attribué"}
+                                      </span>
+                                    </span>
+                                    {cls.room && (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 shrink-0">
+                                        <Building2 size={10} />
+                                        {cls.room}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
+
+                                <button
+                                  onClick={() => {
+                                    setActiveTab("matrix");
+                                    window.scrollTo({ top: 300, behavior: "smooth" });
+                                  }}
+                                  className="w-full py-1.5 bg-slate-900 text-white rounded-lg text-xs font-bold hover:bg-blue-600 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <BookOpen size={12} />
+                                  <span>Programme &amp; Cours</span>
+                                </button>
                               </div>
                             );
                           })}
-                          {(user.role === UserRole.SUPER_ADMIN ||
-                            user.role === UserRole.SCHOOL_ADMIN ||
-                            user.role === UserRole.DIRECTOR) && (
-                            <button
-                              onClick={() =>
-                                navigate(`/classes/ajouter?type=${academicTab}`)
-                              }
-                              className="bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl p-5 flex flex-col items-center justify-center text-gray-400 hover:border-blue-400 hover:text-blue-600 hover:bg-blue-50/40 transition-all min-h-[200px] group cursor-pointer"
-                            >
-                              <Plus
-                                size={26}
-                                className="mb-1.5 group-hover:scale-110 transition-transform text-gray-400 group-hover:text-blue-600"
-                              />
-                              <span className="font-bold text-xs text-center leading-normal">
-                                Nouvelle Niveau / Promotion
-                                <br />
-                                <span className="text-[10px] font-medium text-gray-500 group-hover:text-blue-500">
-                                  ({groupName.replace("Cycle: ", "")})
-                                </span>
-                              </span>
-                            </button>
-                          )}
                         </div>
                       </div>
                     ))}
@@ -4655,227 +4624,207 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
         )}
 
         {activeTab === "dashboard" && (
-          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-350">
-            {/* Stats Overview */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex items-center gap-4">
-                <div className="p-3 bg-blue-50 text-blue-600 rounded-lg">
-                  <GraduationCap size={24} />
+          <div className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-200">
+            {/* Compact KPI Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 flex items-center gap-3">
+                <div className="p-2 bg-blue-50 text-blue-600 rounded-lg shrink-0">
+                  <GraduationCap size={18} />
                 </div>
-                <div>
-                  <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                    {terminology.classes} Actives
-                  </h4>
-                  <p className="text-2xl font-bold text-gray-900">{classes.length}</p>
-                </div>
-              </div>
-
-              <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex items-center gap-4">
-                <div className="p-3 bg-indigo-50 text-indigo-600 rounded-lg">
-                  <BookOpen size={24} />
-                </div>
-                <div>
-                  <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                    {terminology.subjects} Enregistrés
-                  </h4>
-                  <p className="text-2xl font-bold text-gray-900">{subjects.length}</p>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">
+                    {terminology.classes} actives
+                  </span>
+                  <p className="text-xl font-black text-slate-900 leading-tight">{classes.length}</p>
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex items-center gap-4">
-                <div className="p-3 bg-violet-50 text-violet-600 rounded-lg">
-                  <Sparkles size={24} />
+              <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 flex items-center gap-3">
+                <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg shrink-0">
+                  <BookOpen size={18} />
                 </div>
-                <div>
-                  <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                    Type de Session
-                  </h4>
-                  <p className="text-sm font-bold text-gray-900 truncate">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">
+                    {terminology.subjects}
+                  </span>
+                  <p className="text-xl font-black text-slate-900 leading-tight">{subjects.length}</p>
+                </div>
+              </div>
+
+              <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 flex items-center gap-3">
+                <div className="p-2 bg-violet-50 text-violet-600 rounded-lg shrink-0">
+                  <Sparkles size={18} />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">
+                    Structure
+                  </span>
+                  <p className="text-sm font-bold text-slate-900 truncate">
                     {school?.school_type === "UNIVERSITY"
                       ? "Universitaire"
                       : school?.school_type === "PROFESSIONAL"
-                        ? "Professionnelle / Technique"
+                        ? "Professionnelle"
                         : "Classique"}
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* Bento Grid Tools */}
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-              <div className="p-6 border-b border-gray-200">
-                <h3 className="text-lg font-bold text-gray-950 flex items-center gap-2">
-                  <Sparkles size={20} className="text-blue-500 animate-pulse" />
-                  Tableau de Bord Académique & Outils de Session
+            {/* Balanced Compact Tools Grid */}
+            <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2">
+                <Sparkles size={15} className="text-blue-600 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+                  Outils de structure
                 </h3>
-                <p className="text-xs text-gray-500 mt-1">
-                  Gérez la cohérence de vos {terminology.classes.toLowerCase()} et {terminology.subjects.toLowerCase()}, l'intégration automatisée des programmes et la maintenance de votre structure académique.
-                </p>
               </div>
 
-              <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6 bg-slate-50/50">
-                
-                {/* CARD 1: Réparer la session (Administrateurs uniquement) */}
+              <div className="p-3 sm:p-3.5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3 bg-slate-50/40">
+                {/* CARD 1: Réparation */}
                 {(user.role === UserRole.SUPER_ADMIN ||
                   user.role === UserRole.SCHOOL_ADMIN ||
                   user.role === UserRole.DIRECTOR ||
                   user.is_super_admin) && (
-                  <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center gap-3 mb-3">
-                        <div className="p-2 bg-red-50 text-red-600 rounded-lg">
-                          <RefreshCw size={18} />
+                  <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <div className="p-1.5 bg-rose-50 text-rose-600 rounded-lg shrink-0">
+                          <RefreshCw size={15} />
                         </div>
-                        <h4 className="font-extrabold text-gray-900 text-sm">
-                          Réparation Profonde & Cohérence
+                        <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">
+                          Réparer la cohérence
                         </h4>
                       </div>
-                      <p className="text-[11px] text-gray-600 leading-relaxed">
-                        Si vous faites face à des {terminology.subjects.toLowerCase()} invisibles, des {terminology.options.toLowerCase()} vides ou des anomalies de liaison de {terminology.academicYears.toLowerCase()}, cet outil unifie automatiquement toutes les structures orphelines sous votre ID établissement unique. (Sûr et non-destructif)
+                      <p className="text-[11px] text-slate-500 leading-snug">
+                        Unifie les structures orphelines sans perte de données.
                       </p>
                     </div>
-                    <div className="mt-5">
-                      <button
-                        onClick={handleRepairSession}
-                        disabled={isMigrating}
-                        className="w-full py-2 px-4 text-xs font-bold rounded-lg border border-gray-200 bg-white text-gray-750 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                      >
-                        <RefreshCw
-                          size={13}
-                          className={isMigrating ? "animate-spin text-red-500" : ""}
-                        />
-                        Réparer la Session
-                      </button>
-                    </div>
+                    <button
+                      onClick={handleRepairSession}
+                      disabled={isMigrating}
+                      className="w-full py-1.5 px-3 text-xs font-bold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw
+                        size={12}
+                        className={isMigrating ? "animate-spin text-rose-500" : ""}
+                      />
+                      Réparer
+                    </button>
                   </div>
                 )}
 
-                {/* CARD 2: Injecter les standards */}
+                {/* CARD 2: Standards */}
                 {(user.role === UserRole.SUPER_ADMIN || user.is_super_admin) && (
-                  <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center gap-3 mb-3">
-                        <div className="p-2 bg-emerald-50 text-emerald-600 rounded-lg">
-                          <BookOpen size={18} />
+                  <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <div className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg shrink-0">
+                          <BookOpen size={15} />
                         </div>
-                        <h4 className="font-extrabold text-gray-900 text-sm">
-                          {terminology.subjects} Standards
+                        <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">
+                          {terminology.subjects} standards
                         </h4>
                       </div>
-                      <p className="text-[11px] text-gray-600 leading-relaxed">
-                        {school?.school_type === "UNIVERSITY"
-                          ? `Injectez d'un clic le catalogue complet des ${terminology.subjects.toLowerCase()} et unités d'enseignement officielles de référence.`
-                          : school?.school_type === "PROFESSIONAL"
-                          ? `Injectez d'un clic le catalogue complet de ${terminology.subjects.toLowerCase()} et modules de référence officiels (Cuisine, Électricité, Mécanique, Couture, Beauté...). Évite les saisies manuelles.`
-                          : `Injectez d'un clic le catalogue complet des ${terminology.subjects.toLowerCase()} de référence officiels (Mathématiques, Sciences, Langues, Histoire-Géo, Philosophie, etc.). Évite les saisies manuelles.`}
+                      <p className="text-[11px] text-slate-500 leading-snug">
+                        Importe le catalogue officiel en un clic.
                       </p>
                     </div>
-                    <div className="mt-5">
-                      <button
-                        onClick={handleSeedSubjects}
-                        disabled={isSeeding}
-                        className={`w-full py-2 px-4 text-xs font-bold rounded-lg border transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer ${
-                          subjects.length === 0
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80"
-                            : "border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100"
-                        }`}
-                      >
-                        {isSeeding ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : (
-                          <Sparkles size={13} />
-                        )}
-                        {subjects.length === 0 ? "Injecter Standards" : "Compléter Standards"}
-                      </button>
-                    </div>
+                    <button
+                      onClick={handleSeedSubjects}
+                      disabled={isSeeding}
+                      className={`w-full py-1.5 px-3 text-xs font-bold rounded-lg border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                        subjects.length === 0
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {isSeeding ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Sparkles size={12} />
+                      )}
+                      {subjects.length === 0 ? "Injecter" : "Compléter"}
+                    </button>
                   </div>
                 )}
 
-                {/* CARD 3: Multiplier les départements et filières standards (Seulement pour Univ/Pro) */}
+                {/* CARD 3: Cursus standards (Univ/Pro) */}
                 {(user.role === UserRole.SUPER_ADMIN || user.is_super_admin) &&
                   (school?.school_type === "UNIVERSITY" || school?.school_type === "PROFESSIONAL") && (
-                    <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-center gap-3 mb-3">
-                          <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
-                            <Layers size={18} />
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <div className="p-1.5 bg-blue-50 text-blue-600 rounded-lg shrink-0">
+                            <Layers size={15} />
                           </div>
-                          <h4 className="font-extrabold text-gray-900 text-sm">
-                            Génération de Cursus Standards
+                          <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">
+                            Cursus standards
                           </h4>
                         </div>
-                        <p className="text-[11px] text-gray-600 leading-relaxed">
-                          Générez automatiquement les cursus et {terminology.options.toLowerCase()} de référence complète adaptés aux diplômes de votre établissement.
+                        <p className="text-[11px] text-slate-500 leading-snug">
+                          Génère les {terminology.options.toLowerCase()} de référence adaptées.
                         </p>
                       </div>
-                      <div className="mt-5">
-                        <button
-                          onClick={handleSeedSpecialDisciplines}
-                          disabled={isSeeding}
-                          className="w-full py-2 px-4 text-xs font-bold rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                        >
-                          {isSeeding ? (
-                            <Loader2 size={13} className="animate-spin" />
-                          ) : (
-                            <Sparkles size={13} />
-                          )}
-                          Multiplier Standard
-                        </button>
-                      </div>
+                      <button
+                        onClick={handleSeedSpecialDisciplines}
+                        disabled={isSeeding}
+                        className="w-full py-1.5 px-3 text-xs font-bold rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        {isSeeding ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Sparkles size={12} />
+                        )}
+                        Générer
+                      </button>
                     </div>
                   )}
 
-                {/* CARD 4: Nouveau Cursus / Option sur mesure */}
+                {/* CARD 4: Sur-mesure */}
                 {(user.role === UserRole.SUPER_ADMIN ||
                   user.role === UserRole.SCHOOL_ADMIN ||
                   user.role === UserRole.DIRECTOR ||
                   user.is_super_admin) && (
-                  <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center gap-3 mb-3">
-                        <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-                          <Plus size={18} />
+                  <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg shrink-0">
+                          <Plus size={15} />
                         </div>
-                        <h4 className="font-extrabold text-gray-900 text-sm">
+                        <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">
                           {school?.school_type === "UNIVERSITY"
-                            ? "Nouvelle Discipline / Cursus sur-mesure"
+                            ? "Discipline sur-mesure"
                             : school?.school_type === "PROFESSIONAL"
-                            ? "Nouvelle Filière / Spécialité sur-mesure"
-                            : `Nouveau Cursus / ${terminology.class} sur-mesure`}
+                            ? "Filière sur-mesure"
+                            : `${terminology.class} sur-mesure`}
                         </h4>
                       </div>
-                      <p className="text-[11px] text-gray-600 leading-relaxed">
-                        {school?.school_type === "UNIVERSITY"
-                          ? "Créez une promotion ou un cursus exclusif n'existant pas dans le tronc commun, s'étalant sur le nombre d'années requis pour son achèvement."
-                          : school?.school_type === "PROFESSIONAL"
-                          ? "Créez une filière ou spécialité exclusive n'existant pas dans le tronc commun, s'étalant sur le nombre d'années requises."
-                          : `Créez une promo ou une ${terminology.class.toLowerCase()} exclusive n'existant pas dans la structure standard, s'étalant sur le nombre d'années ou niveaux requis.`}
+                      <p className="text-[11px] text-slate-500 leading-snug">
+                        Ajoute une structure hors catalogue standard.
                       </p>
                     </div>
-                    <div className="mt-5">
-                      <button
-                        onClick={() => {
-                          const isUniv = school?.school_type === "UNIVERSITY";
-                          const isPro = school?.school_type === "PROFESSIONAL";
-                          setCustomDisciplineModal({
-                            isOpen: true,
-                            name: "",
-                            level: isUniv ? "LICENCE" : isPro ? "CERTIFICAT" : "SECONDAIRE",
-                            duration: isUniv ? 4 : isPro ? 2 : 1,
-                            division: isUniv ? "Universitaire" : isPro ? "Professionnelle" : "Secondaire",
-                            isSubmitting: false,
-                          });
-                        }}
-                        className="w-full py-2 px-4 text-xs font-bold rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                      >
-                        <Plus size={13} />
-                        {school?.school_type === "UNIVERSITY"
-                          ? "Créer une Discipline"
-                          : school?.school_type === "PROFESSIONAL"
-                          ? "Créer une Filière"
-                          : `Créer une ${terminology.class}`}
-                      </button>
-                    </div>
+                    <button
+                      onClick={() => {
+                        const isUniv = school?.school_type === "UNIVERSITY";
+                        const isPro = school?.school_type === "PROFESSIONAL";
+                        setCustomDisciplineModal({
+                          isOpen: true,
+                          name: "",
+                          level: isUniv ? "LICENCE" : isPro ? "CERTIFICAT" : "SECONDAIRE",
+                          duration: isUniv ? 4 : isPro ? 2 : 1,
+                          division: isUniv ? "Universitaire" : isPro ? "Professionnelle" : "Secondaire",
+                          isSubmitting: false,
+                        });
+                      }}
+                      className="w-full py-1.5 px-3 text-xs font-bold rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus size={12} />
+                      {school?.school_type === "UNIVERSITY"
+                        ? "Créer discipline"
+                        : school?.school_type === "PROFESSIONAL"
+                        ? "Créer filière"
+                        : `Créer ${terminology.class.toLowerCase()}`}
+                    </button>
                   </div>
                 )}
 

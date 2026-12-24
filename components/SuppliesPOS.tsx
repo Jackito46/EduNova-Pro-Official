@@ -15,19 +15,15 @@ import { supabase } from '../supabase';
 import { UserProfile } from '../types';
 import { AuditLogger } from '../utils/auditLogger';
 import { formatStudentName } from '../utils/formatters';
-import { MonCashService } from '../services/moncashService';
 import { useSchool } from '../contexts/SchoolContext';
 import { isRestrictedBankDate, getLocalTodayString } from '../utils/dateUtils';
 import { ModernSaleReceiptModal } from './ModernSaleReceiptModal';
 import { 
   getActiveSchoolPaymentMethods, 
   getPaymentMethodConfig, 
-  isWalletPaymentActive,
-  isMonCashPaymentActive 
+  isWalletPaymentActive
 } from '../lib/paymentMethods';
 import { SelectPill, SelectOption } from './SelectPill';
-import { StudentWalletTopUpModal } from './StudentWalletTopUpModal';
-import { MonCashSummaryModal } from './MonCashSummaryModal';
 import { emitFinanceDataUpdated } from '../utils/academicYearScope';
 
 interface SuppliesPOSProps {
@@ -80,8 +76,6 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [itemSearch, setItemSearch] = useState('');
   const [catalogViewMode, setCatalogViewMode] = useState<'grid' | 'table'>('grid');
-  const [showWalletTopUpModal, setShowWalletTopUpModal] = useState(false);
-  const [showMonCashSummary, setShowMonCashSummary] = useState(false);
 
   // Fetch classes with active enrollments for the selected academic year & campus (multi-tenant)
   useEffect(() => {
@@ -224,12 +218,14 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
 
   // Cash Calculator & Contextual Fields
   const [receivedCash, setReceivedCash] = useState<string>('');
-  const [senderPhone, setSenderPhone] = useState<string>('');
   const [checkIssuerName, setCheckIssuerName] = useState<string>('');
 
-  // Méthodes de paiement dynamiques
+  // Méthodes de paiement dynamiques au guichet boutique
+  // MonCash & Natcash sont réservés au rechargement du Portefeuille côté élève/parent.
   const activePaymentMethods = useMemo(() => {
-    return getActiveSchoolPaymentMethods(schoolDetails || school);
+    return getActiveSchoolPaymentMethods(schoolDetails || school).filter(
+      m => m.code !== 'MonCash' && m.code !== 'Natcash' && m.id !== 'MONCASH' && m.id !== 'NATCASH'
+    );
   }, [schoolDetails, school]);
 
   const currentMethodConfig = useMemo(() => {
@@ -252,7 +248,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
 
   // Real-time reference check for duplicates
   const verifyReference = async (ref: string, currentBank: string = '') => {
-    const requiresRef = currentMethodConfig?.requires_reference ?? (paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'MonCash' || paymentMethod === 'Natcash' || paymentMethod === 'Carte');
+    const requiresRef = currentMethodConfig?.requires_reference ?? (paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'Carte');
     if (!ref || !user?.school_id || !requiresRef) {
       setRefError(null);
       return;
@@ -273,7 +269,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
       const { data } = await supplyQuery.limit(1);
       
       if (data && data.length > 0) {
-        setRefError(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'MonCash' || paymentMethod === 'Natcash' ? 'transaction' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} existe déjà pour cette banque.`);
+        setRefError(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} existe déjà pour cette banque.`);
       } else {
         let paymentsQuery = supabase
           .from('payments')
@@ -288,7 +284,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
         const { data: payData } = await paymentsQuery.limit(1);
 
         if (payData && payData.length > 0) {
-          setRefError(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'MonCash' || paymentMethod === 'Natcash' ? 'transaction' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} existe déjà (Scolarité) pour cette banque.`);
+          setRefError(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} existe déjà (Scolarité) pour cette banque.`);
         } else {
           setRefError(null);
         }
@@ -547,9 +543,23 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
   const isWalletInsufficient = paymentMethod === 'Portefeuille' && studentWallet < requiredAmount;
 
   // --- PAYMENT VALIDATION ---
-  const handlePayment = async (bypassOrEvent?: boolean | React.MouseEvent) => {
-    const bypassSummary = typeof bypassOrEvent === 'boolean' ? bypassOrEvent : false;
-    if (!selectedStudent || cart.length === 0 || !selectedYearId || refError) return;
+  const handlePayment = async () => {
+    if (!selectedStudent) {
+      toast.error(`Veuillez sélectionner un ${terminology.student.toLowerCase()} avant de finaliser la vente.`);
+      return;
+    }
+    if (cart.length === 0) {
+      toast.error("Le panier est vide.");
+      return;
+    }
+    if (!selectedYearId) {
+      toast.error(`Veuillez sélectionner une ${terminology.academicYear.toLowerCase()} active.`);
+      return;
+    }
+    if (refError) {
+      toast.error(refError);
+      return;
+    }
     
     if (paymentMethod === 'Dépôt Bancaire' && depositDate) {
       const restriction = isRestrictedBankDate(depositDate);
@@ -573,14 +583,14 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
         : Number(selectedStudent.wallet_balance_htg || 0);
 
       if (studentWallet < requiredAmount) {
-        toast.error(`Solde insuffisant ! Le portefeuille de l'élève dispose de ${studentWallet.toLocaleString()} ${paymentCurrency}, alors que le montant requis est de ${requiredAmount.toLocaleString()} ${paymentCurrency}.`);
+        toast.error(`Solde insuffisant (${studentWallet.toLocaleString()} ${paymentCurrency} disponibles pour ${requiredAmount.toLocaleString()} ${paymentCurrency} requis). Demandez à l'${terminology.student.toLowerCase()} de recharger depuis son tableau de bord ou choisissez un autre mode de règlement.`);
         return;
       }
     }
 
     setIsSubmitting(true);
     try {
-      if ((paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'MonCash' || paymentMethod === 'Natcash' || paymentMethod === 'Carte') && referenceNumber) {
+      if ((paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'Carte') && referenceNumber) {
         // Double check
         let supQuery = supabase
           .from('school_supplies')
@@ -594,7 +604,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
 
         const { data: existingSupplies } = await supQuery.limit(1);
         if (existingSupplies && existingSupplies.length > 0) {
-           toast.error(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'MonCash' || paymentMethod === 'Natcash' ? 'transaction' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} a déjà été utilisé dans le système boutique pour cette banque.`);
+           toast.error(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} a déjà été utilisé dans le système boutique pour cette banque.`);
            setIsSubmitting(false);
            return;
         }
@@ -611,23 +621,15 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
 
         const { data: existingPayment } = await payQuery.limit(1);
         if (existingPayment && existingPayment.length > 0) {
-           toast.error(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'MonCash' || paymentMethod === 'Natcash' ? 'transaction' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} a déjà été utilisé dans le système de scolarité pour cette banque.`);
+           toast.error(`Ce numéro de ${paymentMethod === 'Chèque' ? 'chèque' : paymentMethod === 'Carte' ? 'ticket TPE' : 'bordereau'} a déjà été utilisé dans le système de scolarité pour cette banque.`);
            setIsSubmitting(false);
            return;
         }
       }
 
-      // VÉRIFICATION PRÉ-PAIEMENT MONCASH : Afficher le récapitulatif pour prévenir toute erreur d'élève
-      if (paymentMethod === 'MonCash' && !bypassSummary) {
-        setIsSubmitting(false);
-        setShowMonCashSummary(true);
-        return;
-      }
-
       const txId = `POS-${Date.now().toString().slice(-6)}`;
-      const isPending = paymentMethod === 'MonCash' || paymentMethod === 'Chèque';
+      const isPending = paymentMethod === 'Chèque';
       const finalPaymentMethod = paymentMethod;
-      const moncashOrderId = paymentMethod === 'MonCash' ? `POS-${Date.now()}` : null;
       
       // 1. Insert into school_supplies for each item (Multi-tenant & Campus / Annexe)
       const suppliesPayload = cart.map(item => {
@@ -638,8 +640,8 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
           ? `${item.label} [Livraison Différée - Attente Fournisseur]`
           : item.label;
 
-        const effectiveRef = (paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'MonCash' || paymentMethod === 'Natcash' || paymentMethod === 'Carte') 
-          ? (referenceNumber || (senderPhone ? `TEL:${senderPhone}` : null))
+        const effectiveRef = (paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'Carte') 
+          ? (referenceNumber || null)
           : null;
 
         return {
@@ -661,9 +663,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
           bank_name: (paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire') ? bankName : null,
           reference_number: effectiveRef,
           deposit_date: paymentMethod === 'Dépôt Bancaire' ? depositDate : null,
-          transaction_id: txId,
-          moncash_order_id: moncashOrderId,
-          moncash_status: paymentMethod === 'MonCash' ? 'PENDING' : null
+          transaction_id: txId
         };
       });
 
@@ -793,31 +793,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
 
       setTransactionRef(txId);
       emitFinanceDataUpdated(user.school_id);
-
-      if (paymentMethod === 'MonCash' && moncashOrderId) {
-        try {
-          const totalHTG = cartTotals.convertedTotalHTG;
-          const redirectUrl = await MonCashService.initiatePayment(user.school_id, {
-            amount: totalHTG,
-            orderId: moncashOrderId,
-            description: `Achat Fournitures - ${formatStudentName(selectedStudent.last_name, selectedStudent.first_name).fullName}`
-          });
-          
-          if (redirectUrl) {
-            toast.info("Redirection vers MonCash...");
-            setTimeout(() => {
-              window.open(redirectUrl, '_blank');
-              setShowReceipt(true);
-            }, 1500);
-          }
-        } catch (err: any) {
-          console.error("MonCash POS Error:", err);
-          toast.error("Erreur MonCash: " + err.message);
-        }
-      } else {
-        setShowReceipt(true);
-      }
-
+      setShowReceipt(true);
       toast.success(paymentMethod === 'Portefeuille' ? "Paiement débité du portefeuille avec succès !" : "Paiement effectué avec succès !");
     } catch (err: any) {
       console.error("Payment error:", err);
@@ -1290,24 +1266,11 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                     <button
                       type="button"
                       onClick={refreshStudentWallet}
-                      title="Actualiser le solde portefeuille"
-                      className="p-2 bg-white hover:bg-slate-100 text-slate-600 hover:text-indigo-600 rounded-xl border border-slate-200 shadow-2xs transition-colors"
+                      title="Actualiser le solde du portefeuille"
+                      className="p-2 bg-white hover:bg-slate-100 text-slate-600 hover:text-indigo-600 rounded-xl border border-slate-200 shadow-2xs transition-colors cursor-pointer"
                     >
                       <RefreshCw size={13} />
                     </button>
-
-                    {/* Bouton recharge express MonCash */}
-                    {isMonCashPaymentActive(schoolDetails || school) && (
-                      <button
-                        type="button"
-                        onClick={() => setShowWalletTopUpModal(true)}
-                        title="Recharger le portefeuille via MonCash"
-                        className="px-2.5 py-1.5 bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white rounded-xl border border-red-600 shadow-2xs transition-all flex items-center gap-1.5 text-xs font-black cursor-pointer"
-                      >
-                        <Smartphone size={13} />
-                        <span>Recharger MonCash</span>
-                      </button>
-                    )}
                   </div>
                 )}
               </div>
@@ -1679,10 +1642,10 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
       </div>
 
       {/* RIGHT PANEL: CART & PAYMENT */}
-      <div className={`w-full lg:w-5/12 xl:w-4/12 flex-col h-full bg-slate-950 text-white overflow-y-auto ${mobileTab === 'cart' ? 'flex' : 'hidden lg:flex'}`}>
+      <div className={`w-full lg:w-5/12 xl:w-4/12 flex-col h-full bg-slate-950 text-white overflow-hidden ${mobileTab === 'cart' ? 'flex' : 'hidden lg:flex'}`}>
         
         {/* PANEL HEADER */}
-        <div className="p-5 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md sticky top-0 z-20 flex items-center justify-between shrink-0">
+        <div className="px-4 py-3.5 border-b border-slate-800/90 bg-slate-950 flex items-center justify-between shrink-0 z-20">
           <div className="flex items-center gap-3">
             {checkoutStep === 'payment' && (
               <button 
@@ -1719,8 +1682,8 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
 
         {/* CART STEP CONTENT */}
         {checkoutStep === 'cart' ? (
-          <div className="flex-1 flex flex-col justify-between p-4 sm:p-5 space-y-6 overflow-y-auto">
-            <div className="space-y-3 flex-1">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-2.5">
               {cart.length === 0 ? (
                 <div className="py-24 text-center text-slate-500 space-y-3">
                   <div className="w-16 h-16 bg-slate-900/80 rounded-3xl flex items-center justify-center mx-auto text-slate-600 border border-slate-800 shadow-inner">
@@ -1805,26 +1768,21 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
             </div>
 
             {/* TOTALS AND PROCEED BUTTON */}
-            <div className="space-y-3.5 pt-3 border-t border-slate-800/90 mt-auto sticky bottom-0 bg-slate-950/95 p-1">
-              <div className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800 space-y-2 shadow-lg">
-                <div className="flex justify-between items-center text-xs font-bold text-slate-400">
-                  <span>Articles au panier:</span>
-                  <span className="text-white font-mono font-black">{totalCartCount}</span>
+            <div className="space-y-3 p-3.5 sm:p-4 border-t border-slate-800/90 shrink-0 bg-slate-950">
+              <div className="bg-slate-900/90 px-4 py-3 rounded-2xl border border-slate-800 flex items-center justify-between shadow-lg">
+                <div>
+                  <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Montant Total Net</p>
+                  <p className="text-[11px] font-bold text-slate-500 mt-0.5">{totalCartCount} article(s)</p>
                 </div>
-                <div className="flex justify-between items-end pt-2 border-t border-slate-800">
-                  <div>
-                    <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Montant Total Net</p>
-                    <p className="text-2xl sm:text-3xl font-black text-emerald-400 font-mono tracking-tight">
-                      {cartTotals.convertedTotalHTG.toLocaleString()} <span className="text-xs text-slate-400">HTG</span>
-                    </p>
-                  </div>
-                </div>
+                <p className="text-xl sm:text-2xl font-black text-emerald-400 font-mono tracking-tight tabular-nums whitespace-nowrap">
+                  {cartTotals.convertedTotalHTG.toLocaleString()} <span className="text-xs text-slate-400">HTG</span>
+                </p>
               </div>
 
               <button 
                 onClick={() => setCheckoutStep('payment')}
                 disabled={cart.length === 0 || !selectedStudent}
-                className="w-full py-4 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-sm tracking-tight rounded-2xl shadow-xl shadow-emerald-500/20 active:scale-98 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 min-h-[52px]"
+                className="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-sm tracking-tight rounded-2xl shadow-xl shadow-emerald-500/20 active:scale-98 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 min-h-[48px] cursor-pointer"
               >
                 <span>Procéder à l'Encaissement</span>
                 <ArrowRight size={18} />
@@ -1833,8 +1791,8 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
           </div>
         ) : (
           /* PAYMENT STEP CONTENT */
-          <div className="flex-1 flex flex-col justify-between p-4 sm:p-5 space-y-6 overflow-y-auto">
-            <div className="space-y-5">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4">
               
               {/* MIXED CURRENCY WARNING */}
               {hasMixedCurrencies && (
@@ -1868,11 +1826,14 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                     const walletInsufficientForThis = isWallet && studentWallet < requiredAmount;
                     
                     const Icon = m.code === 'Cash' ? Banknote 
-                      : m.code === 'MonCash' || m.code === 'Natcash' ? Smartphone 
                       : m.code === 'Chèque' ? Receipt 
                       : m.code === 'Portefeuille' ? Wallet 
                       : m.code === 'Carte' ? CreditCard 
                       : Landmark;
+
+                    const displayName = m.code === 'Portefeuille'
+                      ? `Portefeuille ${terminology.student}`
+                      : m.name;
 
                     return (
                       <button
@@ -1882,35 +1843,37 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                           setPaymentMethod(m.code);
                           setBankName('');
                           setReferenceNumber('');
+                          setRefError(null);
+                          setCheckIssuerName('');
                           setDepositDate(getLocalTodayString());
                           setReceivedCash('');
                           if (m.supported_currencies && m.supported_currencies.length === 1) {
                             setPaymentCurrency(m.supported_currencies[0]);
                           }
                         }}
-                        className={`p-3 rounded-2xl border text-left transition-all relative overflow-hidden flex flex-col justify-between gap-1.5 min-h-[68px] ${
+                        className={`p-2.5 rounded-xl border text-left transition-all relative overflow-hidden flex flex-col justify-between gap-1.5 min-h-[60px] cursor-pointer ${
                           active
                             ? 'bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border-emerald-500 text-white shadow-md shadow-emerald-950/40'
-                            : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-850'
+                            : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800/80'
                         } ${walletInsufficientForThis ? 'border-dashed border-rose-800/60' : ''}`}
                       >
-                        <div className="flex items-center justify-between w-full">
-                          <Icon size={18} className={active ? 'text-emerald-400' : walletInsufficientForThis ? 'text-rose-400' : 'text-slate-400'} />
-                          {active && (
-                            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-sm shadow-emerald-400/80" />
+                        <div className="flex items-center justify-between w-full gap-1">
+                          <Icon size={16} className={active ? 'text-emerald-400 shrink-0' : walletInsufficientForThis ? 'text-rose-400 shrink-0' : 'text-slate-400 shrink-0'} />
+                          {active && !isWallet && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-sm shadow-emerald-400/80 shrink-0" />
                           )}
                           {isWallet && (
-                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md font-mono ${
+                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap tabular-nums ${
                               walletInsufficientForThis ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'
                             }`}>
                               {studentWallet.toLocaleString()} {paymentCurrency}
                             </span>
                           )}
                         </div>
-                        <div>
-                          <span className="text-xs font-black truncate block">{m.name}</span>
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-black truncate block leading-tight">{displayName}</span>
                           {isWallet && walletInsufficientForThis && (
-                            <span className="text-[9px] font-bold text-rose-400 block leading-tight">Solde insuffisant</span>
+                            <span className="text-[9px] font-bold text-rose-400 block leading-tight mt-0.5">Solde insuffisant</span>
                           )}
                         </div>
                       </button>
@@ -1919,21 +1882,21 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                 </div>
               </div>
 
-              {/* SPECIAL BLOCK: PORTEFEUILLE ÉLÈVE DÉTAIL & CONTRÔLE */}
+              {/* SPECIAL BLOCK: PORTEFEUILLE DÉTAIL & CONTRÔLE */}
               {paymentMethod === 'Portefeuille' && (
-                <div className={`p-4 rounded-2xl border space-y-3 transition-all ${
+                <div className={`p-3.5 rounded-2xl border space-y-2.5 transition-all ${
                   studentWallet < requiredAmount 
                     ? 'bg-rose-950/30 border-rose-500/40 text-rose-200' 
                     : 'bg-gradient-to-br from-emerald-950/30 to-teal-950/20 border-emerald-500/30 text-emerald-200'
                 }`}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className={`p-2 rounded-xl ${studentWallet < requiredAmount ? 'bg-rose-500/20 text-rose-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
-                        <Wallet size={20} />
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`p-1.5 rounded-xl shrink-0 ${studentWallet < requiredAmount ? 'bg-rose-500/20 text-rose-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
+                        <Wallet size={18} />
                       </div>
-                      <div>
-                        <h5 className="font-black text-white text-xs">Portefeuille de l'{terminology.student.toLowerCase()}</h5>
-                        <p className="text-[11px] text-slate-400">
+                      <div className="min-w-0">
+                        <h5 className="font-black text-white text-xs truncate">Portefeuille — {terminology.student}</h5>
+                        <p className="text-[10px] text-slate-400 truncate">
                           {formatStudentName(selectedStudent.last_name, selectedStudent.first_name).fullName} (#{selectedStudent.reference_number || selectedStudent.code || selectedStudent.id.substring(0,8)})
                         </p>
                       </div>
@@ -1941,24 +1904,24 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                     <button
                       type="button"
                       onClick={refreshStudentWallet}
-                      className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] flex items-center gap-1 font-bold transition-all"
+                      className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] flex items-center gap-1 font-bold transition-all shrink-0 cursor-pointer"
                     >
                       <RefreshCw size={11} /> Actualiser
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-center font-mono">
-                    <div className="p-2 bg-slate-900/80 rounded-xl border border-slate-800">
-                      <p className="text-[9px] uppercase font-sans font-bold text-slate-400">Solde Actuel</p>
-                      <p className="text-xs font-black text-white mt-0.5">{studentWallet.toLocaleString()} {paymentCurrency}</p>
+                  <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-800/80 text-center font-mono tabular-nums">
+                    <div className="p-1.5 bg-slate-900/80 rounded-xl border border-slate-800">
+                      <p className="text-[8.5px] uppercase font-sans font-bold text-slate-400">Solde Actuel</p>
+                      <p className="text-[11px] font-black text-white mt-0.5 whitespace-nowrap">{studentWallet.toLocaleString()} {paymentCurrency}</p>
                     </div>
-                    <div className="p-2 bg-slate-900/80 rounded-xl border border-slate-800">
-                      <p className="text-[9px] uppercase font-sans font-bold text-slate-400">Montant Débité</p>
-                      <p className="text-xs font-black text-rose-400 mt-0.5">-{requiredAmount.toLocaleString()} {paymentCurrency}</p>
+                    <div className="p-1.5 bg-slate-900/80 rounded-xl border border-slate-800">
+                      <p className="text-[8.5px] uppercase font-sans font-bold text-slate-400">À Débiter</p>
+                      <p className="text-[11px] font-black text-rose-400 mt-0.5 whitespace-nowrap">-{requiredAmount.toLocaleString()} {paymentCurrency}</p>
                     </div>
-                    <div className="p-2 bg-slate-900/80 rounded-xl border border-slate-800">
-                      <p className="text-[9px] uppercase font-sans font-bold text-slate-400">Solde Restant</p>
-                      <p className={`text-xs font-black mt-0.5 ${studentWallet - requiredAmount >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <div className="p-1.5 bg-slate-900/80 rounded-xl border border-slate-800">
+                      <p className="text-[8.5px] uppercase font-sans font-bold text-slate-400">Restant</p>
+                      <p className={`text-[11px] font-black mt-0.5 whitespace-nowrap ${studentWallet - requiredAmount >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {(studentWallet - requiredAmount).toLocaleString()} {paymentCurrency}
                       </p>
                     </div>
@@ -1966,27 +1929,42 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
 
                   {studentWallet < requiredAmount ? (
                     <div className="space-y-2">
-                      <div className="flex items-start gap-2 bg-rose-500/20 p-2.5 rounded-xl border border-rose-500/30 text-rose-300 text-xs font-bold">
-                        <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-400" />
+                      <div className="flex items-start gap-2 bg-rose-500/15 p-2.5 rounded-xl border border-rose-500/30 text-rose-200 text-[11px] font-medium leading-snug">
+                        <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-400" />
                         <span>
-                          Solde insuffisant pour finaliser cette transaction.
+                          Solde insuffisant. La recharge du portefeuille se fait depuis l'espace personnel de l'{terminology.student.toLowerCase()} (ou parent). Choisissez un autre mode de règlement pour encaisser cette vente.
                         </span>
                       </div>
-                      {isMonCashPaymentActive(schoolDetails || school) && (
+                      {activePaymentMethods.find(m => m.code !== 'Portefeuille') && (
                         <button
                           type="button"
-                          onClick={() => setShowWalletTopUpModal(true)}
-                          className="w-full py-2 px-3 bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white rounded-xl text-xs font-black shadow-md shadow-red-950/40 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                          onClick={() => {
+                            const fallback = activePaymentMethods.find(m => m.code === 'Cash') || activePaymentMethods.find(m => m.code !== 'Portefeuille');
+                            if (fallback) {
+                              setPaymentMethod(fallback.code);
+                              setBankName('');
+                              setReferenceNumber('');
+                              setRefError(null);
+                              setCheckIssuerName('');
+                              setReceivedCash('');
+                              if (fallback.supported_currencies && fallback.supported_currencies.length === 1) {
+                                setPaymentCurrency(fallback.supported_currencies[0]);
+                              }
+                            }
+                          }}
+                          className="w-full py-2 px-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-[11px] font-black border border-slate-700 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                         >
-                          <Smartphone size={13} />
-                          <span>Recharger le portefeuille via MonCash</span>
+                          <ArrowRight size={13} className="text-emerald-400" />
+                          <span>
+                            Basculer vers {activePaymentMethods.find(m => m.code === 'Cash')?.name || activePaymentMethods.find(m => m.code !== 'Portefeuille')?.name}
+                          </span>
                         </button>
                       )}
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-500/20 text-emerald-300 text-[11px] font-bold">
                       <Check size={14} className="shrink-0 text-emerald-400" />
-                      <span>Le solde est suffisant. Le débit de {requiredAmount.toLocaleString()} {paymentCurrency} sera appliqué instantanément lors de la validation.</span>
+                      <span>Le solde est suffisant. Le débit de {requiredAmount.toLocaleString()} {paymentCurrency} sera appliqué à la validation.</span>
                     </div>
                   )}
                 </div>
@@ -2082,8 +2060,8 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                 </div>
               )}
 
-              {/* BANK DETAILS / CHEQUE / REFERENCE / MOBILE MONEY */}
-              {Boolean(currentMethodConfig?.requires_reference || currentMethodConfig?.requires_bank || paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'MonCash' || paymentMethod === 'Natcash' || paymentMethod === 'Carte') && (
+              {/* BANK DETAILS / CHEQUE / REFERENCE */}
+              {Boolean(currentMethodConfig?.requires_reference || currentMethodConfig?.requires_bank || paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'Carte') && (
                 <div className="space-y-4 p-4 bg-slate-900/90 rounded-2xl border border-slate-800 shadow-inner">
                   {Boolean(currentMethodConfig?.requires_bank || paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire') && (
                     <div className="space-y-1.5">
@@ -2138,28 +2116,10 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                     </div>
                   )}
 
-                  {/* Optional Phone Number for MonCash / Natcash */}
-                  {(paymentMethod === 'MonCash' || paymentMethod === 'Natcash') && (
+                  {Boolean(currentMethodConfig?.requires_reference || paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'Carte') && (
                     <div className="space-y-1.5">
                       <label className="text-[11px] font-black text-slate-400 uppercase tracking-wider ml-1">
-                        Numéro de téléphone expéditeur ({paymentMethod})
-                      </label>
-                      <input
-                        type="tel"
-                        placeholder="Ex: +509 3700-0000"
-                        value={senderPhone}
-                        onChange={(e) => setSenderPhone(e.target.value)}
-                        className="w-full px-4 py-3 bg-slate-950 border border-slate-700 focus:border-emerald-500 text-white rounded-xl text-xs font-bold outline-none font-mono"
-                      />
-                    </div>
-                  )}
-                  
-                  {Boolean(currentMethodConfig?.requires_reference || paymentMethod === 'MonCash' || paymentMethod === 'Natcash' || paymentMethod === 'Chèque' || paymentMethod === 'Dépôt Bancaire' || paymentMethod === 'Carte') && (
-                    <div className="space-y-1.5">
-                      <label className="text-[11px] font-black text-slate-400 uppercase tracking-wider ml-1">
-                        {paymentMethod === 'MonCash' ? 'N° Transaction MonCash' 
-                          : paymentMethod === 'Natcash' ? 'N° Transaction Natcash' 
-                          : paymentMethod === 'Chèque' ? 'N° du chèque' 
+                        {paymentMethod === 'Chèque' ? 'N° du chèque' 
                           : paymentMethod === 'Carte' ? 'N° Autorisation / Ticket TPE'
                           : 'N° Bordereau / Transaction / Référence'}
                       </label>
@@ -2168,7 +2128,7 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                           type="text" 
                           required 
                           className={`w-full px-4 py-3 bg-slate-950 border ${refError ? 'border-rose-500 focus:border-rose-500' : 'border-slate-700 focus:border-emerald-500'} text-white rounded-xl text-xs font-bold outline-none font-mono`} 
-                          placeholder={paymentMethod === 'MonCash' ? 'Ex: 9A8B7C6D' : paymentMethod === 'Natcash' ? 'Ex: NAT-445566' : 'Ex: BDR-99881122'}
+                          placeholder={paymentMethod === 'Chèque' ? 'Ex: CHQ-123456' : paymentMethod === 'Carte' ? 'Ex: TPE-789012' : 'Ex: BDR-99881122'}
                           value={referenceNumber} 
                           onChange={(e) => {
                             const val = e.target.value.toUpperCase();
@@ -2224,12 +2184,12 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
                   </button>
                   <button 
                     onClick={() => setPaymentCurrency('USD')}
-                    disabled={hasMixedCurrencies || !canPayInUSD || paymentMethod === 'MonCash'}
+                    disabled={hasMixedCurrencies || !canPayInUSD}
                     className={`flex-1 py-2.5 rounded-lg text-xs font-black transition-all ${
                       paymentCurrency === 'USD' 
                         ? 'bg-blue-500 text-white shadow-md shadow-blue-500/20' 
                         : 'text-slate-400 hover:text-white'
-                    } ${hasMixedCurrencies || !canPayInUSD || paymentMethod === 'MonCash' ? 'opacity-40 cursor-not-allowed' : ''}`}
+                    } ${hasMixedCurrencies || !canPayInUSD ? 'opacity-40 cursor-not-allowed' : ''}`}
                   >
                     Dollars (USD)
                   </button>
@@ -2237,11 +2197,11 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
               </div>
             </div>
 
-            {/* PAYMENT VALIDATION BUTTON */}
-            <div className="space-y-4 pt-4 border-t border-slate-800/90">
-              <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 flex items-center justify-between shadow-lg">
-                <span className="text-xs font-bold text-slate-400">Total Net Perçu:</span>
-                <span className="text-2xl font-black text-emerald-400 font-mono tracking-tight">
+            {/* PINNED PAYMENT VALIDATION FOOTER */}
+            <div className="space-y-2.5 p-3.5 sm:p-4 border-t border-slate-800/90 bg-slate-950 shrink-0">
+              <div className="bg-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-800 flex items-center justify-between shadow-lg">
+                <span className="text-xs font-bold text-slate-400">Total Net Perçu :</span>
+                <span className="text-xl sm:text-2xl font-black text-emerald-400 font-mono tracking-tight tabular-nums whitespace-nowrap">
                   {paymentCurrency === 'HTG' 
                     ? `${cartTotals.convertedTotalHTG.toLocaleString()} HTG` 
                     : `${cartTotals.totalUSD.toLocaleString()} USD`}
@@ -2249,26 +2209,27 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
               </div>
 
               <button 
+                type="button"
                 onClick={() => handlePayment()}
                 disabled={cart.length === 0 || !selectedStudent || isSubmitting || !!refError || (paymentMethod === 'Portefeuille' && isWalletInsufficient)}
-                className={`w-full py-4 font-black text-sm tracking-tight rounded-2xl shadow-xl active:scale-98 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 min-h-[54px] ${
+                className={`w-full py-3.5 font-black text-xs sm:text-sm tracking-tight rounded-xl shadow-xl active:scale-98 transition-all disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2 min-h-[48px] cursor-pointer ${
                   paymentMethod === 'Portefeuille' && isWalletInsufficient
                     ? 'bg-rose-600/60 text-white cursor-not-allowed shadow-none'
                     : 'bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 shadow-emerald-500/25'
                 }`}
               >
                 {isSubmitting ? (
-                  <Loader2 size={20} className="animate-spin" />
+                  <Loader2 size={18} className="animate-spin" />
                 ) : paymentMethod === 'Portefeuille' && isWalletInsufficient ? (
-                  <AlertCircle size={20} className="text-rose-200" />
+                  <AlertCircle size={18} className="text-rose-200" />
                 ) : paymentMethod === 'Portefeuille' ? (
-                  <Wallet size={20} />
+                  <Wallet size={18} />
                 ) : (
-                  <Banknote size={20} />
+                  <Banknote size={18} />
                 )}
                 <span>
                   {paymentMethod === 'Portefeuille' && isWalletInsufficient
-                    ? `Solde portefeuille insuffisant (${studentWallet.toLocaleString()} ${paymentCurrency})`
+                    ? `Solde insuffisant (${studentWallet.toLocaleString()} ${paymentCurrency})`
                     : `Valider l'Encaissement (${requiredAmount.toLocaleString()} ${paymentCurrency})`}
                 </span>
               </button>
@@ -2277,62 +2238,6 @@ const SuppliesPOS: React.FC<SuppliesPOSProps> = ({ user, catalog, classes, selec
         )}
 
       </div>
-
-      {/* Modal de recharge express du portefeuille MonCash */}
-      {selectedStudent && (
-        <StudentWalletTopUpModal
-          isOpen={showWalletTopUpModal}
-          onClose={() => setShowWalletTopUpModal(false)}
-          student={{
-            id: selectedStudent.id,
-            first_name: selectedStudent.first_name,
-            last_name: selectedStudent.last_name,
-            reference_number: selectedStudent.reference_number,
-            wallet_balance_htg: selectedStudent.wallet_balance_htg,
-            parent_phone: selectedStudent.parent_phone,
-            school_id: user.school_id
-          }}
-          schoolName={school?.name}
-          schoolId={user.school_id}
-          onSuccess={(newBalance) => {
-            setSelectedStudent((prev: any) => prev ? { ...prev, wallet_balance_htg: newBalance } : prev);
-            refreshStudentWallet();
-          }}
-        />
-      )}
-
-      {/* Modal de récapitulatif anti-erreur MonCash */}
-      {selectedStudent && (
-        <MonCashSummaryModal
-          isOpen={showMonCashSummary}
-          onClose={() => setShowMonCashSummary(false)}
-          onConfirm={() => {
-            setShowMonCashSummary(false);
-            handlePayment(true);
-          }}
-          isSubmitting={isSubmitting}
-          student={{
-            id: selectedStudent.id,
-            first_name: selectedStudent.first_name,
-            last_name: selectedStudent.last_name,
-            code: selectedStudent.reference_number || selectedStudent.code,
-            reference_number: selectedStudent.reference_number,
-            class_name: selectedStudent.class_name || selectedStudent.classes?.name,
-            photo_url: selectedStudent.photo_url,
-            parent_name: selectedStudent.parent_name,
-            parent_phone: selectedStudent.parent_phone
-          }}
-          feeLabel={`Articles Boutique (${cart.length} item${cart.length > 1 ? 's' : ''})`}
-          feeCategory="Fournitures & Boutique"
-          amount={paymentCurrency === 'USD' ? cartTotals.totalUSD : cartTotals.convertedTotalHTG}
-          currency={paymentCurrency}
-          amountHTG={cartTotals.convertedTotalHTG}
-          payerPhone={referenceNumber || senderPhone || selectedStudent.parent_phone}
-          schoolName={school?.name}
-          academicYear={selectedYearLabel}
-          terminology={terminology}
-        />
-      )}
     </div>
   );
 };

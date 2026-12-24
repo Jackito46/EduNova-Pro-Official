@@ -89,7 +89,9 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const schoolType = (school?.school_type as SchoolType) || SchoolType.CLASSIC;
   const isUniversity = schoolType === SchoolType.UNIVERSITY;
+  const isProfessional = schoolType === SchoolType.PROFESSIONAL;
   const isClassic = schoolType === SchoolType.CLASSIC;
+  const campusTerm = isClassic ? 'Annexe' : 'Campus';
 
   const hasMultiCampusActive = Boolean(school?.has_multi_campus && campuses && campuses.length > 1);
   const canManageAllCampuses = hasMultiCampusActive && canAccessAllCampuses(user, campuses);
@@ -110,28 +112,54 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
     return map[action] || action;
   };
 
-  // Traduction contextuelle de l'entité (Classique & Universitaire)
+  // Traduction lisible du rôle
+  const translateRole = (role?: string) => {
+    if (!role) return 'Utilisateur';
+    const map: Record<string, string> = {
+      'SUPER_ADMIN': 'Super Admin',
+      'SCHOOL_ADMIN': 'Admin',
+      'DIRECTOR': terminology?.director || 'Directeur',
+      'ACCOUNTANT': terminology?.accountant || 'Comptable',
+      'SECRETARY': terminology?.secretary || 'Secrétaire',
+      'SUPERVISOR': terminology?.supervisor || 'Surveillant',
+      'TEACHER': terminology?.teacher || 'Enseignant',
+      'STUDENT': terminology?.student || 'Élève',
+      'PARENT': 'Parent',
+    };
+    return map[role] || role;
+  };
+
+  // Traduction contextuelle de l'entité (Classique, Professionnel & Universitaire)
   const translateEntity = (entity: string) => {
     const map: Record<string, string> = {
       'auth': 'Authentification',
-      'student': isUniversity ? (terminology?.student || 'Étudiant') : (terminology?.student || 'Élève'),
+      'student': terminology?.student || 'Élève',
       'staff': 'Personnel',
-      'class': isUniversity ? (terminology?.class || 'Promotion / Filière') : (terminology?.class || 'Classe'),
+      'class': terminology?.class || 'Classe',
       'payment': 'Paiement',
       'expense': 'Dépense',
-      'subject': isUniversity ? (terminology?.subject || 'Cours / UE') : (terminology?.subject || 'Matière'),
-      'class_subject': isUniversity 
-        ? `${terminology?.subject || 'Cours'} par ${terminology?.class || 'Promotion'}`
-        : `${terminology?.subject || 'Matière'} par ${terminology?.class || 'Classe'}`,
+      'subject': terminology?.subject || 'Matière',
+      'class_subject': `${terminology?.subject || 'Matière'} / ${terminology?.class || 'Classe'}`,
       'grade': 'Note / Évaluation',
       'attendance': 'Présence',
-      'user': 'Compte Utilisateur',
+      'user': 'Compte utilisateur',
       'school': 'Établissement',
+      'settings': 'Paramètres',
+      'exchange_rate': 'Taux de change',
+      'fee_plan': 'Plan tarifaire',
+      'payment_method': 'Mode de règlement',
+      'payment_gateway': 'Passerelle de paiement',
+      'bank_account': 'Compte bancaire',
+      'academic_year': terminology?.academicYear || 'Année scolaire',
+      'campus': campusTerm,
+      'payroll': 'Paie',
+      'supply': 'Fournitures',
+      'supplies': 'Fournitures',
       'department': 'Département / Faculté',
-      'semester': 'Semestre Académique',
-      'syllabus': 'Syllabus / Programme',
+      'semester': 'Semestre',
+      'syllabus': 'Programme',
     };
-    return map[entity] || entity;
+    return map[entity] || entity.replace(/_/g, ' ');
   };
 
   // Description enrichie pour le journal d'audit
@@ -142,10 +170,12 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
       try { obj = JSON.parse(details); } catch (e) {}
     }
 
-    const studentLabel = isUniversity ? (terminology?.student || 'étudiant(e)') : (terminology?.student || 'élève');
-    const classLabel = isUniversity ? (terminology?.class || 'promotion') : (terminology?.class || 'classe');
+    const studentLabel = (terminology?.student || 'élève').toLowerCase();
+    const classLabel = (terminology?.class || 'classe').toLowerCase();
+    const subjectLabel = (terminology?.subject || 'matière').toLowerCase();
+    const tuitionLabel = (terminology?.tuition || 'scolarité').toLowerCase();
 
-    if (action === 'LOGIN') return "Connexion sécurisée à la plateforme académique.";
+    if (action === 'LOGIN') return "Connexion sécurisée à la plateforme.";
     if (action === 'LOGOUT') return "Déconnexion de la plateforme.";
     if (action === 'PASSWORD_RESET' || action === 'RESET_PASSWORD') {
       const forcedText = obj?.forced_change || obj?.forceChange ? "Changement obligatoire à la prochaine connexion." : "Réinitialisation standard.";
@@ -172,10 +202,10 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (obj?.type === 'supply_payment') {
           return `Versement de fournitures de ${obj?.amount ?? ''} pour ${obj?.student_name || studentLabel}.`;
         }
-        return `Enregistrement d'un versement de scolarité (${obj?.amount ?? ''} ${obj?.currency || ''}).`;
+        return `Versement (${tuitionLabel}) de ${obj?.amount ?? ''} ${obj?.currency || ''}.`;
       }
-      if (entity_type === 'user') return `Création du compte (${obj?.full_name || obj?.email || ''} - ${obj?.role || ''}).`;
-      if (entity_type === 'subject') return `Ajout du cours/matière ${obj?.name || ''}.`;
+      if (entity_type === 'user') return `Création du compte (${obj?.full_name || obj?.email || ''} - ${translateRole(obj?.role)}).`;
+      if (entity_type === 'subject') return `Ajout (${subjectLabel}) : ${obj?.name || ''}.`;
     }
     
     if (action === 'FIRE_STAFF') {
@@ -212,7 +242,7 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (entity_type === 'staff') {
         return `Versement salarial de ${obj?.amount ?? ''} ${obj?.currency || ''} effectué pour ${obj?.staff_name || ''} (${obj?.period || ''}).`;
       }
-      return `Paiement scolarité de ${obj?.amount ?? ''} ${obj?.currency || ''} validé (${obj?.feeType || obj?.reason || ''}).`;
+      return `Paiement (${tuitionLabel}) de ${obj?.amount ?? ''} ${obj?.currency || ''} validé (${obj?.feeType || obj?.reason || ''}).`;
     }
 
     return `${translateAction(action)} sur l'élément ${translateEntity(entity_type)}.`;
@@ -633,49 +663,48 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
   }
 
   return (
-    <div className="space-y-3.5 max-w-7xl mx-auto pb-12 animate-in fade-in duration-200">
+    <div className="space-y-3 max-w-7xl mx-auto pb-16 sm:pb-10 animate-in fade-in duration-200">
       
-      {/* ========================================================= */}
-      {/* EN-TÊTE COMPACT ET ERGONOMIQUE                            */}
-      {/* ========================================================= */}
-      <header className="bg-white p-3.5 sm:p-4 rounded-2xl shadow-xs border border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-xl flex items-center justify-center shadow-2xs shrink-0">
-            <History size={20} className="text-blue-400" />
+      {/* En-tête compact & dynamique */}
+      <header className="bg-white p-3 sm:p-3.5 rounded-2xl shadow-xs border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 bg-slate-900 text-white rounded-xl flex items-center justify-center shrink-0">
+            <History size={18} className="text-blue-400" />
           </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight leading-none">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-tight truncate">
                 Journal d'Audit & Traçabilité
               </h1>
-              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                isUniversity 
-                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200' 
+              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border shrink-0 ${
+                isUniversity
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                  : isProfessional
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
                   : 'bg-blue-50 text-blue-700 border-blue-200'
               }`}>
-                {isUniversity ? 'Enseignement Supérieur' : 'Système Scolaire Connecté'}
+                {isUniversity ? 'Université' : isProfessional ? 'Centre Professionnel' : 'École Classique'}
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Registre Immuable
+              <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                Immuable
               </span>
             </div>
-            <p className="text-slate-500 text-xs font-medium mt-0.5">
-              Historique horodaté et certifié des flux opérationnels, administratifs et académiques.
+            <p className="text-slate-500 text-[11px] sm:text-xs truncate mt-0.5">
+              Historique horodaté des opérations administratives, financières et pédagogiques.
             </p>
           </div>
         </div>
 
-        {/* Actions rapides de l'en-tête */}
         <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
           <button
             type="button"
             onClick={() => fetchLogs(true)}
             disabled={isRefreshing}
-            className="p-2 sm:px-3 sm:py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200 rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title="Rafraîchir les logs"
+            className="h-8 px-2.5 sm:px-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title="Actualiser"
           >
-            <RefreshCw size={14} className={isRefreshing ? 'animate-spin text-blue-600' : ''} />
+            <RefreshCw size={13} className={isRefreshing ? 'animate-spin text-blue-600' : ''} />
             <span className="hidden sm:inline">Actualiser</span>
           </button>
 
@@ -683,56 +712,65 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
             type="button"
             onClick={handleExportCSV}
             disabled={filteredLogs.length === 0}
-            className="p-2 sm:px-3 sm:py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-            title="Exporter les logs affichés en CSV"
+            className="h-8 px-2.5 sm:px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+            title="Exporter les événements affichés en CSV"
           >
-            <Download size={14} />
-            <span className="hidden sm:inline">Exporter ({filteredLogs.length})</span>
+            <Download size={13} />
+            <span>Exporter ({filteredLogs.length})</span>
           </button>
         </div>
       </header>
 
-      {/* ========================================================= */}
-      {/* BANDEAU DES INDICATEURS STATISTIQUES (COMPACT)            */}
-      {/* ========================================================= */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
-        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100">
-            <FileText size={16} />
+      {/* Indicateurs compacts */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <div className="bg-white px-3 py-2.5 rounded-xl border border-slate-200/90 flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <FileText size={15} />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">Total Événements</p>
-            <p className="text-base font-extrabold text-slate-900 leading-tight">{stats.total}</p>
+            <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide truncate">Chargés</p>
+            <p className="text-base font-bold text-slate-900 leading-tight tabular-nums">
+              {stats.total}
+              {totalInDb !== null && totalInDb > stats.total && (
+                <span className="text-[10px] font-medium text-slate-400 ml-1">/ {totalInDb.toLocaleString('fr-FR')}</span>
+              )}
+            </p>
           </div>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100">
-            <Clock size={16} />
+        <div className="bg-white px-3 py-2.5 rounded-xl border border-slate-200/90 flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <Clock size={15} />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">Aujourd'hui</p>
-            <p className="text-base font-extrabold text-emerald-700 leading-tight">{stats.today}</p>
+            <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide truncate">Aujourd'hui</p>
+            <p className="text-base font-bold text-emerald-700 leading-tight tabular-nums">{stats.today}</p>
           </div>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 border border-rose-100">
-            <AlertTriangle size={16} />
+        <div className="bg-white px-3 py-2.5 rounded-xl border border-slate-200/90 flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+            <AlertTriangle size={15} />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">Actions Sensibles</p>
-            <p className="text-base font-extrabold text-rose-700 leading-tight">{stats.critical}</p>
+            <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide truncate">Sensibles</p>
+            <p className="text-base font-bold text-rose-700 leading-tight tabular-nums">{stats.critical}</p>
           </div>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-100">
-            <User size={16} />
+        <div
+          className="bg-white px-3 py-2.5 rounded-xl border border-slate-200/90 flex items-center gap-2.5"
+          title={`Nombre de comptes distincts ayant effectué au moins une action parmi les ${stats.total} événements chargés`}
+        >
+          <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
+            <User size={15} />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">Utilisateurs Actifs</p>
-            <p className="text-base font-extrabold text-purple-700 leading-tight">{stats.activeUsers}</p>
+            <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide truncate">Auteurs distincts</p>
+            <p className="text-base font-bold text-purple-700 leading-tight tabular-nums">
+              {stats.activeUsers}
+              <span className="text-[10px] font-medium text-slate-400 ml-1">dans le lot</span>
+            </p>
           </div>
         </div>
       </div>
@@ -771,19 +809,15 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* PANNEAU DE FILTRES ET RECHERCHE CONCENTRÉE                */}
-      {/* ========================================================= */}
-      <div className="bg-white p-3 sm:p-3.5 rounded-2xl shadow-xs border border-slate-200/80 space-y-2.5">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2 sm:gap-2.5">
-          
-          {/* Recherche textuelle en direct */}
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
+      {/* Filtres concentrés */}
+      <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-xs border border-slate-200/90 space-y-2">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={14} />
             <input
               type="text"
-              placeholder={`Rechercher par utilisateur, email, action, ${isUniversity ? 'étudiant, cours' : 'élève, classe'}...`}
-              className="w-full pl-9 pr-8 py-2 bg-slate-50/70 hover:bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-600/10 outline-none transition-all shadow-2xs placeholder:text-slate-400"
+              placeholder={`Rechercher : utilisateur, action, ${terminology.student.toLowerCase()}, ${terminology.class.toLowerCase()}...`}
+              className="w-full h-9 pl-8.5 pr-8 bg-slate-50/80 hover:bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-xs font-medium focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-500/15 outline-none transition-all placeholder:text-slate-400"
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
@@ -801,55 +835,54 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
             )}
           </div>
 
-          {/* Filtre Type d'Action via SelectPill */}
-          <div className="w-full lg:w-56 shrink-0">
-            <SelectPill
-              value={selectedActionFilter}
-              onChange={(val) => {
-                setSelectedActionFilter(val);
-                setCurrentPage(1);
-              }}
-              options={actionOptions}
-              variant="field"
-              size="sm"
-              colorScheme="slate"
-              icon={Filter}
-              portal={true}
-              className="w-full"
-            />
-          </div>
-
-          {/* Filtre Annexe / Campus si multi-campus */}
-          {canManageAllCampuses && (
-            <div className="w-full lg:w-56 shrink-0">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <div className="w-full sm:w-52 shrink-0">
               <SelectPill
-                value={selectedCampusFilter}
+                value={selectedActionFilter}
                 onChange={(val) => {
-                  setSelectedCampusFilter(val);
+                  setSelectedActionFilter(val);
                   setCurrentPage(1);
                 }}
-                options={campusOptions}
+                options={actionOptions}
                 variant="field"
                 size="sm"
-                colorScheme="emerald"
-                icon={Building2}
+                colorScheme="slate"
+                icon={Filter}
                 portal={true}
                 className="w-full"
               />
             </div>
-          )}
+
+            {canManageAllCampuses && (
+              <div className="w-full sm:w-48 shrink-0">
+                <SelectPill
+                  value={selectedCampusFilter}
+                  onChange={(val) => {
+                    setSelectedCampusFilter(val);
+                    setCurrentPage(1);
+                  }}
+                  options={campusOptions}
+                  variant="field"
+                  size="sm"
+                  colorScheme="emerald"
+                  icon={Building2}
+                  portal={true}
+                  className="w-full"
+                />
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Ligne 2 : Période de Date et Raccourcis temporels (Harmonisé DatePickerPill) */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="flex items-center gap-1.5 text-slate-500 font-bold text-[11px] uppercase tracking-wider shrink-0">
-              <Calendar size={13} className="text-blue-600" />
-              <span>Période :</span>
+        {/* Ligne 2 : Période & raccourcis */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
+            <div className="hidden sm:flex items-center gap-1 text-slate-500 font-semibold text-[11px] shrink-0">
+              <Calendar size={12} className="text-blue-600" />
+              <span>Période</span>
             </div>
 
-            {/* Date début (Harmonisé DatePickerPill) */}
-            <div className="w-36 sm:w-44 shrink-0">
+            <div className="w-[140px] sm:w-40 shrink-0">
               <DatePickerPill
                 selectedDate={dateFrom}
                 onSelectDate={(newDate) => {
@@ -858,9 +891,9 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   setCurrentPage(1);
                 }}
                 labelPrefix="Du"
-                placeholder="Date de début"
+                placeholder="Début"
                 variant="field"
-                size="sm"
+                size="xs"
                 colorScheme="blue"
                 showShortcuts={false}
                 showQuickArrows={false}
@@ -870,10 +903,9 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               />
             </div>
 
-            <span className="text-slate-400 font-bold text-xs shrink-0">au</span>
+            <span className="text-slate-400 text-[11px] font-medium shrink-0">—</span>
 
-            {/* Date fin (Harmonisé DatePickerPill) */}
-            <div className="w-36 sm:w-44 shrink-0">
+            <div className="w-[140px] sm:w-40 shrink-0">
               <DatePickerPill
                 selectedDate={dateTo}
                 onSelectDate={(newDate) => {
@@ -882,9 +914,9 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   setCurrentPage(1);
                 }}
                 labelPrefix="Au"
-                placeholder="Date de fin"
+                placeholder="Fin"
                 variant="field"
-                size="sm"
+                size="xs"
                 colorScheme="blue"
                 showShortcuts={false}
                 showQuickArrows={false}
@@ -895,14 +927,13 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               />
             </div>
 
-            {/* Raccourcis rapides */}
-            <div className="flex items-center gap-1 bg-slate-100/90 p-0.5 rounded-lg border border-slate-200/60 shrink-0">
+            <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/60 shrink-0">
               <button
                 type="button"
                 onClick={() => applyDatePreset('TODAY')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                  activeDatePreset === 'TODAY' 
-                    ? 'bg-white text-blue-700 shadow-2xs font-extrabold' 
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  activeDatePreset === 'TODAY'
+                    ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -911,64 +942,38 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               <button
                 type="button"
                 onClick={() => applyDatePreset('7D')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                  activeDatePreset === '7D' 
-                    ? 'bg-white text-blue-700 shadow-2xs font-extrabold' 
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  activeDatePreset === '7D'
+                    ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                7 jours
+                7j
               </button>
               <button
                 type="button"
                 onClick={() => applyDatePreset('30D')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                  activeDatePreset === '30D' 
-                    ? 'bg-white text-blue-700 shadow-2xs font-extrabold' 
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  activeDatePreset === '30D'
+                    ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                30 jours
+                30j
               </button>
             </div>
           </div>
 
-          {/* Réinitialisation et sélecteur taille de page */}
-          <div className="flex items-center gap-2 ml-auto">
-            {isAnyFilterActive && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200/70 rounded-lg transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <X size={12} />
-                <span>Réinitialiser</span>
-              </button>
-            )}
-
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-bold">
-              <span>Afficher :</span>
-              <div className="inline-flex p-0.5 bg-slate-100/90 rounded-lg border border-slate-200/80">
-                {[15, 25, 50, 100].map(size => (
-                  <button
-                    key={size}
-                    type="button"
-                    onClick={() => {
-                      setPageSize(size);
-                      setCurrentPage(1);
-                    }}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                      pageSize === size
-                        ? 'bg-white text-blue-700 shadow-2xs font-extrabold'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {size}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          {isAnyFilterActive && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200/70 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ml-auto"
+            >
+              <X size={12} />
+              <span>Réinitialiser</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -977,104 +982,171 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
       {/* ========================================================= */}
       <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
         
-        {/* Entête du tableau avec compte d'affichage et pagination rapide */}
-        <div className="px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5 text-xs font-bold text-slate-700">
+        {/* Barre d'en-tête compacte du flux */}
+        <div className="px-3 sm:px-4 py-2 bg-slate-50/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>
-            <span className="font-extrabold text-slate-900">Flux de traçabilité des opérations</span>
-            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
-              {filteredLogs.length === 0 
-                ? '0 résultat' 
-                : `${filteredLogs.length} événement${filteredLogs.length > 1 ? 's' : ''}`}
+            <span className="font-bold text-slate-900">Opérations</span>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/70 tabular-nums">
+              {filteredLogs.length}
             </span>
             {totalInDb !== null && (
-              <span className="text-[11px] text-slate-500 font-medium hidden md:inline">
-                ({logs.length} chargés / {totalInDb.toLocaleString()} en base)
+              <span className="text-[11px] text-slate-500 hidden sm:inline tabular-nums">
+                {logs.length} chargés / {totalInDb.toLocaleString('fr-FR')} en base
               </span>
             )}
           </div>
 
-          {/* Navigation pagination rapide en haut */}
           {filteredLogs.length > 0 && (
-            <div className="flex items-center gap-2 text-xs">
-              <div className="flex items-center gap-1 font-bold text-slate-600 text-xs">
-                <span className="text-[11px] text-slate-500 font-semibold">
-                  Page <span className="text-slate-900 font-extrabold">{currentPage}</span> / {totalPages}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                  disabled={currentPage === 1}
-                  className="p-1 rounded-md bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer shadow-2xs"
-                  title="Page précédente"
-                >
-                  <ChevronLeft size={13} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                  disabled={currentPage === totalPages}
-                  className="p-1 rounded-md bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer shadow-2xs"
-                  title="Page suivante"
-                >
-                  <ChevronRight size={13} />
-                </button>
-              </div>
-
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="text-[11px] text-slate-500 font-medium tabular-nums">
+                Page <span className="text-slate-900 font-bold">{currentPage}</span>/{totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                disabled={currentPage === 1}
+                className="p-1 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                title="Page précédente"
+              >
+                <ChevronLeft size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                disabled={currentPage === totalPages}
+                className="p-1 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                title="Page suivante"
+              >
+                <ChevronRight size={13} />
+              </button>
               {totalInDb !== null && totalInDb > logs.length && (
                 <button
                   type="button"
                   onClick={() => handleLoadMore(500)}
                   disabled={isLoadingMore}
-                  className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all shadow-2xs cursor-pointer disabled:opacity-50"
-                  title="Charger 500 événements plus anciens"
+                  className="hidden md:inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  title="Charger 500 événements supplémentaires"
                 >
                   {isLoadingMore ? <Loader2 size={11} className="animate-spin" /> : <Database size={11} />}
-                  <span>+500 de plus</span>
+                  <span>+500</span>
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {/* Tableau scrollable */}
-        <div className="overflow-x-auto">
+        {/* Vue Mobile compacte en cartes (< md) */}
+        <div className="md:hidden">
+          {paginatedLogs.length === 0 ? (
+            <div className="py-10 px-4 text-center space-y-2">
+              <Search size={18} className="text-slate-300 mx-auto" />
+              <p className="font-semibold text-slate-800 text-sm">Aucun événement trouvé</p>
+              {isAnyFilterActive && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw size={12} /> Réinitialiser
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {paginatedLogs.map((log) => {
+                const logCampusId = log.profiles?.campus_id;
+                const mainCampus = findMainCampus(campuses);
+                const isSiegeLog = !logCampusId || Boolean(mainCampus && logCampusId === mainCampus.id);
+                const campusName = isSiegeLog
+                  ? 'Siège Central'
+                  : (campuses.find(c => c.id === logCampusId)?.name || campusTerm);
+                const actionBadge = getActionBadge(log.action);
+                const description = generateActionDescription(log);
+
+                return (
+                  <div key={log.id} className="p-3 bg-white hover:bg-slate-50/70 transition-colors space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center font-bold text-xs shrink-0">
+                          {log.profiles?.full_name?.charAt(0).toUpperCase() || 'U'}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 text-xs truncate">{log.profiles?.full_name || 'Système'}</p>
+                          <p className="text-[10px] text-slate-500 font-mono tabular-nums">
+                            {new Date(log.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })} · {new Date(log.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                          </p>
+                        </div>
+                      </div>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 ${actionBadge.bg}`}>
+                        {actionBadge.icon}
+                        <span>{translateAction(log.action)}</span>
+                      </span>
+                    </div>
+
+                    <p className="text-xs text-slate-700 leading-snug line-clamp-2">{description}</p>
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-medium">
+                          <Tag size={10} className="text-slate-400" />
+                          {translateEntity(log.entity_type)}
+                        </span>
+                        {hasMultiCampusActive && (
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${isSiegeLog ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                            {campusName}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLogForModal(log)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer shrink-0"
+                      >
+                        <Eye size={13} />
+                        <span>Détails</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Tableau compact Tablette & Desktop (md+) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider select-none">
-                <th className="py-2.5 px-3 border-b border-slate-800 whitespace-nowrap">Horodatage</th>
-                <th className="py-2.5 px-3 border-b border-slate-800 whitespace-nowrap">Auteur / Opérateur</th>
+              <tr className="bg-slate-50/90 text-slate-500 text-[10.5px] font-bold uppercase tracking-wider border-b border-slate-200 select-none">
+                <th className="py-2 px-3 whitespace-nowrap">Date & Heure</th>
+                <th className="py-2 px-3 whitespace-nowrap">Auteur</th>
                 {hasMultiCampusActive && (
-                  <th className="py-2.5 px-3 border-b border-slate-800 whitespace-nowrap">Annexe</th>
+                  <th className="py-2 px-3 whitespace-nowrap">{campusTerm}</th>
                 )}
-                <th className="py-2.5 px-3 border-b border-slate-800 whitespace-nowrap">Action</th>
-                <th className="py-2.5 px-3 border-b border-slate-800 whitespace-nowrap">Entité</th>
-                <th className="py-2.5 px-3 border-b border-slate-800 min-w-[280px]">Détails de l'Opération</th>
-                <th className="py-2.5 px-3 border-b border-slate-800 text-right whitespace-nowrap">Inspecter</th>
+                <th className="py-2 px-3 whitespace-nowrap">Action</th>
+                <th className="py-2 px-3 whitespace-nowrap">Entité</th>
+                <th className="py-2 px-3 min-w-[240px]">Détails</th>
+                <th className="py-2 px-3 text-right whitespace-nowrap">Voir</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {paginatedLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={hasMultiCampusActive ? 7 : 6} className="py-12 px-4 text-center">
+                  <td colSpan={hasMultiCampusActive ? 7 : 6} className="py-10 px-4 text-center">
                     <div className="max-w-sm mx-auto space-y-2">
-                      <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                        <Search size={18} />
-                      </div>
-                      <p className="font-bold text-slate-800 text-sm">Aucun événement ne correspond à ces critères</p>
+                      <Search size={18} className="text-slate-300 mx-auto" />
+                      <p className="font-semibold text-slate-800 text-sm">Aucun événement trouvé</p>
                       <p className="text-slate-500 text-xs">
-                        Essayez de modifier vos filtres de recherche ou réinitialisez la période.
+                        Modifiez vos filtres ou réinitialisez la période.
                       </p>
                       {isAnyFilterActive && (
                         <button
                           type="button"
                           onClick={resetAllFilters}
-                          className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                          className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
                         >
-                          <RefreshCw size={13} />
-                          Réinitialiser les filtres
+                          <RefreshCw size={12} />
+                          Réinitialiser
                         </button>
                       )}
                     </div>
@@ -1085,32 +1157,29 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   const logCampusId = log.profiles?.campus_id;
                   const mainCampus = findMainCampus(campuses);
                   const isSiegeLog = !logCampusId || Boolean(mainCampus && logCampusId === mainCampus.id);
-                  const campusName = isSiegeLog 
-                    ? "Siège Central" 
-                    : (campuses.find(c => c.id === logCampusId)?.name || 'Annexe');
+                  const campusName = isSiegeLog
+                    ? 'Siège Central'
+                    : (campuses.find(c => c.id === logCampusId)?.name || campusTerm);
 
                   const actionBadge = getActionBadge(log.action);
                   const description = generateActionDescription(log);
 
                   return (
-                    <tr 
-                      key={log.id} 
+                    <tr
+                      key={log.id}
                       className="hover:bg-blue-50/30 transition-colors group"
                     >
-                      {/* 1. Horodatage Style Pilule Harmonisé */}
-                      <td className="py-2 px-3 align-top whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-200/90 shadow-2xs transition-colors group-hover:border-blue-200">
-                          <Calendar size={12} className="text-blue-600 shrink-0 stroke-[2.2]" />
-                          <span className="font-extrabold text-[11px] text-slate-800">
+                      <td className="py-2 px-3 align-middle whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                          <span className="font-semibold text-slate-800">
                             {new Date(log.created_at).toLocaleDateString('fr-FR', {
                               day: '2-digit',
                               month: 'short',
                               year: 'numeric'
                             })}
                           </span>
-                          <span className="text-slate-300 font-light">•</span>
-                          <Clock size={11} className="text-slate-400 shrink-0" />
-                          <span className="font-mono text-[10px] text-slate-500 font-semibold">
+                          <span className="text-slate-300">·</span>
+                          <span className="font-mono text-[10.5px] text-slate-500">
                             {new Date(log.created_at).toLocaleTimeString('fr-FR', {
                               hour: '2-digit',
                               minute: '2-digit',
@@ -1120,21 +1189,20 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
                         </div>
                       </td>
 
-                      {/* 2. Utilisateur */}
-                      <td className="py-2 px-3 align-top">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center font-black text-xs shrink-0 shadow-2xs group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 transition-colors">
+                      <td className="py-2 px-3 align-middle">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-6.5 h-6.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center font-bold text-[11px] shrink-0 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-900 transition-colors">
                             {log.profiles?.full_name?.charAt(0).toUpperCase() || 'U'}
                           </div>
                           <div className="min-w-0">
-                            <div className="font-bold text-slate-900 truncate leading-snug">
-                              {log.profiles?.full_name || 'Utilisateur Système'}
+                            <div className="font-semibold text-slate-900 truncate leading-tight">
+                              {log.profiles?.full_name || 'Système'}
                             </div>
-                            <div className="text-[10px] text-slate-500 font-medium truncate flex items-center gap-1.5 flex-wrap">
-                              <span>{log.profiles?.role || 'Utilisateur'}</span>
+                            <div className="text-[10px] text-slate-500 truncate flex items-center gap-1">
+                              <span>{translateRole(log.profiles?.role)}</span>
                               {(log.details?.is_autonomous_operator || log.details?.rh_compliance_notice) && (
-                                <span className="inline-flex items-center gap-0.5 px-1 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded text-[8px] font-black uppercase tracking-tight" title="Action effectuée par un compte sous tutelle RH">
-                                  ⚡ Sous Tutelle RH
+                                <span className="inline-flex items-center px-1 bg-amber-100 text-amber-900 rounded text-[8.5px] font-bold" title="Compte sous tutelle RH">
+                                  RH
                                 </span>
                               )}
                             </div>
@@ -1142,42 +1210,33 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
                         </div>
                       </td>
 
-                      {/* 3. Annexe si multi-campus */}
                       {hasMultiCampusActive && (
-                        <td className="py-2 px-3 align-top whitespace-nowrap">
-                          {isSiegeLog ? (
-                            <span className="inline-flex items-center px-2 py-0.5 bg-blue-50 text-blue-700 border border-blue-200/80 rounded-md text-[10px] font-extrabold tracking-wide">
-                              Siège Central
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-md text-[10px] font-bold tracking-wide">
-                              {campusName}
-                            </span>
-                          )}
+                        <td className="py-2 px-3 align-middle whitespace-nowrap">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                            isSiegeLog ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'
+                          }`}>
+                            {campusName}
+                          </span>
                         </td>
                       )}
 
-                      {/* 4. Action avec pastille */}
-                      <td className="py-2 px-3 align-top whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold border ${actionBadge.bg}`}>
+                      <td className="py-2 px-3 align-middle whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${actionBadge.bg}`}>
                           {actionBadge.icon}
                           <span>{translateAction(log.action)}</span>
                         </span>
                       </td>
 
-                      {/* 5. Entité */}
-                      <td className="py-2 px-3 align-top whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100/80 text-slate-700 rounded-lg text-[11px] font-bold border border-slate-200/70">
-                          <Tag size={11} className="text-slate-400" />
-                          <span>{translateEntity(log.entity_type)}</span>
-                        </div>
+                      <td className="py-2 px-3 align-middle whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md text-[11px] font-medium">
+                          {translateEntity(log.entity_type)}
+                        </span>
                       </td>
 
-                      {/* 6. Description & détails opérationnels */}
-                      <td className="py-2 px-3 align-top">
-                        <div className="text-slate-800 font-medium leading-relaxed break-words line-clamp-2 sm:line-clamp-3">
+                      <td className="py-2 px-3 align-middle">
+                        <div className="text-slate-700 leading-snug break-words line-clamp-2">
                           {log.details?.rh_compliance_notice && (
-                            <span className="inline-block mr-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 rounded text-[9px] font-black tracking-tight align-middle">
+                            <span className="inline-block mr-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-200 rounded text-[9px] font-bold align-middle">
                               {log.details.rh_compliance_notice}
                             </span>
                           )}
@@ -1185,15 +1244,14 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
                         </div>
                       </td>
 
-                      {/* 7. Bouton Inspecter le log */}
-                      <td className="py-2 px-3 align-top text-right whitespace-nowrap">
+                      <td className="py-2 px-3 align-middle text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => setSelectedLogForModal(log)}
-                          className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all cursor-pointer"
-                          title="Inspecter le payload complet"
+                          className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                          title="Inspecter les détails"
                         >
-                          <Eye size={15} />
+                          <Eye size={14} />
                         </button>
                       </td>
                     </tr>
@@ -1404,16 +1462,16 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
             <div className="p-4 overflow-y-auto space-y-3.5 text-xs">
               
               {/* Résumé des métadonnées */}
-              <div className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200/70">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200/70">
                 <div>
-                  <span className="text-slate-500 font-bold block text-[10px] uppercase">Auteur :</span>
+                  <span className="text-slate-500 font-semibold block text-[10px] uppercase">Auteur</span>
                   <span className="font-bold text-slate-900">{selectedLogForModal.profiles?.full_name || 'Système'}</span>
                   <span className="text-[10px] text-slate-500 block">{selectedLogForModal.profiles?.email || 'N/A'}</span>
                 </div>
 
                 <div>
-                  <span className="text-slate-500 font-bold block text-[10px] uppercase">Rôle :</span>
-                  <span className="font-bold text-slate-900">{selectedLogForModal.profiles?.role || 'Utilisateur'}</span>
+                  <span className="text-slate-500 font-semibold block text-[10px] uppercase">Rôle</span>
+                  <span className="font-bold text-slate-900">{translateRole(selectedLogForModal.profiles?.role)}</span>
                 </div>
 
                 <div>

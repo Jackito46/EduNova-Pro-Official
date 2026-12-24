@@ -55,7 +55,7 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
   isGatewaysEnabledForSchool = true,
   onMakeActiveGateway
 }) => {
-  const { school } = useSchool();
+  const { school, terminology } = useSchool();
   const currentSchoolId = user.school_id || school?.id || '';
 
   const [loading, setLoading] = useState(true);
@@ -151,7 +151,7 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
             status: isVal ? 'REUSSIE' : 'ECHOUEE',
             raw_status: p.status,
             failure_reason: isVal ? null : 'Transaction refusée ou expirée',
-            customer_name: p.student ? `${p.student.last_name} ${p.student.first_name}` : 'Élève',
+            customer_name: p.student ? `${p.student.last_name} ${p.student.first_name}` : terminology.student,
             customer_phone: '',
             created_at: p.created_at || p.date,
             description: p.description || '',
@@ -463,157 +463,137 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
   }
 
   return (
-    <div className="space-y-3">
-      {/* BANDEAU STATUT & ISOLATION COMPACT */}
-      <div className={`p-2.5 sm:p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs ${
+    <div className="space-y-2.5">
+      {/* BANDEAU STATUT COMPACT */}
+      <div className={`px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
         !isGatewaysEnabledForSchool
           ? 'bg-amber-50/80 border-amber-200 text-amber-950'
-          : isActiveGateway 
-          ? 'bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border-emerald-200/90 text-emerald-950' 
+          : isActiveGateway
+          ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
           : 'bg-slate-50 border-slate-200 text-slate-800'
       }`}>
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
             !isGatewaysEnabledForSchool
               ? 'bg-amber-500 text-white'
-              : isActiveGateway 
-              ? 'bg-emerald-600 text-white shadow-xs' 
+              : isActiveGateway
+              ? 'bg-emerald-600 text-white'
               : 'bg-slate-200 text-slate-600'
           }`}>
-            {isActiveGateway ? <CheckCircle2 size={16} /> : <Layers size={16} />}
+            {isActiveGateway ? <CheckCircle2 size={15} /> : <Layers size={15} />}
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs sm:text-sm font-black tracking-tight">Passerelle Tranzak :</span>
-              {!isGatewaysEnabledForSchool ? (
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-500 text-white flex items-center gap-1">
-                  <Lock size={10} />
-                  <span>SUSPENDU (SAAS)</span>
-                </span>
-              ) : isActiveGateway ? (
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-600 text-white shadow-2xs flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
-                  <span>EN SERVICE • ACTIVE</span>
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-slate-200 text-slate-700">
-                  En Veille
-                </span>
-              )}
-              <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                Isolation Établissement
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-600 mt-0.5 truncate">
-              Établissement actif : <strong className="text-slate-900">{school?.name || 'Collège des Innovations'}</strong> (<span className="font-mono text-slate-500">{currentSchoolId || 'school_id'}</span>) • Clés chiffrées prioritaires
-            </p>
-          </div>
+          <span className="text-xs sm:text-sm font-bold tracking-tight">Tranzak</span>
+          {!isGatewaysEnabledForSchool ? (
+            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-500 text-white inline-flex items-center gap-1">
+              <Lock size={9} /> Suspendu
+            </span>
+          ) : isActiveGateway ? (
+            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-600 text-white inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
+              En service
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-slate-200 text-slate-700">
+              En veille
+            </span>
+          )}
+          <span className="text-[11px] text-slate-500 truncate hidden sm:inline">
+            • {school?.name || 'Établissement'}
+          </span>
         </div>
 
         {isGatewaysEnabledForSchool && !isActiveGateway && onMakeActiveGateway && (
           <button
             type="button"
             onClick={onMakeActiveGateway}
-            className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
+            className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
           >
-            <CheckCircle2 size={13} />
-            <span>Activer Tranzak en 1 clic</span>
+            <CheckCircle2 size={12} />
+            <span>Activer</span>
           </button>
         )}
       </div>
 
-      {/* 1. GUIDE D'INTÉGRATION COMPACT TRANZAK DASHBOARD */}
-      <div className="bg-slate-900 text-white rounded-xl p-3 sm:p-3.5 border border-slate-800 shadow-2xs space-y-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-white/10">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center shrink-0">
-              <Layers size={14} />
+      {/* 1. PARAMÈTRES WEBHOOK TRANZAK */}
+      <div className="bg-slate-900 text-white rounded-xl p-2.5 sm:p-3 border border-slate-800 space-y-2">
+        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-6 h-6 rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center shrink-0">
+              <Layers size={13} />
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h4 className="text-xs font-bold text-white tracking-tight">
-                  Paramètres Tranzak (Add Website)
-                </h4>
-                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                  Webhooks
-                </span>
-              </div>
-              <p className="text-[10.5px] text-slate-400">
-                Copiez ces paramètres dans votre compte Tranzak Developer.
-              </p>
-            </div>
+            <h4 className="text-xs font-bold text-white tracking-tight truncate">
+              Webhooks Tranzak
+            </h4>
           </div>
 
           <a 
             href="https://dashboard.tranzak.co/customer/developer" 
             target="_blank" 
             rel="noopener noreferrer"
-            className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
+            className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-md text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer shrink-0"
           >
             <span>Tranzak Developer</span>
-            <ExternalLink size={12} />
+            <ExternalLink size={11} />
           </a>
         </div>
 
-        {/* Grille compacte des 3 informations principales */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-xs">
           {/* Domain */}
-          <div className="bg-white/5 border border-white/10 rounded-lg p-2.5 flex items-center justify-between gap-2">
+          <div className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1">
-                <span className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider block">Domain *</span>
-                <span className="text-[8.5px] px-1 py-0.2 bg-amber-500/20 text-amber-300 rounded font-semibold">Sans https://</span>
+                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Domain *</span>
+                <span className="text-[8px] px-1 bg-amber-500/20 text-amber-300 rounded font-semibold">sans https://</span>
               </div>
-              <span className="font-mono text-amber-200 font-bold text-xs truncate block">{cleanDomain}</span>
+              <span className="font-mono text-amber-200 font-bold text-[11px] truncate block">{cleanDomain}</span>
             </div>
             <button 
               type="button" 
               onClick={() => handleCopy(cleanDomain, 'Domaine')}
-              className="p-1.5 bg-white/10 hover:bg-white/20 text-slate-200 rounded-md transition-colors shrink-0 cursor-pointer"
+              className="p-1.5 bg-white/10 hover:bg-white/20 text-slate-200 rounded transition-colors shrink-0 cursor-pointer"
               title="Copier le domaine"
             >
-              {copiedField === 'Domaine' ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+              {copiedField === 'Domaine' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
             </button>
           </div>
 
           {/* Callback URL */}
-          <div className="bg-white/5 border border-white/10 rounded-lg p-2.5 flex items-center justify-between gap-2">
+          <div className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <span className="text-[9.5px] font-bold text-emerald-400 uppercase tracking-wider block">Callback URL (Webhook) *</span>
-              <span className="font-mono text-emerald-300 font-semibold text-xs truncate block">{callbackUrl}</span>
+              <span className="text-[9px] font-bold text-emerald-400 uppercase tracking-wider block">Callback URL *</span>
+              <span className="font-mono text-emerald-300 font-semibold text-[11px] truncate block">{callbackUrl}</span>
             </div>
             <button 
               type="button" 
               onClick={() => handleCopy(callbackUrl, 'Callback URL')}
-              className="p-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-md transition-colors shrink-0 cursor-pointer"
+              className="p-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded transition-colors shrink-0 cursor-pointer"
               title="Copier l'URL de notification"
             >
-              {copiedField === 'Callback URL' ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+              {copiedField === 'Callback URL' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
             </button>
           </div>
 
           {/* Website Name */}
-          <div className="bg-white/5 border border-white/10 rounded-lg p-2.5 flex items-center justify-between gap-2 sm:col-span-2 lg:col-span-1">
+          <div className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 sm:col-span-2 lg:col-span-1">
             <div className="min-w-0">
-              <span className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider block">Website Name *</span>
-              <span className="font-mono text-white font-semibold text-xs truncate block">EduNova PRO</span>
+              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Website Name *</span>
+              <span className="font-mono text-white font-semibold text-[11px] truncate block">EduNova PRO</span>
             </div>
             <button 
               type="button" 
               onClick={() => handleCopy('EduNova PRO', 'Nom du site')}
-              className="p-1.5 bg-white/10 hover:bg-white/20 text-slate-200 rounded-md transition-colors shrink-0 cursor-pointer"
+              className="p-1.5 bg-white/10 hover:bg-white/20 text-slate-200 rounded transition-colors shrink-0 cursor-pointer"
               title="Copier le nom"
             >
-              {copiedField === 'Nom du site' ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+              {copiedField === 'Nom du site' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
             </button>
           </div>
         </div>
 
-        {/* Redirections secondaires en bande compacte */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1.5 border-t border-white/10">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
           <div className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <span className="text-[9px] font-bold text-slate-400 uppercase block">Return URL (Succès)</span>
+              <span className="text-[9px] font-bold text-slate-400 uppercase block">Return URL</span>
               <span className="font-mono text-slate-300 text-[10.5px] truncate block">{returnUrl}</span>
             </div>
             <button 
@@ -622,13 +602,13 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
               className="p-1 bg-white/10 hover:bg-white/20 text-slate-300 rounded transition-colors shrink-0 cursor-pointer"
               title="Copier"
             >
-              {copiedField === 'Return URL' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+              {copiedField === 'Return URL' ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
             </button>
           </div>
 
           <div className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <span className="text-[9px] font-bold text-slate-400 uppercase block">Cancel URL (Annulation)</span>
+              <span className="text-[9px] font-bold text-slate-400 uppercase block">Cancel URL</span>
               <span className="font-mono text-slate-300 text-[10.5px] truncate block">{cancelUrl}</span>
             </div>
             <button 
@@ -637,36 +617,30 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
               className="p-1 bg-white/10 hover:bg-white/20 text-slate-300 rounded transition-colors shrink-0 cursor-pointer"
               title="Copier"
             >
-              {copiedField === 'Cancel URL' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+              {copiedField === 'Cancel URL' ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
             </button>
           </div>
         </div>
       </div>
 
-      {/* 2. FORMULAIRE DES IDENTIFIANTS TRANZAK (CLÉ API & WEBHOOK SECRET) */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-3.5 sm:p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 border border-emerald-300 flex items-center justify-center shrink-0">
-              <Smartphone size={16} />
+      {/* 2. FORMULAIRE CLÉS API TRANZAK */}
+      <div className="bg-white rounded-xl border border-slate-200 p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
+              <Smartphone size={14} />
             </div>
-            <div>
-              <h4 className="text-xs sm:text-sm font-bold text-slate-900">
-                Clés API Tranzak (MonCash &amp; NatCash)
-              </h4>
-              <p className="text-[11px] text-slate-500">
-                Encaissez MonCash et NatCash avec une clé unique.
-              </p>
-            </div>
+            <h4 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+              Clés API Tranzak
+            </h4>
           </div>
 
-          {/* Mode & Toggle */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
               <button
                 type="button"
                 onClick={() => setConfig(prev => ({ ...prev, mode: 'live' }))}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
                   config.mode === 'live' 
                     ? 'bg-emerald-600 text-white shadow-2xs' 
                     : 'text-slate-600 hover:text-slate-900'
@@ -677,7 +651,7 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
               <button
                 type="button"
                 onClick={() => setConfig(prev => ({ ...prev, mode: 'test' }))}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
                   config.mode === 'test' 
                     ? 'bg-amber-600 text-white shadow-2xs' 
                     : 'text-slate-600 hover:text-slate-900'
@@ -687,8 +661,8 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
-              <span className="text-[11px] font-bold text-slate-700">Actif :</span>
+            <label className="flex items-center gap-1.5 pl-2 border-l border-slate-200 cursor-pointer">
+              <span className="text-[11px] font-bold text-slate-700">Actif</span>
               <button
                 type="button"
                 onClick={() => setConfig(prev => ({ ...prev, is_active: !prev.is_active }))}
@@ -700,19 +674,18 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
                   config.is_active ? 'translate-x-4.5' : 'translate-x-0.5'
                 } top-0.5 absolute`} />
               </button>
-            </div>
+            </label>
           </div>
         </div>
 
-        {/* Champs de saisie compacts */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {/* Tranzak API Key */}
           <div className="space-y-1">
-            <label className="text-xs font-bold text-slate-900 flex items-center justify-between">
+            <label className="text-[11px] font-bold text-slate-800 flex items-center justify-between gap-1">
               <span>Clé API (X-Api-Key) *</span>
               {config.has_key && (
-                <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded font-bold flex items-center gap-1 border border-emerald-200">
-                  <ShieldCheck size={11} className="text-emerald-600" /> Configurée
+                <span className="text-[9.5px] text-emerald-800 bg-emerald-50 px-1.5 rounded font-bold flex items-center gap-1 border border-emerald-200">
+                  <ShieldCheck size={10} className="text-emerald-600" /> Configurée
                 </span>
               )}
             </label>
@@ -726,30 +699,27 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
                   setConfig(prev => ({ ...prev, api_key: val, mode: detectedMode }));
                 }}
                 placeholder={config.has_key ? '••••••••••••••••••••••••••••••••' : (config.mode === 'live' ? 'tk_live_...' : 'tk_test_...')}
-                className="w-full pl-8 pr-8 py-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-lg text-xs font-mono font-bold text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/10 focus:outline-none transition-all"
+                className="w-full pl-8 pr-8 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-lg text-xs font-mono font-bold text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/10 focus:outline-none transition-all"
               />
-              <Key size={14} className="absolute left-2.5 top-2.5 text-slate-400 pointer-events-none" />
+              <Key size={13} className="absolute left-2.5 top-2.5 text-slate-400 pointer-events-none" />
               <button
                 type="button"
                 onClick={() => setShowApiKey(!showApiKey)}
-                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 p-1 rounded transition-colors cursor-pointer"
+                className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-700 p-1 rounded transition-colors cursor-pointer"
                 title={showApiKey ? 'Masquer' : 'Afficher'}
               >
-                {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
               </button>
             </div>
-            <p className="text-[10.5px] text-slate-500">
-              Dashboard Tranzak → Developer → Websites.
-            </p>
           </div>
 
           {/* Webhook Secret */}
           <div className="space-y-1">
-            <label className="text-xs font-bold text-slate-900 flex items-center justify-between">
-              <span>Secret Webhook (Signature HMAC-SHA256)</span>
+            <label className="text-[11px] font-bold text-slate-800 flex items-center justify-between gap-1">
+              <span>Secret Webhook (HMAC-SHA256)</span>
               {config.has_webhook_secret && (
-                <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded font-bold flex items-center gap-1 border border-emerald-200">
-                  <ShieldCheck size={11} className="text-emerald-600" /> Configuré
+                <span className="text-[9.5px] text-emerald-800 bg-emerald-50 px-1.5 rounded font-bold flex items-center gap-1 border border-emerald-200">
+                  <ShieldCheck size={10} className="text-emerald-600" /> Configuré
                 </span>
               )}
             </label>
@@ -759,118 +729,90 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
                 value={config.webhook_secret}
                 onChange={e => setConfig(prev => ({ ...prev, webhook_secret: e.target.value }))}
                 placeholder={config.has_webhook_secret ? '••••••••••••••••••••••••••••••••' : 'whsec_...'}
-                className="w-full pl-8 pr-8 py-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-lg text-xs font-mono font-bold text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/10 focus:outline-none transition-all"
+                className="w-full pl-8 pr-8 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-lg text-xs font-mono font-bold text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/10 focus:outline-none transition-all"
               />
-              <Lock size={14} className="absolute left-2.5 top-2.5 text-slate-400 pointer-events-none" />
+              <Lock size={13} className="absolute left-2.5 top-2.5 text-slate-400 pointer-events-none" />
               <button
                 type="button"
                 onClick={() => setShowWebhookSecret(!showWebhookSecret)}
-                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 p-1 rounded transition-colors cursor-pointer"
+                className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-700 p-1 rounded transition-colors cursor-pointer"
                 title={showWebhookSecret ? 'Masquer' : 'Afficher'}
               >
-                {showWebhookSecret ? <EyeOff size={14} /> : <Eye size={14} />}
+                {showWebhookSecret ? <EyeOff size={13} /> : <Eye size={13} />}
               </button>
             </div>
-            <p className="text-[10.5px] text-slate-500">
-              Valide l'authenticité des notifications instantanées HMAC-SHA256.
-            </p>
           </div>
         </div>
 
-        {/* Résultat du test compact */}
+        {/* Résultat du test */}
         {testResult && (
-          <div className={`p-2.5 rounded-lg text-xs flex items-center gap-2 ${
+          <div className={`px-2.5 py-2 rounded-lg text-xs flex items-center gap-2 ${
             testResult.status === 'success' 
               ? 'bg-emerald-50 text-emerald-950 border border-emerald-200' 
               : 'bg-rose-50 text-rose-950 border border-rose-200'
           }`}>
             {testResult.status === 'success' ? (
-              <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+              <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
             ) : (
-              <AlertCircle size={15} className="text-rose-600 shrink-0" />
+              <AlertCircle size={14} className="text-rose-600 shrink-0" />
             )}
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-1">
               <p className="font-bold text-xs text-slate-900">{testResult.message}</p>
               {testResult.timestamp && (
-                <span className="text-[10px] text-slate-500 block">
-                  Test à {testResult.timestamp}
-                </span>
+                <span className="text-[10px] text-slate-500 font-mono">{testResult.timestamp}</span>
               )}
             </div>
           </div>
         )}
 
-        {/* Boutons d'action compacts */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={handleTestConnection}
-            disabled={testing || (!config.api_key && !config.has_key)}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {testing ? <Loader2 size={13} className="animate-spin text-blue-400" /> : <RefreshCw size={13} />}
-            <span>Tester la connexion</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving || !canManageAllCampuses}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-          >
-            {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-            <span>Enregistrer dans le Coffre-fort</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3. RÈGLES OPÉRATIONNELLES COMPACTES */}
-      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 sm:p-3 text-xs space-y-2">
-        <h5 className="font-bold text-slate-900 flex items-center gap-1.5 text-xs">
-          <Coins size={14} className="text-amber-600" />
-          <span>Règles Opérationnelles Tranzak (MonCash &amp; NatCash)</span>
-        </h5>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-slate-600 text-[11px]">
-          <div className="bg-white p-2 rounded-lg border border-slate-200">
-            <strong className="text-slate-900 font-bold block mb-0.5">Devise HTG :</strong>
-            Conversion auto des montants USD en HTG au taux configuré.
+        {/* Barre d'actions & règles synthétiques */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 font-medium">
+            <Coins size={12} className="text-amber-600 shrink-0" />
+            <span>HTG auto · Min. 20 HTG · Reçu temps réel</span>
           </div>
-          <div className="bg-white p-2 rounded-lg border border-slate-200">
-            <strong className="text-slate-900 font-bold block mb-0.5">Minimum :</strong>
-            20 HTG minimum par transaction exigé par l'API.
-          </div>
-          <div className="bg-white p-2 rounded-lg border border-slate-200">
-            <strong className="text-slate-900 font-bold block mb-0.5">Validation :</strong>
-            Reçu de paiement et balance mis à jour en direct.
+
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+            <button
+              type="button"
+              onClick={handleTestConnection}
+              disabled={testing || (!config.api_key && !config.has_key)}
+              className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {testing ? <Loader2 size={12} className="animate-spin text-blue-400" /> : <RefreshCw size={12} />}
+              <span>Tester</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving || !canManageAllCampuses}
+              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+              <span>Enregistrer</span>
+            </button>
           </div>
         </div>
       </div>
 
-      {/* 4. HISTORIQUE & AUDIT DES ENCAISSEMENTS TRANZAK DE L'ÉTABLISSEMENT */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 space-y-3 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="p-1.5 bg-purple-50 text-purple-700 rounded-lg border border-purple-200">
-                <Receipt size={16} />
-              </div>
-              <h5 className="font-bold text-slate-900 text-sm">
-                Journal des Encaissements &amp; Dépôts Reçus (Tranzak / SAGACETECH)
-              </h5>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>Auto-sync (30s) • En direct</span>
-              </span>
+      {/* 3. JOURNAL DES TRANSACTIONS TRANZAK */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <div className="p-1.5 bg-purple-50 text-purple-700 rounded-lg border border-purple-200 shrink-0">
+              <Receipt size={14} />
             </div>
-            <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 flex-wrap">
-              <span>Montants directement perçus sur le compte Tranzak de l'établissement et répercutés sur les portefeuilles des élèves.</span>
-              <span className="hidden sm:inline text-slate-300">•</span>
-              <span className="text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded inline-flex items-center gap-1">
-                <span>Dernière synchro :</span>
-                <strong className="font-mono text-slate-900">{lastSyncTime}</strong>
-                <span className="text-slate-400">({secondsUntilNextPoll}s)</span>
-              </span>
-            </div>
+            <h5 className="font-bold text-slate-900 text-xs sm:text-sm truncate">
+              Journal Tranzak
+            </h5>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>Auto 30s</span>
+            </span>
+            <span className="text-[10.5px] font-mono text-slate-500 hidden sm:inline">
+              {lastSyncTime} ({secondsUntilNextPoll}s)
+            </span>
           </div>
 
           <button
@@ -880,98 +822,79 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
               loadTranzakTransactions(false);
             }}
             disabled={loadingPayments}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
-            title="Rafraîchir immédiatement et réinitialiser le compte à rebours"
+            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+            title="Rafraîchir les transactions"
           >
-            <RefreshCw size={13} className={loadingPayments ? "animate-spin text-purple-600" : "text-slate-500"} />
-            <span>Actualiser</span>
+            <RefreshCw size={12} className={loadingPayments ? "animate-spin text-purple-600" : "text-slate-500"} />
+            <span className="hidden sm:inline">Actualiser</span>
           </button>
         </div>
 
-        {/* 4 Cartes statistiques Tranzak conformes au portail officiel */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div className="bg-gradient-to-br from-purple-50 to-indigo-50/40 p-3 rounded-xl border border-purple-200">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 block">
-              Total Perçu sur Compte Tranzak
+        {/* 4 Cartes KPI compactes */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="bg-purple-50/60 p-2.5 rounded-xl border border-purple-200">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-purple-700 block">
+              Total perçu
             </span>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span className="text-xl font-black text-purple-950 font-mono">
+            <div className="mt-0.5 flex items-baseline gap-1">
+              <span className="text-lg font-black text-purple-950 font-mono">
                 {stats.totalHTG.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
-              <span className="text-xs font-bold text-purple-700">HTG</span>
+              <span className="text-[11px] font-bold text-purple-700">HTG</span>
             </div>
-            <div className="text-[10.5px] text-purple-800/90 mt-1 space-y-0.5">
-              <div className="flex justify-between items-center text-[10px]">
-                <span className="text-slate-500">Net : <strong className="text-emerald-700 font-mono">{stats.netHTG.toFixed(2)} HTG</strong></span>
-                <span className="text-slate-400">•</span>
-                <span className="text-slate-500">Frais : <strong className="text-purple-900 font-mono">{stats.feesHTG.toFixed(2)} HTG</strong></span>
-              </div>
-              <span className="text-[10px] text-purple-700 font-semibold block">
-                {stats.validCount} transaction(s) certifiée(s)
-              </span>
+            <div className="text-[10px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-1 font-mono">
+              <span>Net <strong className="text-emerald-700">{stats.netHTG.toFixed(2)}</strong></span>
+              <span className="text-slate-300">·</span>
+              <span>Frais <strong className="text-purple-900">{stats.feesHTG.toFixed(2)}</strong></span>
             </div>
           </div>
 
-          <div className="bg-gradient-to-br from-emerald-50 to-teal-50/40 p-3 rounded-xl border border-emerald-200">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
-              Dont Dépôts Portefeuilles Élèves
+          <div className="bg-emerald-50/60 p-2.5 rounded-xl border border-emerald-200">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 block truncate">
+              Portefeuilles {terminology.students.toLowerCase()}
             </span>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span className="text-xl font-black text-emerald-950 font-mono">
+            <div className="mt-0.5 flex items-baseline gap-1">
+              <span className="text-lg font-black text-emerald-950 font-mono">
                 {stats.walletHTG.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
-              <span className="text-xs font-bold text-emerald-700">HTG</span>
+              <span className="text-[11px] font-bold text-emerald-700">HTG</span>
             </div>
-            <div className="text-[10.5px] text-emerald-800/90 mt-1 space-y-0.5">
-              <span className="block text-[10.5px] font-medium text-emerald-900 truncate">
-                Crédits cantine &amp; fournitures
-              </span>
-              <span className="text-[10px] text-emerald-700 font-semibold block">
-                Woodley ALEXANDRE (Certifié)
-              </span>
-            </div>
+            <span className="text-[10px] text-emerald-700 font-medium mt-0.5 block truncate">
+              Recharges créditées ({stats.validCount} validée{stats.validCount > 1 ? 's' : ''})
+            </span>
           </div>
 
-          <div className="bg-gradient-to-br from-rose-50 to-amber-50/30 p-3 rounded-xl border border-rose-200">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 block">
-              Tentatives Refusées / Expirées
+          <div className="bg-rose-50/60 p-2.5 rounded-xl border border-rose-200">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-rose-700 block">
+              Refusées / Expirées
             </span>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span className="text-xl font-black text-rose-950 font-mono">
+            <div className="mt-0.5 flex items-baseline gap-1">
+              <span className="text-lg font-black text-rose-950 font-mono">
                 {stats.failedCount}
               </span>
-              <span className="text-xs font-bold text-rose-700">Échouées</span>
+              <span className="text-[11px] font-bold text-rose-700">échec{stats.failedCount > 1 ? 's' : ''}</span>
             </div>
-            <div className="text-[10.5px] text-rose-800/90 mt-1 space-y-0.5">
-              <span className="block text-[10px] text-slate-600">
-                Taux de réussite : <strong className="text-slate-900">{stats.successRate}%</strong> ({stats.validCount}/{stats.totalCount})
-              </span>
-              <span className="text-[10px] text-emerald-700 font-bold block flex items-center gap-1">
-                <CheckCircle2 size={11} className="text-emerald-600 inline" />
-                Sécurisé : Zéro crédit indu généré
-              </span>
-            </div>
+            <span className="text-[10px] text-slate-600 mt-0.5 block">
+              Réussite : <strong className="text-slate-900">{stats.successRate}%</strong> ({stats.validCount}/{stats.totalCount})
+            </span>
           </div>
 
-          <div className="bg-gradient-to-br from-slate-50 to-slate-100/50 p-3 rounded-xl border border-slate-200">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
-              Passerelle &amp; Sécurité
+          <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 block">
+              Environnement
             </span>
             <div className="mt-1 flex items-center gap-1.5 text-xs font-bold text-slate-800">
-              <ShieldCheck size={16} className="text-emerald-600 shrink-0" />
-              <span>{config.mode === 'live' ? 'Production Réelle' : 'Mode Test Sandbox'}</span>
+              <ShieldCheck size={14} className="text-emerald-600 shrink-0" />
+              <span>{config.mode === 'live' ? 'Production' : 'Sandbox Test'}</span>
             </div>
-            <div className="text-[10px] text-slate-500 mt-1 space-y-0.5">
-              <span className="block">Agrégateur SAGACETECH Haïti</span>
-              <span className="font-mono text-slate-600 block truncate">
-                Collège des Innovations
-              </span>
-            </div>
+            <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
+              {school?.name || 'Établissement'}
+            </span>
           </div>
         </div>
 
-        {/* Onglets de filtrage par Statut, Recherche et Sélecteur de Page */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-slate-100 flex-wrap">
+        {/* Filtres, Recherche et Taille de page */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
@@ -979,14 +902,14 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
                 setStatusFilter('ALL');
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 statusFilter === 'ALL'
-                  ? 'bg-slate-900 text-white shadow-xs'
+                  ? 'bg-slate-900 text-white'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
               }`}
             >
               <span>Toutes</span>
-              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+              <span className={`px-1.5 rounded-full text-[10px] font-black ${
                 statusFilter === 'ALL' ? 'bg-slate-800 text-slate-200' : 'bg-slate-200 text-slate-700'
               }`}>
                 {stats.totalCount}
@@ -999,14 +922,14 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
                 setStatusFilter('REUSSIE');
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 statusFilter === 'REUSSIE'
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-emerald-600 text-white'
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
               }`}
             >
               <span>Réussies</span>
-              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+              <span className={`px-1.5 rounded-full text-[10px] font-black ${
                 statusFilter === 'REUSSIE' ? 'bg-emerald-700 text-white' : 'bg-emerald-200/80 text-emerald-900'
               }`}>
                 {stats.validCount}
@@ -1019,14 +942,14 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
                 setStatusFilter('ECHOUEE');
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 statusFilter === 'ECHOUEE'
-                  ? 'bg-rose-600 text-white shadow-xs'
+                  ? 'bg-rose-600 text-white'
                   : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200'
               }`}
             >
               <span>Échouées</span>
-              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+              <span className={`px-1.5 rounded-full text-[10px] font-black ${
                 statusFilter === 'ECHOUEE' ? 'bg-rose-700 text-white' : 'bg-rose-200/80 text-rose-900'
               }`}>
                 {stats.failedCount}
@@ -1034,9 +957,8 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-between sm:justify-end flex-wrap">
-            {/* Barre de Recherche instantanée */}
-            <div className="relative min-w-[170px] max-w-xs flex-1">
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-between sm:justify-end">
+            <div className="relative min-w-[150px] max-w-xs flex-1">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -1045,8 +967,8 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
                   setSearchQuery(e.target.value);
                   setCurrentPage(1);
                 }}
-                placeholder="Rechercher réf, élève, tél..."
-                className="w-full pl-8 pr-7 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 bg-white placeholder:text-slate-400"
+                placeholder={`Réf, ${terminology.student.toLowerCase()}, tél...`}
+                className="w-full pl-8 pr-6 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 bg-white placeholder:text-slate-400"
               />
               {searchQuery && (
                 <button
@@ -1063,52 +985,49 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
               )}
             </div>
 
-            {/* Sélecteur d'éléments par page */}
-            <div className="flex items-center gap-1 text-[11px] text-slate-500 shrink-0">
-              <span className="hidden sm:inline">Par page :</span>
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="px-2 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer"
-              >
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-            </div>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setCurrentPage(1);
+              }}
+              className="px-2 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer shrink-0"
+              title="Lignes par page"
+            >
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
           </div>
         </div>
 
-        {/* Tableau des transactions Tranzak de l'établissement */}
+        {/* Tableau des transactions */}
         {loadingPayments ? (
-          <div className="py-8 flex flex-col items-center justify-center text-slate-400 gap-2">
-            <Loader2 size={20} className="animate-spin text-purple-600" />
-            <span className="text-xs">Chargement des transactions Tranzak...</span>
+          <div className="py-6 flex flex-col items-center justify-center text-slate-400 gap-1.5">
+            <Loader2 size={18} className="animate-spin text-purple-600" />
+            <span className="text-xs">Chargement...</span>
           </div>
         ) : filteredPayments.length === 0 ? (
           <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-slate-500 text-xs">
-            <Receipt className="mx-auto text-slate-400 mb-1" size={24} />
-            <p className="font-bold text-slate-700">Aucune transaction trouvée pour ce filtre</p>
+            <Receipt className="mx-auto text-slate-400 mb-1" size={20} />
+            <p className="font-bold text-slate-700">Aucune transaction</p>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              {searchQuery ? "Aucun résultat ne correspond à votre recherche." : "Basculez sur l'onglet 'Toutes' pour consulter l'historique complet des tentatives."}
+              {searchQuery ? 'Aucun résultat pour cette recherche.' : 'Modifiez le filtre pour voir les autres tentatives.'}
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                <thead className="bg-slate-50 text-[9.5px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-200">
                   <tr>
-                    <th className="py-2.5 px-3">Date</th>
-                    <th className="py-2.5 px-3">Transaction</th>
-                    <th className="py-2.5 px-3">Client / Élève</th>
-                    <th className="py-2.5 px-3">Méthode &amp; Nature</th>
-                    <th className="py-2.5 px-3 text-right">Montant</th>
-                    <th className="py-2.5 px-3 text-center">Statut</th>
+                    <th className="py-2 px-2.5">Date</th>
+                    <th className="py-2 px-2.5">Transaction</th>
+                    <th className="py-2 px-2.5">{terminology.student} / Client</th>
+                    <th className="py-2 px-2.5">Canal</th>
+                    <th className="py-2 px-2.5 text-right">Montant</th>
+                    <th className="py-2 px-2.5 text-center">Statut</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
@@ -1141,92 +1060,81 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
 
                     return (
                       <tr key={p.id || txId} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap text-[11px]">
+                        <td className="py-2 px-2.5 text-slate-500 whitespace-nowrap text-[10.5px]">
                           {formattedDate}
                         </td>
 
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="font-mono font-bold text-indigo-700 text-xs">
+                        <td className="py-2 px-2.5 whitespace-nowrap">
+                          <div className="font-mono font-bold text-indigo-700 text-[11px] max-w-[140px] truncate" title={`#${txId}`}>
                             #{txId}
                           </div>
-                          <div className="font-mono text-[10px] text-slate-400">
-                            Réf. {refLabel}
+                          <div className="font-mono text-[9.5px] text-slate-400 max-w-[140px] truncate" title={String(refLabel)}>
+                            {refLabel}
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="font-bold text-slate-900 text-xs">
+                        <td className="py-2 px-2.5 whitespace-nowrap">
+                          <div className="font-bold text-slate-900 text-[11px] max-w-[150px] truncate" title={clientName}>
                             {clientName}
                           </div>
                           {clientPhone && (
-                            <div className="font-mono text-[10px] text-slate-500">
+                            <div className="font-mono text-[9.5px] text-slate-500">
                               {clientPhone}
                             </div>
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-bold ${
+                        <td className="py-2 px-2.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1">
+                            <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${
                               methodLabel === 'NatCash'
                                 ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                 : 'bg-rose-50 text-rose-800 border border-rose-200'
                             }`}>
-                              <Zap size={10} className="shrink-0" />
+                              <Zap size={9} className="shrink-0" />
                               {methodLabel}
                             </span>
                             {isWallet && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                <Wallet size={10} className="text-emerald-600 shrink-0" />
-                                Portefeuille
+                              <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200" title="Recharge portefeuille">
+                                <Wallet size={9} className="text-emerald-600 shrink-0" />
                               </span>
                             )}
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <td className="py-2 px-2.5 text-right whitespace-nowrap">
                           {isSuccess ? (
                             <div>
-                              <span className="font-mono font-black text-slate-900 text-xs">
+                              <span className="font-mono font-black text-slate-900 text-[11px]">
                                 {Number(p.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HTG
                               </span>
-                              <div className="text-[10px] text-slate-500 font-mono">
-                                Frais {Number(p.fee || 0.90).toFixed(2)} • Net {Number(p.net_amount || (p.amount - 0.90)).toFixed(2)}
+                              <div className="text-[9.5px] text-slate-500 font-mono">
+                                Net {Number(p.net_amount || (p.amount - 0.90)).toFixed(2)}
                               </div>
                             </div>
                           ) : (
-                            <div>
-                              <span className="font-mono font-medium text-slate-400 line-through text-xs">
-                                {Number(p.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HTG
-                              </span>
-                              <div className="text-[10px] text-rose-500/80">
-                                Non prélevé
-                              </div>
-                            </div>
+                            <span className="font-mono font-medium text-slate-400 line-through text-[11px]">
+                              {Number(p.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HTG
+                            </span>
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <td className="py-2 px-2.5 text-center whitespace-nowrap">
                           {isSuccess ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <CheckCircle2 size={11} className="text-emerald-600" />
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <CheckCircle2 size={10} className="text-emerald-600" />
                               Réussie
                             </span>
                           ) : isPending ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                              <Clock size={11} />
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                              <Clock size={10} />
                               En cours
                             </span>
                           ) : (
-                            <div>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                <XCircle size={11} className="text-rose-600" />
-                                Échouée
-                              </span>
-                              <div className="text-[9.5px] text-slate-400 mt-0.5 max-w-[130px] truncate mx-auto" title={p.failure_reason || 'Expirée après 15 minutes sans validation'}>
-                                {p.failure_reason || 'Expirée (15 min)'}
-                              </div>
-                            </div>
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200" title={p.failure_reason || 'Expirée (15 min)'}>
+                              <XCircle size={10} className="text-rose-600" />
+                              Échouée
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -1236,10 +1144,10 @@ export const TranzakGatewaySettings: React.FC<TranzakGatewaySettingsProps> = ({
               </table>
             </div>
 
-            {/* Barre de Pagination Ergonomique & Réactive */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
-              <div className="text-slate-600 font-medium text-[11px] text-center sm:text-left">
-                Affichage de <span className="font-bold text-slate-900">{totalItems === 0 ? 0 : (safeCurrentPage - 1) * pageSize + 1}</span> à <span className="font-bold text-slate-900">{Math.min(safeCurrentPage * pageSize, totalItems)}</span> sur <span className="font-bold text-slate-900 font-mono">{totalItems}</span> transaction{totalItems > 1 ? 's' : ''}
+            {/* Pagination compacte */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+              <div className="text-slate-600 font-medium text-[11px]">
+                <span className="font-bold text-slate-900">{totalItems === 0 ? 0 : (safeCurrentPage - 1) * pageSize + 1}–{Math.min(safeCurrentPage * pageSize, totalItems)}</span> sur <span className="font-bold text-slate-900 font-mono">{totalItems}</span>
                 {searchQuery && <span className="text-purple-600 font-semibold ml-1">(filtré)</span>}
               </div>
 

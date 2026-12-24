@@ -530,8 +530,8 @@ export const SchoolProvider: React.FC<{ user: UserProfile | null, schoolId: stri
     // Standardize IDs: 'presences' -> 'attendance'
     const normalizedId = moduleId === 'presences' ? 'attendance' : moduleId;
 
-    // 1. Global killswitch check:
-    if (globalModules && Array.isArray(globalModules)) {
+    // 1. Global killswitch check (exempt 'inventory' so each school manages its boutique independently)
+    if (normalizedId !== 'inventory' && globalModules && Array.isArray(globalModules)) {
       if (!globalModules.includes(normalizedId)) {
         return false;
       }

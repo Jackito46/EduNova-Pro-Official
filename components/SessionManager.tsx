@@ -59,7 +59,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
     sessionType: 'REGULAR' as 'REGULAR' | 'INTENSIVE' | 'SPECIAL'
   });
 
-  const [showCreateForm, setShowCreateForm] = useState(true);
+  const [showCreateForm, setShowCreateForm] = useState(() => !years.some(y => y.status === 'ACTIVE' || y.is_active));
   const [reconductionTargetYearId, setReconductionTargetYearId] = useState<string | null>(null);
 
   const applyTemplate = (months: number, labelPrefix: string, type: 'REGULAR' | 'INTENSIVE' | 'SPECIAL') => {
@@ -462,87 +462,76 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
       {/* 1. COMPACT UNIFIED HEADER & TABS BAR */}
       <div className="bg-white rounded-xl shadow-2xs border border-slate-200/90 overflow-hidden">
         {/* Top Header Row */}
-        <div className="p-2.5 sm:p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/70">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-100 shadow-2xs">
+        <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-slate-100 flex items-center justify-between gap-2.5 bg-slate-50/70 flex-wrap">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-100">
               <Calendar size={15} />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50/80 px-1.5 py-0.2 rounded border border-indigo-200/60">
-                  {isHigherEd ? "Moteur Multi-Sessions" : "Cycle Classique"}
-                </span>
-                <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900">
-                  Gestion des {terminology.academicYears}
-                </h3>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-mono">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  {activeSessionsCount} {activeSessionsCount > 1 ? 'Actives' : 'Active'} / {years.length}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
-                {isHigherEd 
-                  ? "Exécution autonome de plusieurs sessions universitaires en parallèle"
-                  : `Créez et configurez l'${terminology.academicYear.toLowerCase()} active pour votre école classique`
-                }
-              </p>
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">
+                {terminology.academicYears}
+              </h3>
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded-md border border-indigo-200/70 shrink-0">
+                {isHigherEd ? "Multi-Sessions" : "Cycle Classique"}
+              </span>
             </div>
           </div>
 
           {/* Top Actions */}
-          <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {isHigherEd ? (
               <button 
                 type="button"
                 onClick={() => setShowArchivingGuide(true)}
-                className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer active:scale-95"
+                className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                title="Guide d'archivage"
               >
                 <HelpCircle size={13} className="text-slate-500" />
-                <span>Guide d'Archivage</span>
+                <span>Guide</span>
               </button>
             ) : (
               <button 
                 type="button"
                 onClick={() => setShowPassationGuide(true)}
-                className="px-2.5 py-1.5 bg-white border border-indigo-200 hover:bg-indigo-50/70 text-indigo-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer active:scale-95"
+                className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-indigo-200 hover:bg-indigo-50/60 text-slate-700 hover:text-indigo-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
                 title="Consulter les principes officiels de passation d'année scolaire"
               >
                 <ShieldCheck size={13} className="text-indigo-600" />
-                <span>Principes de Passation</span>
+                <span>Guide</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setShowCreateForm(prev => !prev)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer active:scale-95 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
                 showCreateForm
-                  ? 'bg-slate-900 text-white hover:bg-black'
-                  : 'bg-white border border-slate-200 hover:bg-slate-50 text-slate-800'
+                  ? 'bg-slate-100 text-slate-800 hover:bg-slate-200'
+                  : 'bg-slate-900 text-white hover:bg-black'
               }`}
             >
-              <Plus size={13} className={showCreateForm ? 'text-emerald-400 rotate-45 transition-transform' : 'text-emerald-600 transition-transform'} />
-              <span>{showCreateForm ? 'Masquer Formulaire' : 'Nouvelle Année'}</span>
+              <Plus size={13} className={showCreateForm ? 'rotate-45 transition-transform' : 'text-emerald-400 transition-transform'} />
+              <span>{showCreateForm ? 'Fermer' : (isHigherEd ? 'Nouvelle session' : 'Nouvelle année')}</span>
             </button>
           </div>
         </div>
 
-        {/* Integrated Navigation Pills & Fast Indicators */}
-        <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-slate-100">
+        {/* Navigation Tabs */}
+        <div className="px-3 sm:px-4 py-2 bg-white flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1 overflow-x-auto custom-scrollbar">
             <button
               type="button"
               onClick={() => setViewMode('CURRENT')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                 viewMode === 'CURRENT'
-                  ? 'bg-slate-900 text-white shadow-2xs'
+                  ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <Calendar size={12} />
-              <span>{isHigherEd ? 'Sessions Actives' : 'Années Scolaires Actives'}</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
-                viewMode === 'CURRENT' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+              <span>Actives</span>
+              <span className={`px-1.5 rounded-full text-[10px] font-mono font-bold ${
+                viewMode === 'CURRENT' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
               }`}>
                 {currentYears.length}
               </span>
@@ -553,14 +542,14 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
               onClick={() => setViewMode('ARCHIVED')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                 viewMode === 'ARCHIVED'
-                  ? 'bg-slate-900 text-white shadow-2xs'
+                  ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <Bookmark size={12} />
               <span>Archives</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
-                viewMode === 'ARCHIVED' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+              <span className={`px-1.5 rounded-full text-[10px] font-mono font-bold ${
+                viewMode === 'ARCHIVED' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
               }`}>
                 {archivedYears.length}
               </span>
@@ -575,7 +564,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                     onClick={() => setActiveFilter(f)}
                     className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold transition-all cursor-pointer shrink-0 ${
                       activeFilter === f
-                        ? 'bg-indigo-600 text-white shadow-2xs'
+                        ? 'bg-indigo-600 text-white'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
@@ -586,24 +575,6 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                   </button>
                 ))}
               </div>
-            )}
-          </div>
-
-          {/* Micro-metrics & Quick Active Indicators */}
-          <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
-            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200/70">
-              {years.length} {years.length > 1 ? 'sessions' : 'session'}
-            </span>
-            {activeSessionsCount > 0 && (
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                {activeSessionsCount} en cours
-              </span>
-            )}
-            {currentActiveYear && (
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70 truncate max-w-[140px]">
-                Active: {currentActiveYear.label}
-              </span>
             )}
           </div>
         </div>
@@ -620,37 +591,23 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
             className="overflow-hidden"
           >
             <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden">
-              <div className="p-2.5 sm:p-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+              <div className="px-3 sm:px-4 py-2 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
                 <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-md bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100 shrink-0 shadow-2xs">
-                    <Plus size={14} />
+                  <div className="p-1 rounded-md bg-indigo-50 text-indigo-600 shrink-0">
+                    <Plus size={13} />
                   </div>
-                  <div>
-                    <h4 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
-                      {isHigherEd ? "Initialisation d'une Nouvelle Session Universitaire" : "Initialisation d'une Nouvelle Année Scolaire"}
-                    </h4>
-                    <p className="text-[11px] text-slate-500 font-medium">
-                      {isHigherEd
-                        ? "Définissez le libellé, le type et les dates de votre prochaine session académique"
-                        : "Définissez le libellé officiel et les dates pour entamer la passation administrative"}
-                    </p>
-                  </div>
+                  <h4 className="text-xs sm:text-[13px] font-bold text-slate-900 tracking-tight">
+                    {isHigherEd ? "Nouvelle session" : "Nouvelle année scolaire"}
+                  </h4>
                 </div>
-
-                {currentActiveYear && (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 border border-emerald-200/80 rounded-md text-emerald-800 text-[10px] font-mono font-bold shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Année Active : {currentActiveYear.label}
-                  </span>
-                )}
               </div>
 
-              <div className="p-3 sm:p-3.5 space-y-3">
+              <div className="p-3 sm:p-4 space-y-2.5">
                 {/* Higher-Ed Quick Templates */}
                 {isHigherEd && (
                   <div className="space-y-1">
-                    <label className="text-[10px] font-mono font-bold uppercase text-slate-700">
-                      ⚡ Modèles Universitaires Rapides
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                      Modèles rapides
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {templates.map(tpl => {
@@ -667,14 +624,14 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                                 applyTemplate(tpl.months, tpl.prefix, tpl.type);
                               }
                             }}
-                            className={`p-2 rounded-lg border text-left transition-all flex flex-col justify-between gap-1 cursor-pointer ${
+                            className={`p-2 rounded-lg border text-left transition-all flex flex-col justify-between gap-0.5 cursor-pointer ${
                               isSelected 
-                                ? 'bg-slate-900 text-white border-slate-900 shadow-2xs' 
+                                ? 'bg-slate-900 text-white border-slate-900' 
                                 : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
                             }`}
                           >
-                            <span className={`text-[9px] font-mono font-bold uppercase ${isSelected ? 'text-indigo-200' : 'text-slate-500'}`}>
-                              {tpl.type === 'INTENSIVE' ? '⚡ Intensif' : tpl.months + ' Mois'}
+                            <span className={`text-[9.5px] font-bold uppercase ${isSelected ? 'text-indigo-200' : 'text-slate-500'}`}>
+                              {tpl.type === 'INTENSIVE' ? 'Intensif' : tpl.months + ' mois'}
                             </span>
                             <span className="text-xs font-bold line-clamp-1 leading-snug">
                               {tpl.prefix}
@@ -686,53 +643,48 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                   </div>
                 )}
 
-                {/* Form fields row */}
+                {/* Form fields row — all single-line labels aligned on one horizontal baseline */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
                   {/* Libellé */}
-                  <div className={`col-span-12 ${isHigherEd ? 'md:col-span-4' : 'md:col-span-4'} space-y-1`}>
-                    <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-mono font-bold uppercase text-slate-700">
-                        {isHigherEd ? "Libellé de session" : "Libellé de l'année scolaire *"}
-                      </label>
-                      <span className="text-[9px] font-mono font-semibold text-slate-400">
-                        {isHigherEd ? "Optionnel" : "Format AAAA-AAAA"}
-                      </span>
-                    </div>
+                  <div className={`col-span-12 ${isHigherEd ? 'md:col-span-3' : 'md:col-span-4'} space-y-1`}>
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block truncate">
+                      {isHigherEd ? "Libellé" : "Libellé *"}
+                    </label>
                     <input
                       type="text"
-                      placeholder={isHigherEd ? "Ex: Session Automne 2026" : "Ex: 2025-2026"}
+                      placeholder={isHigherEd ? "Ex: Automne 2026" : "Ex: 2026-2027"}
                       value={newYearData.label}
                       onChange={e => {
                         setNewYearData({ ...newYearData, label: e.target.value });
                         if (selectedPreset) setSelectedPreset('');
                       }}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none focus:border-slate-800 shadow-2xs"
+                      className="w-full h-[38px] px-3 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-medium outline-none focus:border-slate-900 transition-colors"
                     />
                   </div>
 
                   {/* Session Type (Higher Ed only) */}
                   {isHigherEd && (
                     <div className="col-span-12 md:col-span-3 space-y-1">
-                      <label className="text-[10px] font-mono font-bold uppercase text-slate-700">Type de session</label>
+                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block truncate">Type</label>
                       <select
                         value={newYearData.sessionType}
                         onChange={e => {
                           setNewYearData({ ...newYearData, sessionType: e.target.value as any });
                           if (selectedPreset) setSelectedPreset('');
                         }}
-                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 outline-none focus:border-slate-800 shadow-2xs cursor-pointer"
+                        className="w-full h-[38px] px-2.5 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-slate-900 cursor-pointer"
                       >
-                        <option value="REGULAR">Session Normale</option>
-                        <option value="INTENSIVE">Session Intensive</option>
-                        <option value="SPECIAL">Session Spéciale</option>
+                        <option value="REGULAR">Normale</option>
+                        <option value="INTENSIVE">Intensive</option>
+                        <option value="SPECIAL">Spéciale</option>
                       </select>
                     </div>
                   )}
 
                   {/* Date Début */}
-                  <div className={`col-span-12 ${isHigherEd ? 'md:col-span-2' : 'md:col-span-4'} space-y-1 min-w-0`}>
-                    <label className="text-[10px] font-mono font-bold uppercase text-slate-700">
-                      Début {isHigherEd ? 'session' : "d'année scolaire"}
+                  <div className={`col-span-12 ${isHigherEd ? 'md:col-span-3' : 'md:col-span-4'} space-y-1 min-w-0`}>
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block truncate">
+                      Début
                     </label>
                     <DatePickerPill
                       selectedDate={newYearData.startDate}
@@ -740,8 +692,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                         setNewYearData(prev => ({ ...prev, startDate: newDate }));
                         if (selectedPreset) setSelectedPreset('');
                       }}
-                      labelPrefix="Du"
-                      placeholder="Date d'ouverture"
+                      placeholder="Date de début"
                       variant="field"
                       size="sm"
                       colorScheme="indigo"
@@ -755,8 +706,8 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
 
                   {/* Date Fin */}
                   <div className={`col-span-12 ${isHigherEd ? 'md:col-span-3' : 'md:col-span-4'} space-y-1 min-w-0`}>
-                    <label className="text-[10px] font-mono font-bold uppercase text-slate-700">
-                      Fin {isHigherEd ? 'session' : "d'année scolaire"}
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block truncate">
+                      Fin
                     </label>
                     <DatePickerPill
                       selectedDate={newYearData.endDate}
@@ -764,8 +715,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                         setNewYearData(prev => ({ ...prev, endDate: newDate }));
                         if (selectedPreset) setSelectedPreset('');
                       }}
-                      labelPrefix="Au"
-                      placeholder="Date de clôture"
+                      placeholder="Date de fin"
                       variant="field"
                       size="sm"
                       colorScheme="indigo"
@@ -779,29 +729,24 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                   </div>
                 </div>
 
-                {/* Footer row with notice & primary action button */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                  <p className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
-                    <ShieldCheck size={13} className="text-indigo-600 shrink-0" />
-                    <span>
-                      {isHigherEd
-                        ? "La session sera créée avec le statut Nouvelle (Vierge) prête pour la préparation."
-                        : "La nouvelle année scolaire sera créée avec le statut Nouvelle (Vierge) prête pour la configuration."}
-                    </span>
-                  </p>
+                {/* Footer row */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <span className="text-[11px] text-slate-500 font-medium">
+                    Statut initial : <strong className="text-slate-700 font-semibold">Nouvelle</strong>
+                  </span>
 
                   <button
                     type="button"
                     onClick={handleAddYear}
                     disabled={actionLoading === 'add_year'}
-                    className="px-3.5 py-1.5 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
+                    className="px-4 py-1.5 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
                   >
                     {actionLoading === 'add_year' ? (
                       <Loader2 size={13} className="animate-spin text-emerald-400" />
                     ) : (
                       <Plus size={13} className="text-emerald-400" />
                     )}
-                    <span>Créer {isHigherEd ? 'la session' : "l'année scolaire"}</span>
+                    <span>Créer</span>
                   </button>
                 </div>
               </div>
@@ -811,10 +756,10 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
       </AnimatePresence>
 
       {/* 3. SESSIONS INTERACTIVE CARDS GRID */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
+      <div className={`grid grid-cols-1 ${filteredYears.length > 1 ? 'lg:grid-cols-2' : ''} gap-2.5 sm:gap-3`}>
         <AnimatePresence mode="popLayout">
           {filteredYears.length === 0 ? (
-            <div className="md:col-span-2 py-8 text-center bg-white border border-dashed border-slate-200 rounded-xl space-y-1.5 shadow-2xs">
+            <div className="py-8 text-center bg-white border border-dashed border-slate-200 rounded-xl space-y-1">
               {viewMode === 'ARCHIVED' ? (
                 <>
                   <Bookmark size={24} className="mx-auto text-slate-400" />
@@ -825,7 +770,9 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                 <>
                   <Calendar size={24} className="mx-auto text-slate-400" />
                   <p className="text-slate-800 text-xs font-bold">Aucune session active ou en préparation</p>
-                  <p className="text-slate-500 text-[11px]">Créez une nouvelle session scolaire pour démarrer la gestion.</p>
+                  <p className="text-slate-500 text-[11px]">
+                    Créez une nouvelle {isHigherEd ? 'session académique' : 'année scolaire'} pour démarrer la gestion.
+                  </p>
                 </>
               )}
             </div>
@@ -940,62 +887,50 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                     )}
                   </div>
 
-                  {/* Actions Footer Bar */}
+                  {/* Actions Footer Bar — sans texte de statut redondant */}
                   {isActive ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                        <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-                        <span className="truncate">Session active en production</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {years.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setReconductionTargetYearId(year.id)}
-                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-lg text-xs font-bold transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
-                            title="Reconduire les enseignants, cours et contrats non-permanents vers cette année"
-                          >
-                            <RefreshCcw size={11} />
-                            <span>Reconduire Personnel</span>
-                          </button>
-                        )}
-                        <button 
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-slate-100">
+                      {years.length > 1 && (
+                        <button
                           type="button"
-                          onClick={() => setConfirmState({ year, status: 'PAST' })} 
-                          disabled={actionLoading?.startsWith('status_')} 
-                          className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer shadow-2xs shrink-0"
-                          title="Clôturer et archiver l'année"
+                          onClick={() => setReconductionTargetYearId(year.id)}
+                          className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-lg text-xs font-bold transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
+                          title="Reconduire les enseignants, cours et contrats vers cette année"
                         >
-                          {actionLoading === 'status_' + year.id ? <Loader2 size={11} className="animate-spin text-slate-700" /> : <Bookmark size={11} />}
-                          <span>{isHigherEd ? 'Archiver' : 'Clôturer'}</span>
+                          <RefreshCcw size={11} />
+                          <span>Reconduire</span>
                         </button>
-                      </div>
+                      )}
+                      <button 
+                        type="button"
+                        onClick={() => setConfirmState({ year, status: 'PAST' })} 
+                        disabled={actionLoading?.startsWith('status_')} 
+                        className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer shrink-0"
+                        title="Clôturer et archiver l'année"
+                      >
+                        {actionLoading === 'status_' + year.id ? <Loader2 size={11} className="animate-spin text-slate-700" /> : <Bookmark size={11} />}
+                        <span>{isHigherEd ? 'Archiver' : 'Clôturer'}</span>
+                      </button>
                     </div>
                   ) : year.status === 'PAST' ? (
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                        <Bookmark size={12} className="text-slate-400 shrink-0" />
-                        <span>Session archivée (Lecture seule)</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button 
-                          type="button"
-                          onClick={() => setConfirmState({ year, status: 'ACTIVE' })} 
-                          disabled={actionLoading?.startsWith('status_')} 
-                          className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1 cursor-pointer shadow-2xs"
-                        >
-                          {actionLoading === 'status_' + year.id && <Loader2 size={11} className="animate-spin" />}
-                          <span>Réactiver</span>
-                        </button>
-                        <button 
-                          type="button"
-                          onClick={() => setSessionToDelete(year)} 
-                          className="p-1 text-rose-600 bg-rose-50/60 hover:bg-rose-100 border border-rose-200 rounded-lg transition-all active:scale-90 flex items-center justify-center cursor-pointer shadow-2xs"
-                          title="Supprimer définitivement"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
+                    <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-100">
+                      <button 
+                        type="button"
+                        onClick={() => setConfirmState({ year, status: 'ACTIVE' })} 
+                        disabled={actionLoading?.startsWith('status_')} 
+                        className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1 cursor-pointer"
+                      >
+                        {actionLoading === 'status_' + year.id && <Loader2 size={11} className="animate-spin" />}
+                        <span>Réactiver</span>
+                      </button>
+                      <button 
+                        type="button"
+                        onClick={() => setSessionToDelete(year)} 
+                        className="p-1.5 text-rose-600 bg-rose-50/60 hover:bg-rose-100 border border-rose-200 rounded-lg transition-all active:scale-90 flex items-center justify-center cursor-pointer"
+                        title="Supprimer définitivement"
+                      >
+                        <Trash2 size={12} />
+                      </button>
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
@@ -1003,14 +938,14 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                         type="button"
                         onClick={() => setConfirmState({ year, status: 'ACTIVE' })} 
                         disabled={actionLoading?.startsWith('status_')} 
-                        className="px-2.5 py-1 bg-slate-900 hover:bg-black text-white rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                        className="px-2.5 py-1 bg-slate-900 hover:bg-black text-white rounded-lg text-xs font-bold transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                       >
                         {actionLoading === 'status_' + year.id ? (
                           <Loader2 size={11} className="animate-spin" />
                         ) : (
                           <Zap size={11} className="text-amber-400" />
                         )}
-                        <span>{isHigherEd ? 'Lancer' : "Lancer l'année"}</span>
+                        <span>Lancer</span>
                       </button>
 
                       {year.status === 'VIERGE' && (
@@ -1032,7 +967,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                           className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-lg text-xs font-bold transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
                         >
                           <RefreshCcw size={11} />
-                          <span>Pré-reconduire Personnel</span>
+                          <span>Pré-reconduire</span>
                         </button>
                       )}
 
@@ -1049,7 +984,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                       <button 
                         type="button"
                         onClick={() => setSessionToDelete(year)} 
-                        className="p-1 text-rose-600 bg-rose-50/60 hover:bg-rose-100 border border-rose-200 rounded-lg transition-all ml-auto active:scale-90 flex items-center justify-center cursor-pointer shadow-2xs"
+                        className="p-1.5 text-rose-600 bg-rose-50/60 hover:bg-rose-100 border border-rose-200 rounded-lg transition-all ml-auto active:scale-90 flex items-center justify-center cursor-pointer"
                         title="Supprimer définitivement"
                       >
                         <Trash2 size={12} />
@@ -1096,7 +1031,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                 Principes de Passation d'Année
               </h3>
               <p className="text-slate-300 text-xs font-normal leading-snug max-w-xl">
-                4 règles fondamentales pour garantir la continuité académique et sceller les registres scolaires.
+                4 règles fondamentales pour garantir la continuité académique et sceller les registres {isHigherEd ? 'académiques' : 'scolaires'}.
               </p>
             </div>
           </div>
@@ -1167,7 +1102,7 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed font-normal">
-                    <strong className="font-semibold text-slate-800">Bascule de niveau :</strong> Les élèves admis sont orientés vers leur classe supérieure via le module des admissions tout en préservant leur historique.
+                    <strong className="font-semibold text-slate-800">Bascule de niveau :</strong> Les {terminology.students.toLowerCase()} admis sont orientés vers leur {terminology.class.toLowerCase()} supérieure via le module des admissions tout en préservant leur historique.
                   </p>
                 </div>
                 <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-emerald-700 font-bold">

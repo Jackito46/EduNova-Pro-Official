@@ -57,8 +57,24 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
   canManageAllCampuses,
   initialTab = 'unified'
 }) => {
-  const { school, refreshSchool } = useSchool();
+  const { school, refreshSchool, terminology } = useSchool();
   const schoolId = schoolData?.id || school?.id;
+  const isMultiCurrency = Boolean(
+    schoolData?.global_settings?.multi_currency_enabled ?? school?.global_settings?.multi_currency_enabled
+  );
+  const primaryCurrency = (schoolData?.global_settings?.primary_currency || school?.global_settings?.primary_currency || 'HTG') as 'HTG' | 'USD';
+  const secondaryCurrency = (schoolData?.global_settings?.secondary_currency || school?.global_settings?.secondary_currency || (primaryCurrency === 'HTG' ? 'USD' : 'HTG')) as 'HTG' | 'USD';
+  const tenantCurrencies: ('HTG' | 'USD')[] = isMultiCurrency
+    ? Array.from(new Set([primaryCurrency, secondaryCurrency]))
+    : [primaryCurrency];
+  const studentLower = terminology.student.toLowerCase();
+  const studentsLower = terminology.students.toLowerCase();
+  const getMethodDisplayName = (method: PaymentMethodConfig) => {
+    if (method.id === 'WALLET') {
+      return `Portefeuille / Avoir ${studentLower}`;
+    }
+    return method.name;
+  };
 
   // Navigation & Tabs
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
@@ -447,46 +463,41 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
   };
 
   return (
-    <div className="space-y-3 sm:space-y-3.5 animate-in fade-in duration-300">
+    <div className="space-y-2.5 sm:space-y-3 animate-in fade-in duration-300">
       {/* Sub-campus restricted notice */}
       {!canManageAllCampuses && (
-        <div className="bg-amber-50/90 border border-amber-200/80 p-2.5 sm:p-3 rounded-xl flex items-center justify-between gap-3 text-xs text-amber-900 shadow-xs">
+        <div className="bg-amber-50/90 border border-amber-200/80 px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-900">
           <div className="flex items-center gap-2 min-w-0">
-            <Lock size={15} className="text-amber-700 shrink-0" />
-            <p className="font-medium text-[11px] sm:text-xs leading-tight truncate sm:whitespace-normal">
-              <strong className="font-bold">Droits limités (Annexe) :</strong> Les modes de règlement et comptes bancaires sont administrés par le Siège.
+            <Lock size={14} className="text-amber-700 shrink-0" />
+            <p className="font-medium text-[11px] leading-tight truncate sm:whitespace-normal">
+              Modes et comptes bancaires gérés par le Siège Social.
             </p>
           </div>
-          <span className="px-2 py-0.5 bg-amber-100 text-amber-900 font-mono text-[10px] font-bold rounded uppercase shrink-0">
+          <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 font-mono text-[9.5px] font-bold rounded uppercase shrink-0">
             Annexe
           </span>
         </div>
       )}
 
       {/* COMPACT UNIFIED HEADER & TABS BAR */}
-      <div className="bg-white rounded-xl shadow-2xs border border-slate-200/90 overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
         {/* Top Header Row */}
-        <div className="p-2.5 sm:p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/70">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100 shadow-2xs">
-              <Wallet size={15} />
+        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-100 flex items-center justify-between gap-2.5 bg-slate-50/50 flex-wrap">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100 shrink-0">
+              <Wallet size={16} />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900">
-                  Modes de Règlement & Banques
-                </h3>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-mono">
-                  {activeMethodsCount} / {methods.length} Actifs
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
-                Canaux d'encaissement au guichet et comptes bancaires institutionnels
-              </p>
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">
+                Modes de Règlement &amp; Banques
+              </h3>
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70 font-mono shrink-0">
+                {activeMethodsCount} / {methods.length}
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {canManageAllCampuses && (
               <button
                 type="button"
@@ -496,15 +507,15 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                   setCustomMethodDescription('');
                   setCustomMethodAccount('');
                   setCustomMethodInstructions('');
-                  setCustomMethodCurrencies(['HTG', 'USD']);
+                  setCustomMethodCurrencies([...tenantCurrencies]);
                   setCustomMethodRequiresRef(true);
                   setCustomMethodRequiresBank(false);
                 }}
-                className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs active:scale-95 cursor-pointer"
+                className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1 transition-all active:scale-95 cursor-pointer"
                 title="Créer un mode de paiement personnalisé"
               >
                 <Plus size={13} className="text-emerald-600" />
-                <span>Nouveau Mode</span>
+                <span>Nouveau</span>
               </button>
             )}
 
@@ -513,7 +524,7 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                 type="button"
                 onClick={handleUpdateSchool}
                 disabled={saving || !canManageAllCampuses}
-                className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all shadow-2xs active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="px-3.5 sm:px-4 py-1.5 bg-slate-900 hover:bg-black text-white rounded-xl font-bold text-xs tracking-tight flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 {saving ? (
                   <Loader2 size={13} className="animate-spin text-emerald-400" />
@@ -526,20 +537,20 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
           </div>
         </div>
 
-        {/* Integrated Navigation Pills & Fast Metrics */}
-        <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        {/* Navigation Tabs */}
+        <div className="px-3 sm:px-4 py-1.5 sm:py-2 bg-white flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1 overflow-x-auto custom-scrollbar">
             <button
               type="button"
               onClick={() => setActiveTab('unified')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                 activeTab === 'unified'
-                  ? 'bg-slate-900 text-white shadow-2xs'
+                  ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <SlidersHorizontal size={12} />
-              <span>Vue Globale</span>
+              <span>Tout</span>
             </button>
 
             <button
@@ -547,14 +558,14 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
               onClick={() => setActiveTab('methods')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                 activeTab === 'methods'
-                  ? 'bg-slate-900 text-white shadow-2xs'
+                  ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <Wallet size={12} />
-              <span>Modes de Règlement</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
-                activeTab === 'methods' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+              <span>Modes</span>
+              <span className={`px-1.5 rounded-full text-[10px] font-mono font-bold ${
+                activeTab === 'methods' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
               }`}>
                 {activeMethodsCount}
               </span>
@@ -565,30 +576,31 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
               onClick={() => setActiveTab('banks')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                 activeTab === 'banks'
-                  ? 'bg-slate-900 text-white shadow-2xs'
+                  ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <CreditCard size={12} />
-              <span>Comptes Bancaires</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
-                activeTab === 'banks' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+              <span>Banques</span>
+              <span className={`px-1.5 rounded-full text-[10px] font-mono font-bold ${
+                activeTab === 'banks' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
               }`}>
                 {banks.length}
               </span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
-            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200/70">
-              {banks.length} {banks.length > 1 ? 'banques' : 'banque'}
-            </span>
-            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200/70">
-              HTG & USD
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold border ${
+              isMultiCurrency
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-200/70'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
+            }`}>
+              {isMultiCurrency ? `${primaryCurrency} ↔ ${secondaryCurrency}` : primaryCurrency}
             </span>
             {customMethodsCount > 0 && (
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70">
-                {customMethodsCount} sur-mesure
+              <span className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold bg-slate-100 text-slate-600 border border-slate-200/70">
+                +{customMethodsCount} perso
               </span>
             )}
           </div>
@@ -597,42 +609,34 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
 
       {/* SECTION 1: MODES DE RÈGLEMENT */}
       {(activeTab === 'unified' || activeTab === 'methods') && (
-        <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs">
-          {activeTab === 'unified' && (
-            <div className="px-3 py-2 flex items-center justify-between border-b border-slate-100 bg-slate-50/70">
-              <div className="flex items-center gap-2">
-                <Wallet size={13} className="text-emerald-600" />
-                <h4 className="text-xs font-bold text-slate-800 tracking-tight">Modes d'Encaissement au Guichet</h4>
-              </div>
-              <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/80">
-                {activeMethodsCount} / {methods.length} Actifs
-              </span>
-            </div>
-          )}
-
-          <div className="p-2.5 sm:p-3 space-y-2.5">
-            {/* Architecture Guidance Banner: Compact & Expandable */}
-            <div className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-gradient-to-r from-blue-50/80 to-indigo-50/50 border border-blue-200/70 rounded-lg flex items-center justify-between gap-2 text-xs shadow-2xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-5 h-5 rounded-md bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                  <HelpCircle size={12} />
-                </div>
-                <p className="text-[11px] text-slate-700 truncate">
-                  <strong className="text-blue-950 font-bold">Règle Guichet :</strong> Ces modes s'appliquent à la caisse physique. La recharge autonome des élèves s'opère dans le <em>Coffre-fort Paiement</em>.
-                </p>
-              </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
+          <div className="px-3 sm:px-4 py-2 flex items-center justify-between border-b border-slate-100 bg-slate-50/50 gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Wallet size={13} className="text-emerald-600 shrink-0" />
+              <h4 className="text-xs font-bold text-slate-800 tracking-tight truncate">
+                Modes d'encaissement au guichet
+              </h4>
               <button
                 type="button"
-                onClick={() => setShowInfoDetails(!showInfoDetails)}
-                className="text-[10.5px] font-bold text-blue-700 hover:text-blue-900 bg-white/90 hover:bg-white px-2 py-0.5 rounded-md border border-blue-200/70 shrink-0 transition-all cursor-pointer whitespace-nowrap shadow-2xs active:scale-95"
+                onClick={() => setShowInfoDetails(prev => !prev)}
+                className={`p-0.5 rounded-md transition-colors cursor-pointer shrink-0 ${
+                  showInfoDetails
+                    ? 'bg-blue-100 text-blue-700'
+                    : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
+                }`}
+                title="Règle guichet & paiements en ligne"
+                aria-label="Afficher la règle guichet"
               >
-                {showInfoDetails ? 'Masquer' : 'En savoir plus'}
+                <HelpCircle size={13} />
               </button>
             </div>
+          </div>
+
+          <div className="p-2.5 sm:p-3 space-y-2">
             {showInfoDetails && (
-              <div className="p-2.5 bg-blue-50/90 border border-blue-200/70 rounded-lg text-[11px] text-slate-600 space-y-1 animate-in fade-in duration-150">
-                <p><strong>Au Guichet :</strong> Activez ou désactivez les modes autorisés au comptoir physique par les caissiers.</p>
-                <p><strong>En Ligne (Élève/Parent) :</strong> Les dépôts mobiles autonomes via Tranzak/Kobara fonctionnent indépendamment depuis le Coffre-fort Paiement.</p>
+              <div className="px-2.5 py-2 bg-blue-50/70 border border-blue-200/60 rounded-lg text-[11px] text-slate-700 space-y-0.5 animate-in fade-in duration-150">
+                <p><strong className="text-blue-950">Guichet :</strong> ces modes s'appliquent à la caisse physique de cet établissement.</p>
+                <p><strong className="text-blue-950">En ligne ({studentsLower}) :</strong> les recharges autonomes passent par le <em>Coffre-fort Paiement</em>.</p>
               </div>
             )}
 
@@ -702,14 +706,19 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
               </div>
             </div>
 
-            {/* Grid of Methods - Responsive 2 colonnes sur laptops/tablettes et 3 sur écrans 2XL */}
-            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-2.5 sm:gap-3">
+            {/* Grid of Methods — compact responsive grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
               {filteredMethods.map((method: PaymentMethodConfig) => {
                 const isMenuOpen = openMethodMenuId === method.id;
                 const isEditing = editingMethodId === method.id;
                 const isConfiguredMoncash = method.id === 'MONCASH';
                 const isBlockedInLocal = isLocalMode && isPaymentMethodDisabledInLocalMode(method);
                 const effectivelyEnabled = method.enabled && !isBlockedInLocal;
+                const displayName = getMethodDisplayName(method);
+                const visibleCurrencies = (method.supported_currencies || [primaryCurrency]).filter(c =>
+                  tenantCurrencies.includes(c as 'HTG' | 'USD')
+                );
+                const methodCurrencies = visibleCurrencies.length > 0 ? visibleCurrencies : [primaryCurrency];
 
                 return (
                   <div
@@ -720,32 +729,32 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                         : 'z-10 relative'
                     } ${
                       effectivelyEnabled
-                        ? 'border-slate-200/90 shadow-2xs hover:border-slate-300'
+                        ? 'border-slate-200/90 hover:border-slate-300'
                         : 'border-slate-200 bg-slate-50/40 opacity-75'
                     }`}
                   >
-                    <div className="p-2.5 sm:p-3 space-y-2">
-                      {/* Top: Icon + Title + Dropdown Actions */}
-                      <div className="flex items-start justify-between gap-2">
+                    <div className="p-2.5 space-y-1.5">
+                      {/* Top: Icon + Title + Toggle + Options */}
+                      <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                           {renderMethodIcon(method.icon_name, effectivelyEnabled)}
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <h5 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight leading-snug">
-                                {method.name}
+                            <div className="flex items-center gap-1 min-w-0">
+                              <h5 className="text-xs font-bold text-slate-900 tracking-tight leading-tight truncate" title={displayName}>
+                                {displayName}
                               </h5>
                               {method.is_custom && (
-                                <span className="px-1.5 py-0.2 bg-blue-50 text-blue-700 font-mono text-[9px] font-bold rounded border border-blue-200 uppercase shrink-0">
+                                <span className="px-1 py-0.5 bg-blue-50 text-blue-700 font-mono text-[8.5px] font-bold rounded border border-blue-200/80 uppercase leading-none shrink-0">
                                   Perso
                                 </span>
                               )}
                               {isBlockedInLocal && (
-                                <span className="px-1.5 py-0.2 bg-slate-100 text-slate-600 font-mono text-[9px] font-bold rounded border border-slate-200 uppercase shrink-0">
-                                  Cloud Uniquement
+                                <span className="px-1 py-0.5 bg-slate-100 text-slate-600 font-mono text-[8.5px] font-bold rounded border border-slate-200 uppercase leading-none shrink-0">
+                                  Cloud
                                 </span>
                               )}
                               {!isBlockedInLocal && (method.id === 'MONCASH' || method.id === 'NATCASH') && (
-                                <span className={`px-1.5 py-0.2 font-mono text-[9px] font-bold rounded border uppercase shrink-0 ${
+                                <span className={`px-1 py-0.5 font-mono text-[8.5px] font-bold rounded border uppercase leading-none shrink-0 ${
                                   schoolData?.has_api_gateways
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                     : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -754,20 +763,17 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5" title={method.description}>
-                              {isBlockedInLocal ? 'Désactivé automatiquement en Mode Serveur Local / LAN.' : method.description}
-                            </p>
                           </div>
                         </div>
 
-                        {/* ACTIONS & QUICK TOGGLE */}
-                        <div className="flex items-center gap-1.5 shrink-0" data-dropdown-box>
+                        {/* Quick Toggle & Options Menu */}
+                        <div className="flex items-center gap-1 shrink-0" data-dropdown-box>
                           {canManageAllCampuses && (
                             <button
                               type="button"
                               onClick={() => toggleMethodActive(method.id)}
                               disabled={isBlockedInLocal}
-                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 transition-all border ${
+                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 transition-all border leading-none ${
                                 isBlockedInLocal
                                   ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                                   : effectivelyEnabled
@@ -776,10 +782,10 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                               }`}
                               title={
                                 isBlockedInLocal
-                                  ? "Indisponible en Mode Local / LAN (requiert Internet / Cloud)"
+                                  ? "Indisponible en Mode Local / LAN"
                                   : effectivelyEnabled
-                                  ? "Actif au Guichet (Cliquer pour désactiver)"
-                                  : "Inactif au Guichet (Cliquer pour activer)"
+                                  ? "Actif (cliquer pour désactiver)"
+                                  : "Inactif (cliquer pour activer)"
                               }
                             >
                               <span className={`w-1.5 h-1.5 rounded-full ${isBlockedInLocal ? 'bg-slate-300' : effectivelyEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} />
@@ -790,15 +796,15 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => setOpenMethodMenuId(isMenuOpen ? null : method.id)}
-                            className={`px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                            className={`p-1 rounded-lg border text-xs font-semibold flex items-center gap-0.5 transition-all cursor-pointer ${
                               isMenuOpen
-                                ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
                             }`}
-                            title="Options du mode de règlement"
+                            title="Options"
+                            aria-label={`Options pour ${displayName}`}
                           >
-                            <span>Options</span>
-                            <ChevronDown size={11} className={`transition-transform duration-200 ${isMenuOpen ? 'rotate-180' : ''}`} />
+                            <ChevronDown size={12} className={`transition-transform duration-200 ${isMenuOpen ? 'rotate-180' : ''}`} />
                           </button>
 
                           <AnimatePresence>
@@ -808,10 +814,10 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                                 animate={{ opacity: 1, scale: 1, y: 0 }}
                                 exit={{ opacity: 0, scale: 0.95, y: 4 }}
                                 transition={{ duration: 0.12 }}
-                                className="absolute right-0 top-full mt-1.5 w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs font-medium space-y-0.5"
+                                className="absolute right-0 top-full mt-1.5 w-52 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs font-medium space-y-0.5"
                               >
                                 <div className="px-3 py-1 border-b border-slate-100 text-[10px] font-mono font-bold text-slate-400 uppercase truncate">
-                                  {method.name}
+                                  {displayName}
                                 </div>
 
                                 {canManageAllCampuses && (
@@ -854,11 +860,11 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                                   </button>
                                 )}
 
-                                {canManageAllCampuses && (
+                                {canManageAllCampuses && isMultiCurrency && (
                                   <div className="px-3 py-1.5 border-t border-slate-100">
-                                    <p className="text-[10px] font-bold text-slate-500 uppercase font-mono mb-1">Devises autorisées :</p>
+                                    <p className="text-[10px] font-bold text-slate-500 uppercase font-mono mb-1">Devises :</p>
                                     <div className="flex gap-1">
-                                      {(['HTG', 'USD'] as const).map(curr => {
+                                      {tenantCurrencies.map(curr => {
                                         const isSupported = (method.supported_currencies || []).includes(curr);
                                         return (
                                           <button
@@ -898,35 +904,29 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                         </div>
                       </div>
 
-                      {/* Status Badges */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
-                        <span
-                          className={`px-1.5 py-0.2 rounded text-[10px] font-bold uppercase font-mono flex items-center gap-1 ${
-                            method.enabled
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-slate-100 text-slate-500 border border-slate-200'
-                          }`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${method.enabled ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                          {method.enabled ? 'Actif' : 'Désactivé'}
-                        </span>
-
-                        <div className="flex items-center gap-1">
-                          {(method.supported_currencies || ['HTG']).map(curr => (
-                            <span key={curr} className="px-1.5 py-0.2 bg-slate-100 text-slate-800 font-mono text-[10px] font-bold rounded border border-slate-200">
-                              {curr}
-                            </span>
-                          ))}
-                        </div>
+                      {/* Compact Attributes Row (no duplicate status badge) */}
+                      <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-100">
+                        {methodCurrencies.map(curr => (
+                          <span key={curr} className="px-1.5 py-0.5 bg-slate-100 text-slate-700 font-mono text-[9.5px] font-bold rounded leading-none">
+                            {curr}
+                          </span>
+                        ))}
 
                         {method.requires_reference && (
-                          <span className="px-1.5 py-0.2 bg-indigo-50 text-indigo-700 font-mono text-[9px] font-bold rounded border border-indigo-100 uppercase">
-                            Réf requise
+                          <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-700 font-mono text-[9px] font-bold rounded border border-indigo-100/80 uppercase leading-none">
+                            Réf
                           </span>
                         )}
                         {method.requires_bank && (
-                          <span className="px-1.5 py-0.2 bg-amber-50 text-amber-700 font-mono text-[9px] font-bold rounded border border-amber-100 uppercase">
-                            Banque liée
+                          <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 font-mono text-[9px] font-bold rounded border border-amber-100/80 uppercase leading-none">
+                            Banque
+                          </span>
+                        )}
+                        {!canManageAllCampuses && (
+                          <span className={`ml-auto px-1.5 py-0.5 rounded font-mono text-[9px] font-bold uppercase leading-none ${
+                            effectivelyEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                          }`}>
+                            {effectivelyEnabled ? 'Actif' : 'Inactif'}
                           </span>
                         )}
                       </div>
@@ -934,8 +934,11 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                       {/* In-Card Config Form */}
                       {isEditing ? (
                         <div className="space-y-2 p-2 bg-slate-50/90 rounded-lg border border-slate-200 animate-in fade-in">
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold uppercase text-slate-700 font-mono">
+                          {method.description && (
+                            <p className="text-[11px] text-slate-500 leading-snug">{method.description}</p>
+                          )}
+                          <div className="space-y-0.5">
+                            <label className="text-[10px] font-bold uppercase text-slate-600 font-mono">
                               Compte / ID Marchand
                             </label>
                             <input
@@ -951,13 +954,13 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                                   global_settings: { ...(schoolData.global_settings || {}), payment_methods: updated }
                                 });
                               }}
-                              placeholder="Ex: +509 3844-0000 / Compte..."
-                              className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none focus:border-slate-800 shadow-2xs"
+                              placeholder="Ex: +509 3844-0000"
+                              className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none focus:border-slate-800"
                             />
                           </div>
 
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold uppercase text-slate-700 font-mono">
+                          <div className="space-y-0.5">
+                            <label className="text-[10px] font-bold uppercase text-slate-600 font-mono">
                               Consignes caissiers
                             </label>
                             <textarea
@@ -973,8 +976,8 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                                   global_settings: { ...(schoolData.global_settings || {}), payment_methods: updated }
                                 });
                               }}
-                              placeholder="Ex: Vérifier le SMS officiel Digicel..."
-                              className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none focus:border-slate-800 resize-none shadow-2xs"
+                              placeholder="Ex: Vérifier le SMS officiel..."
+                              className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none focus:border-slate-800 resize-none"
                             />
                           </div>
 
@@ -982,7 +985,7 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                             <button
                               type="button"
                               onClick={() => setEditingMethodId(null)}
-                              className="px-2.5 py-0.5 bg-slate-900 text-white rounded-md text-xs font-bold hover:bg-black transition-colors cursor-pointer"
+                              className="px-2.5 py-0.5 bg-slate-900 text-white rounded-md text-[11px] font-bold hover:bg-black transition-colors cursor-pointer"
                             >
                               Terminer
                             </button>
@@ -1018,36 +1021,28 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
 
       {/* SECTION 2: COMPTES BANCAIRES */}
       {(activeTab === 'unified' || activeTab === 'banks') && (
-        <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs">
-          <div className="p-2.5 sm:p-3 flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70">
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200/60 shrink-0">
-                <CreditCard size={14} />
-              </div>
-              <div>
-                <h4 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">Comptes Bancaires de l'Établissement</h4>
-                <p className="text-[11px] text-slate-500 font-medium">Comptes institutionnels pour dépôts et virements</p>
-              </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
+          <div className="px-3 sm:px-4 py-2 flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/50">
+            <div className="flex items-center gap-2 min-w-0">
+              <CreditCard size={14} className="text-blue-600 shrink-0" />
+              <h4 className="text-xs font-bold text-slate-900 tracking-tight truncate">
+                Comptes bancaires
+              </h4>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/80">
-                {banks.length} Comptes
-              </span>
-              {canManageAllCampuses && !showAddBank && (
-                <button
-                  type="button"
-                  onClick={() => setShowAddBank(true)}
-                  className="px-2.5 py-1 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
-                >
-                  <Plus size={12} />
-                  <span>Ajouter</span>
-                </button>
-              )}
-            </div>
+            {canManageAllCampuses && !showAddBank && (
+              <button
+                type="button"
+                onClick={() => setShowAddBank(true)}
+                className="px-2.5 py-1 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Plus size={12} />
+                <span>Ajouter</span>
+              </button>
+            )}
           </div>
 
-          <div className="p-3 sm:p-3.5 space-y-3">
+          <div className="p-2.5 sm:p-3 space-y-2.5">
             {/* INLINE BANK ADDITION FORM */}
             {canManageAllCampuses && showAddBank && (
               <div className="bg-slate-50/90 p-3 rounded-lg border border-slate-200/80 space-y-2.5 animate-in slide-in-from-top-2">
@@ -1147,13 +1142,12 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
 
             {/* LIST OF BANK ACCOUNTS */}
             {banks.length === 0 ? (
-              <div className="p-5 text-center bg-slate-50/80 rounded-xl border border-dashed border-slate-200">
-                <Landmark size={22} className="mx-auto text-slate-400 mb-1" />
-                <p className="text-xs font-bold text-slate-700">Aucun compte bancaire configuré</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Ajoutez les comptes bancaires autorisés pour les virements et dépôts directs.</p>
+              <div className="p-4 text-center bg-slate-50/80 rounded-xl border border-dashed border-slate-200">
+                <Landmark size={20} className="mx-auto text-slate-400 mb-1" />
+                <p className="text-xs font-bold text-slate-600">Aucun compte bancaire configuré</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {banks.map((bankStr, idx) => {
                   const { name, account, label } = parseBank(bankStr);
                   const isMenuOpen = openBankMenuIdx === idx;
@@ -1162,7 +1156,7 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                   return (
                     <div
                       key={idx}
-                      className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-3 space-y-2 transition-all relative"
+                      className="bg-white rounded-xl border border-slate-200/80 p-2.5 space-y-1.5 transition-all relative"
                     >
                       {isEditing ? (
                         <div className="space-y-2 animate-in fade-in">
@@ -1364,7 +1358,7 @@ export const PaymentMethodManager: React.FC<PaymentMethodManagerProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="Ex: Western Union, Zelle, Chèque Scolaire, Cam Transfert"
+                    placeholder="Ex: Western Union, Zelle, Chèque, Cam Transfert"
                     value={customMethodName}
                     onChange={e => setCustomMethodName(e.target.value)}
                     className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none focus:border-slate-800 shadow-2xs"

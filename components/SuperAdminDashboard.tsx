@@ -5897,10 +5897,10 @@ const handleDeleteSchool = async () => {
                           { 
                             id: 'inventory', 
                             label: 'Fournitures, Livres & Stocks', 
-                            desc: 'Livres, uniformes, accessoires, ventes (POS), stocks & fiches A4', 
+                            desc: 'Géré de façon indépendante par chaque établissement (Configuration → Identité Établissement)', 
                             icon: Package, 
                             status: 'ready',
-                            statusLabel: 'Opérationnel' 
+                            statusLabel: 'Autonome par école' 
                           }
                         ].map(module => {
                           const isChecked = config.enabledModules.includes(module.id);
