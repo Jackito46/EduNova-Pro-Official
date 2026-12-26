@@ -509,6 +509,7 @@ export interface OtherSessionNotice {
   primaryYearStatus?: string | null;
   isPastArrearsSettlement?: boolean;
   isViewingOlderThanSource?: boolean;
+  eligibleForTransferCount?: number;
   currentYearId: string;
   currentYearLabel: string;
   transactions: CrossSessionTransactionItem[];
@@ -736,6 +737,7 @@ export function buildOtherSessionNotice(params: {
   const grandTotalHTG = transactions.reduce((sum, t) => sum + t.amountHTG, 0);
   const isPastArrearsSettlement = isAcademicYearBefore(topYearObj, activeYear);
   const isViewingOlderThanSource = isAcademicYearBefore(activeYear, topYearObj);
+  const eligibleForTransferCount = transactions.filter(t => t.isEnrolledInTargetYear !== false).length;
 
   return {
     count: transactions.length,
@@ -745,6 +747,7 @@ export function buildOtherSessionNotice(params: {
     primaryYearStatus: topYearObj?.status || null,
     isPastArrearsSettlement,
     isViewingOlderThanSource,
+    eligibleForTransferCount,
     currentYearId: activeYear.id,
     currentYearLabel: activeYear.label || activeYear.name || 'session active',
     transactions
@@ -765,16 +768,24 @@ export async function reassignRecentTransactionsToYear(
     return { updatedPayments: 0, updatedSupplies: 0, createdEnrollments: 0 };
   }
 
-  const paymentIds = Array.from(new Set(transactions.filter(t => !t.isSupply).map(t => t.id).filter(Boolean)));
+  // Never move payments belonging to students explicitly not enrolled in the target session
+  const safeTransactions = autoEnrollMissing
+    ? transactions
+    : transactions.filter(t => t.isEnrolledInTargetYear !== false);
+  if (safeTransactions.length === 0) {
+    return { updatedPayments: 0, updatedSupplies: 0, createdEnrollments: 0 };
+  }
+
+  const paymentIds = Array.from(new Set(safeTransactions.filter(t => !t.isSupply).map(t => t.id).filter(Boolean)));
   const supplyIds = Array.from(
     new Set(
-      transactions
+      safeTransactions
         .filter(t => t.isSupply)
         .flatMap(t => (t.supplyIds && t.supplyIds.length > 0 ? t.supplyIds : [t.id]))
         .filter(Boolean)
     )
   );
-  const studentIds = Array.from(new Set(transactions.map(t => t.student_id).filter(Boolean) as string[]));
+  const studentIds = Array.from(new Set(safeTransactions.map(t => t.student_id).filter(Boolean) as string[]));
 
   let updatedPayments = 0;
   let updatedSupplies = 0;

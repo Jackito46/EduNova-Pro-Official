@@ -3246,6 +3246,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         const isPastArrears = Boolean(otherSessionNotice.isPastArrearsSettlement);
         const isViewingOlder = Boolean(otherSessionNotice.isViewingOlderThanSource);
         const isCalmNotice = isPastArrears || isViewingOlder;
+        const eligibleCount = otherSessionNotice.transactions.filter(tx => tx.isEnrolledInTargetYear !== false).length;
         const verb = otherSessionNotice.count > 1 ? 'concernent' : 'concerne';
         return (
           <div className={`${isCalmNotice ? 'bg-slate-50/95 border-slate-200' : 'bg-amber-50/90 border-amber-200'} border rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs`}>
@@ -3270,7 +3271,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <strong className="font-black">
                       {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
                     </strong>{' '}
-                    déjà rattaché{otherSessionNotice.count > 1 ? 's' : ''} à la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> (hors vue <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>).
+                    {otherSessionNotice.count > 1 ? 'appartiennent' : 'appartient'} à la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> et {otherSessionNotice.count > 1 ? 'restent isolés' : 'reste isolé'} de l'archive <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>.
                   </>
                 ) : (
                   <>
@@ -3283,25 +3284,22 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {!isPastArrears && (
+              {!isPastArrears && !isViewingOlder && eligibleCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    const initialKeys = otherSessionNotice.transactions.length === 1
-                      ? [`${otherSessionNotice.transactions[0].isSupply ? 'sup' : 'pay'}-${otherSessionNotice.transactions[0].id}`]
+                    const eligibleTxs = otherSessionNotice.transactions.filter(tx => tx.isEnrolledInTargetYear !== false);
+                    const initialKeys = eligibleTxs.length === 1
+                      ? [`${eligibleTxs[0].isSupply ? 'sup' : 'pay'}-${eligibleTxs[0].id}`]
                       : [];
                     setSelectedReassignKeys(initialKeys);
                     setReassignSearchQuery('');
                     setIsReassignModalOpen(true);
                   }}
-                  className={
-                    isViewingOlder
-                      ? 'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl transition-colors cursor-pointer'
-                      : 'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs'
-                  }
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
                 >
                   <CheckCircle2 size={13} />
-                  <span>{isViewingOlder ? `Transférer (${otherSessionNotice.primaryYearLabel} → ${otherSessionNotice.currentYearLabel})` : `Rattacher à ${otherSessionNotice.currentYearLabel}`}</span>
+                  <span>Rattacher à {otherSessionNotice.currentYearLabel}</span>
                 </button>
               )}
               <button
@@ -5478,10 +5476,12 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               (tx.sourceYearLabel || '').toLowerCase().includes(normalizedQuery)
             )
           : otherSessionNotice.transactions;
-        const selectedTransactions = otherSessionNotice.transactions.filter(tx => selectedReassignKeys.includes(txKey(tx)));
+        const selectedTransactions = otherSessionNotice.transactions.filter(
+          tx => tx.isEnrolledInTargetYear !== false && selectedReassignKeys.includes(txKey(tx))
+        );
         const selectedTotalHTG = selectedTransactions.reduce((sum, tx) => sum + tx.amountHTG, 0);
-        const visibleKeys = filteredTransactions.map(txKey);
-        const allVisibleSelected = visibleKeys.length > 0 && visibleKeys.every(k => selectedReassignKeys.includes(k));
+        const visibleEligibleKeys = filteredTransactions.filter(tx => tx.isEnrolledInTargetYear !== false).map(txKey);
+        const allVisibleSelected = visibleEligibleKeys.length > 0 && visibleEligibleKeys.every(k => selectedReassignKeys.includes(k));
         const isViewingOlder = Boolean(otherSessionNotice.isViewingOlderThanSource);
         return (
           <Modal
@@ -5534,7 +5534,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               )}
               <p className="text-xs text-slate-600 leading-relaxed">
-                Cochez uniquement les encaissements mal classés à déplacer de <strong className="text-slate-900">{otherSessionNotice.primaryYearLabel}</strong> vers <strong className="text-indigo-700">{otherSessionNotice.currentYearLabel}</strong>. Aucune inscription {terminology.student.toLowerCase()} ne sera modifiée.
+                Cochez uniquement les encaissements mal classés à déplacer de <strong className="text-slate-900">{otherSessionNotice.primaryYearLabel}</strong> vers <strong className="text-indigo-700">{otherSessionNotice.currentYearLabel}</strong>. Seuls les {terminology.students.toLowerCase()} inscrits en {otherSessionNotice.currentYearLabel} peuvent être transférés.
               </p>
               {otherSessionNotice.transactions.length > 4 && (
                 <div className="relative">
@@ -5548,16 +5548,16 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   />
                 </div>
               )}
-              {otherSessionNotice.transactions.length > 1 && (
+              {visibleEligibleKeys.length > 1 && (
                 <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
-                  <span>{selectedTransactions.length} / {otherSessionNotice.transactions.length} sélectionné{selectedTransactions.length > 1 ? 's' : ''}</span>
+                  <span>{selectedTransactions.length} / {visibleEligibleKeys.length} éligible{visibleEligibleKeys.length > 1 ? 's' : ''} sélectionné{selectedTransactions.length > 1 ? 's' : ''}</span>
                   <button
                     type="button"
                     onClick={() => {
                       if (allVisibleSelected) {
-                        setSelectedReassignKeys(prev => prev.filter(k => !visibleKeys.includes(k)));
+                        setSelectedReassignKeys(prev => prev.filter(k => !visibleEligibleKeys.includes(k)));
                       } else {
-                        setSelectedReassignKeys(prev => Array.from(new Set([...prev, ...visibleKeys])));
+                        setSelectedReassignKeys(prev => Array.from(new Set([...prev, ...visibleEligibleKeys])));
                       }
                     }}
                     className="font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
@@ -5573,29 +5573,38 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </p>
                 ) : filteredTransactions.map((tx) => {
                   const key = txKey(tx);
-                  const checked = selectedReassignKeys.includes(key);
+                  const isBlocked = tx.isEnrolledInTargetYear === false;
+                  const checked = !isBlocked && selectedReassignKeys.includes(key);
                   return (
                     <label
                       key={key}
-                      className={`px-3 py-2.5 flex items-center justify-between gap-2.5 text-xs cursor-pointer transition-colors ${checked ? 'bg-indigo-50/80' : 'hover:bg-white'}`}
+                      className={`px-3 py-2.5 flex items-center justify-between gap-2.5 text-xs transition-colors ${
+                        isBlocked
+                          ? 'bg-slate-50 opacity-65 cursor-not-allowed'
+                          : checked
+                            ? 'bg-indigo-50/80 cursor-pointer'
+                            : 'hover:bg-white cursor-pointer'
+                      }`}
                     >
                       <div className="flex items-start gap-2.5 min-w-0">
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={isBlocked}
                           onChange={() => {
+                            if (isBlocked) return;
                             setSelectedReassignKeys(prev =>
                               prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
                             );
                           }}
-                          className="h-4 w-4 mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                          className="h-4 w-4 mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 disabled:cursor-not-allowed cursor-pointer"
                         />
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <p className="font-bold text-slate-800 truncate">{tx.studentName || terminology.student}</p>
-                            {tx.isEnrolledInTargetYear === false && (
+                            {isBlocked && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
-                                Non inscrit en {otherSessionNotice.currentYearLabel}
+                                Non inscrit en {otherSessionNotice.currentYearLabel} • bloqué
                               </span>
                             )}
                           </div>
