@@ -410,24 +410,32 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
         return sum + required;
       }, 0);
 
-      const isCampaignPayment = (p: any) => Boolean(
-        p.ad_hoc_campaign_id || 
-        p.campaign_id ||
-        p.fee_type === 'AD_HOC' || 
-        (p.fee_type || '').toUpperCase() === 'CAMPAGNE' ||
-        (p.fee_type || '').toUpperCase() === 'CAMPAIGN' ||
-        (p.rubrique || '').toLowerCase().includes('campagne') ||
-        (p.nature || '').toLowerCase().includes('campagne') ||
-        (p.nature || '').toLowerCase().includes('parascolaire') ||
-        (p.type || '').toLowerCase().includes('campagne') ||
-        (p.description || '').toLowerCase().includes('campagne') ||
-        p.campaign?.id ||
-        activeCampaigns.some((c: any) => {
-          const campName = (c.name || '').toLowerCase();
-          const nat = (p.nature || p.type || p.fee_type || p.description || '').toLowerCase();
-          return campName && nat && (nat.includes(campName) || (campName.includes('assurance') && nat.includes('assurance')));
-        })
-      );
+      const isCampaignPayment = (p: any) => {
+        const ft = String(p.fee_type || '').toUpperCase();
+        const tp = String(p.type || '').toUpperCase();
+        const txt = `${p.rubrique || ''} ${p.nature || ''} ${p.type || ''} ${p.description || ''}`.toLowerCase();
+        if (ft === 'CREDIT_PORTEFEUILLE' || tp === 'CREDIT_PORTEFEUILLE' || txt.includes('portefeuille')) {
+          return false;
+        }
+        return Boolean(
+          p.ad_hoc_campaign_id || 
+          p.campaign_id ||
+          p.fee_type === 'AD_HOC' || 
+          ft === 'CAMPAGNE' ||
+          ft === 'CAMPAIGN' ||
+          (p.rubrique || '').toLowerCase().includes('campagne') ||
+          (p.nature || '').toLowerCase().includes('campagne') ||
+          (p.nature || '').toLowerCase().includes('parascolaire') ||
+          (p.type || '').toLowerCase().includes('campagne') ||
+          (p.description || '').toLowerCase().includes('campagne') ||
+          p.campaign?.id ||
+          activeCampaigns.some((c: any) => {
+            const campName = (c.name || '').toLowerCase();
+            const nat = (p.nature || p.type || p.fee_type || p.description || '').toLowerCase();
+            return campName && nat && (nat.includes(campName) || (campName.includes('assurance') && nat.includes('assurance')));
+          })
+        );
+      };
       const isAdmissionPayment = (p: any) => {
         const feeType = (p.fee_type || '').toLowerCase();
         const nature = (p.nature || '').toLowerCase();
@@ -1765,7 +1773,8 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                   const baseHTG = Number(t.amount_htg_equivalent || (isUSD ? paidAmount * appliedRate : paidAmount));
 
                   // Vérifier si le versement correspond à une campagne
-                  const isCamp = Boolean(
+                  const isWalletRow = String(t.fee_type || '').toUpperCase() === 'CREDIT_PORTEFEUILLE' || String(t.type || '').toUpperCase() === 'CREDIT_PORTEFEUILLE' || String(t.nature || t.type || '').toLowerCase().includes('portefeuille');
+                  const isCamp = !isWalletRow && Boolean(
                     t.ad_hoc_campaign_id || 
                     t.fee_type === 'AD_HOC' || 
                     t.campaign?.id ||
@@ -1989,7 +1998,8 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                       const baseHTG = Number(t.amount_htg_equivalent || (isUSD ? paidAmount * appliedRate : paidAmount));
 
                       // Vérifier si le versement correspond à une campagne
-                      const isCamp = Boolean(
+                      const isWalletRow = String(t.fee_type || '').toUpperCase() === 'CREDIT_PORTEFEUILLE' || String(t.type || '').toUpperCase() === 'CREDIT_PORTEFEUILLE' || String(t.nature || t.type || '').toLowerCase().includes('portefeuille');
+                      const isCamp = !isWalletRow && Boolean(
                         t.ad_hoc_campaign_id || 
                         t.fee_type === 'AD_HOC' || 
                         t.campaign?.id ||
@@ -2967,7 +2977,8 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                 : (t.nature || t.type || t.fee_type || 'Frais Divers');
 
               // Identify associated fee category breakdown
-              const isCampaign = Boolean(
+              const isWalletRow = String(t.fee_type || '').toUpperCase() === 'CREDIT_PORTEFEUILLE' || String(t.type || '').toUpperCase() === 'CREDIT_PORTEFEUILLE' || String(t.nature || t.type || '').toLowerCase().includes('portefeuille');
+              const isCampaign = !isWalletRow && Boolean(
                 t.ad_hoc_campaign_id || 
                 t.fee_type === 'AD_HOC' || 
                 t.campaign?.id ||

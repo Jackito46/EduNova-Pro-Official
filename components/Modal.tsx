@@ -11,6 +11,7 @@ interface ModalProps {
   cancelLabel?: string;
   type?: 'danger' | 'info' | 'success' | 'warning';
   isLoading?: boolean;
+  confirmDisabled?: boolean;
   children?: React.ReactNode;
   hideDefaultActions?: boolean;
   containerClassName?: string;
@@ -30,6 +31,7 @@ const Modal: React.FC<ModalProps> = ({
   cancelLabel = 'Annuler',
   type = 'info',
   isLoading = false,
+  confirmDisabled = false,
   children,
   hideDefaultActions = false,
   containerClassName = '',
@@ -167,8 +169,8 @@ const Modal: React.FC<ModalProps> = ({
                 <button 
                   type="button"
                   onClick={onConfirm} 
-                  disabled={isLoading}
-                  className={`px-4 py-1.5 sm:px-5 sm:py-2 rounded-xl font-bold text-xs tracking-tight shadow-sm transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 cursor-pointer ${current.btnClass}`}
+                  disabled={isLoading || confirmDisabled}
+                  className={`px-4 py-1.5 sm:px-5 sm:py-2 rounded-xl font-bold text-xs tracking-tight shadow-sm transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${current.btnClass}`}
                 >
                   {isLoading ? <Loader2 size={13} className="animate-spin" /> : null}
                   {confirmLabel}

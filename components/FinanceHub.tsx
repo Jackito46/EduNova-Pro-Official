@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase, isValidUuid } from '../supabase';
 import { resolveEffectiveCampusId, shouldIncludeUntaggedCampusRows } from '../utils/campusScope';
@@ -66,7 +66,16 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const targetContextYear = selectedAcademicYear || activeAcademicYear;
   const [localAcademicYears, setLocalAcademicYears] = useState<any[]>([]);
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
+  const [dismissedOtherNoticeKey, setDismissedOtherNoticeKey] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('edunova_dismissed_other_session_notice') || '';
+    } catch {
+      return '';
+    }
+  });
+  const fetchSeqRef = useRef(0);
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
+  const [selectedReassignKeys, setSelectedReassignKeys] = useState<string[]>([]);
   const [isReassigning, setIsReassigning] = useState(false);
   const [isClosureModalOpen, setIsClosureModalOpen] = useState(false);
   const [isWebhookSimulatorOpen, setIsWebhookSimulatorOpen] = useState(false);
@@ -153,15 +162,19 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const financeCacheKey = `edunova_finance_cache_${user?.school_id || 'default'}_${targetContextYear?.id || 'default'}_${currentCampusId || 'all'}`;
+  const financeCacheKey = `edunova_finance_cache_v3_${user?.school_id || 'default'}_${targetContextYear?.id || 'default'}_${currentCampusId || 'all'}`;
 
-  // Hydratation instantanée du cache (< 5ms) au montage pour éliminer la latence
+  // Hydratation instantanée du cache (< 5ms) strictement isolée par session académique
   useEffect(() => {
+    setOtherSessionNotice(null);
+    setSelectedReassignKeys([]);
+    setIsReassignModalOpen(false);
     try {
       const cached = sessionStorage.getItem(financeCacheKey);
       if (cached) {
         const p = JSON.parse(cached);
-        if (p && (Date.now() - (p.timestamp || 0) < 300000)) { // 5 minutes de validité
+        const matchesYear = !targetContextYear?.id || (p.activeYearId && p.activeYearId === targetContextYear.id);
+        if (p && matchesYear && (Date.now() - (p.timestamp || 0) < 300000)) { // 5 minutes de validité
           if (p.todayCollection !== undefined) setTodayCollection(p.todayCollection);
           if (p.todayCollectionHTG !== undefined) setTodayCollectionHTG(p.todayCollectionHTG);
           if (p.todayCollectionUSD !== undefined) setTodayCollectionUSD(p.todayCollectionUSD);
@@ -211,7 +224,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
       }
     } catch (e) {}
-  }, [financeCacheKey]);
+  }, [financeCacheKey, targetContextYear?.id]);
 
   // Mobile Money Gateways status & visual badges
   const [simulatorOperator, setSimulatorOperator] = useState<'moncash' | 'natcash'>('moncash');
@@ -287,6 +300,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const fetchFinanceData = useCallback(async (isSilent = false) => {
     if (!user?.school_id) return;
+    const reqSeq = ++fetchSeqRef.current;
     const isMultiCampus = Boolean(campuses && campuses.length > 1);
     const activeCampusId = isMultiCampus ? resolveEffectiveCampusId(user, currentCampusId, campuses) : null;
     const includeUntaggedCampus = shouldIncludeUntaggedCampusRows(activeCampusId, campuses);
@@ -302,7 +316,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       // Lancement simultané de TOUTES les requêtes en parallèle (1 seul aller-retour réseau)
       let paymentsQuery = supabase
         .from('payments')
-        .select('*, campaign:ad_hoc_campaigns(id, name)')
+        .select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)')
         .eq('school_id', user.school_id);
       if (activeCampusId && isValidUuid(activeCampusId)) {
         paymentsQuery = paymentsQuery.eq('campus_id', activeCampusId);
@@ -383,6 +397,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         payrollRows = fallbackPayrollRes.data;
       }
 
+      if (reqSeq !== fetchSeqRef.current) return;
       const allYears = activeYearRes.data || [];
       setLocalAcademicYears(allYears);
       const activeYear = (targetContextYear && allYears.find((y: any) => y.id === targetContextYear.id)) ||
@@ -402,9 +417,11 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         paymentsRaw = fbPay.data || [];
       }
       const payments = activeYear
-        ? paymentsRaw.filter((p: any) =>
-            p.academic_year_id === activeYear.id || (yearScope.allowUntaggedLegacy && !p.academic_year_id)
-          )
+        ? paymentsRaw.filter((p: any) => {
+            const pCamp = Array.isArray(p?.campaign) ? p.campaign[0] : p?.campaign;
+            const effYr = pCamp?.academic_year_id || p.academic_year_id || null;
+            return effYr === activeYear.id || (yearScope.allowUntaggedLegacy && !effYr);
+          })
         : paymentsRaw;
 
       const suppliesRaw = suppliesRes.data || [];
@@ -475,7 +492,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           const byYear: Record<string, { count: number; totalHTG: number; latestTs: number }> = {};
 
           otherPayments.forEach((p: any) => {
-            const yId = p.academic_year_id || yearScope.earliestYearId || '';
+            const pCampObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+            const yId = pCampObj?.academic_year_id || p.academic_year_id || yearScope.earliestYearId || '';
             if (!yId || yId === activeYear.id) return;
             if (!byYear[yId]) byYear[yId] = { count: 0, totalHTG: 0, latestTs: 0 };
             const amtHtg = Number(
@@ -541,11 +559,19 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             const [topYearId] = sortedOtherYears[0];
             const topYearObj = allYears.find((y: any) => y.id === topYearId);
             const grandTotalHTG = transactions.reduce((sum, t) => sum + t.amountHTG, 0);
+            const srcStatus = String(topYearObj?.status || '').toUpperCase();
+            const srcStart = String(topYearObj?.label || topYearObj?.name || '').match(/(\d{4})/);
+            const curStart = String(activeYear.label || activeYear.name || '').match(/(\d{4})/);
+            const isPastArrearsSettlement =
+              srcStatus === 'PAST' ||
+              (srcStatus !== 'FUTURE' && Boolean(srcStart && curStart && parseInt(srcStart[1], 10) < parseInt(curStart[1], 10)));
             computedOtherSessionNotice = {
               count: totalOtherCount,
               totalHTG: grandTotalHTG,
               primaryYearId: topYearId,
               primaryYearLabel: topYearObj?.label || topYearObj?.name || 'session précédente',
+              primaryYearStatus: topYearObj?.status || null,
+              isPastArrearsSettlement,
               currentYearId: activeYear.id,
               currentYearLabel: activeYear.label || activeYear.name || 'session active',
               transactions
@@ -553,6 +579,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           }
         }
       }
+      if (reqSeq !== fetchSeqRef.current) return;
       setOtherSessionNotice(computedOtherSessionNotice);
         
       let allRecentTx: any[] = [];
@@ -1109,6 +1136,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         );
         const uniqueBuyers = new Set(validSupplies.map(s => s.student_id).filter(Boolean));
         const computedEconomatPenetration = activeStudents.length > 0 ? (uniqueBuyers.size / activeStudents.length) * 100 : 0;
+        if (reqSeq !== fetchSeqRef.current) return;
         setEconomatPenetration(computedEconomatPenetration);
 
         setTotalExpected(expected);
@@ -1178,16 +1206,20 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             },
             reevaluatedStudents: reevaluatedList,
             exchangeRate: currentExchangeRate,
+            activeYearId: activeYear.id,
             otherSessionNotice: computedOtherSessionNotice,
             timestamp: Date.now()
           }));
         } catch (e) {}
       }
     } catch (error) {
+      if (reqSeq !== fetchSeqRef.current) return;
       console.error("Error fetching finance data:", error);
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (reqSeq === fetchSeqRef.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [user?.school_id, currentCampusId, financeCacheKey, targetContextYear?.id]);
 
@@ -1536,37 +1568,80 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
         </div>
       </header>
-      {otherSessionNotice && canViewSensitiveStats && (
-        <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-start sm:items-center gap-2.5 text-xs text-amber-950">
-            <AlertCircle size={17} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
-            <p className="font-medium leading-relaxed">
-              <strong className="font-black">
-                {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
-              </strong>{' '}
-              concernent la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> (ex. arriérés ou recouvrement tardif). La vue actuelle isole uniquement la session <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>.
-            </p>
+      {otherSessionNotice && canViewSensitiveStats && (() => {
+        const noticeKey = `${otherSessionNotice.currentYearId}_${otherSessionNotice.primaryYearId}_${otherSessionNotice.count}_${Math.round(otherSessionNotice.totalHTG)}`;
+        if (dismissedOtherNoticeKey === noticeKey) return null;
+        const isPastArrears = Boolean(otherSessionNotice.isPastArrearsSettlement);
+        const verb = otherSessionNotice.count > 1 ? 'concernent' : 'concerne';
+        return (
+          <div className={`${isPastArrears ? 'bg-slate-50/95 border-slate-200' : 'bg-amber-50/90 border-amber-200'} border rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs`}>
+            <div className={`flex items-start sm:items-center gap-2.5 text-xs ${isPastArrears ? 'text-slate-800' : 'text-amber-950'}`}>
+              {isPastArrears ? (
+                <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
+              ) : (
+                <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+              )}
+              <p className="font-medium leading-relaxed">
+                {isPastArrears ? (
+                  <>
+                    <strong className="font-black">
+                      {otherSessionNotice.count} règlement{otherSessionNotice.count > 1 ? 's' : ''} d'arriéré{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
+                    </strong>{' '}
+                    comptabilisé{otherSessionNotice.count > 1 ? 's' : ''} sur la session antérieure <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> (isolé{otherSessionNotice.count > 1 ? 's' : ''} de {otherSessionNotice.currentYearLabel}).
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-black">
+                      {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
+                    </strong>{' '}
+                    {verb} la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong>. La vue actuelle isole uniquement la session <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>.
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {!isPastArrears && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const initialKeys = otherSessionNotice.transactions.length === 1
+                      ? [`${otherSessionNotice.transactions[0].isSupply ? 'sup' : 'pay'}-${otherSessionNotice.transactions[0].id}`]
+                      : [];
+                    setSelectedReassignKeys(initialKeys);
+                    setIsReassignModalOpen(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
+                >
+                  <CheckCircle2 size={13} />
+                  <span>Rattacher à {otherSessionNotice.currentYearLabel}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedAcademicYearId(otherSessionNotice.primaryYearId)}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs ${isPastArrears ? 'bg-slate-800 hover:bg-slate-900' : 'bg-amber-600 hover:bg-amber-700'}`}
+              >
+                <span>Voir {otherSessionNotice.primaryYearLabel}</span>
+                <ArrowRight size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDismissedOtherNoticeKey(noticeKey);
+                  try {
+                    sessionStorage.setItem('edunova_dismissed_other_session_notice', noticeKey);
+                  } catch {}
+                }}
+                className="inline-flex items-center justify-center p-1.5 text-slate-400 hover:text-slate-700 hover:bg-white/80 rounded-xl transition-colors cursor-pointer"
+                title="Masquer cette notification"
+                aria-label="Masquer"
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsReassignModalOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
-            >
-              <CheckCircle2 size={14} />
-              <span>Rattacher à {otherSessionNotice.currentYearLabel}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedAcademicYearId(otherSessionNotice.primaryYearId)}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
-            >
-              <span>Voir {otherSessionNotice.primaryYearLabel}</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
       {canViewSensitiveStats && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
           {/* Card 1: Scolarité */}
@@ -2183,59 +2258,105 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         />
       )}
 
-      {otherSessionNotice && (
-        <Modal
-          isOpen={isReassignModalOpen}
-          onClose={() => !isReassigning && setIsReassignModalOpen(false)}
-          title={`Rattacher ${otherSessionNotice.count} encaissement${otherSessionNotice.count > 1 ? 's' : ''} à ${otherSessionNotice.currentYearLabel}`}
-          type="info"
-          confirmLabel={isReassigning ? 'Transfert...' : `Confirmer le rattachement (${Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)`}
-          cancelLabel="Annuler"
-          isLoading={isReassigning}
-          onConfirm={async () => {
-            if (!user?.school_id || !otherSessionNotice) return;
-            setIsReassigning(true);
-            try {
-              const res = await reassignRecentTransactionsToYear(supabase, {
-                schoolId: user.school_id,
-                targetYearId: otherSessionNotice.currentYearId,
-                transactions: otherSessionNotice.transactions
-              });
-              setIsReassignModalOpen(false);
-              toast.success(
-                `${res.updatedPayments + res.updatedSupplies} encaissement(s) rattaché(s) à ${otherSessionNotice.currentYearLabel}${res.createdEnrollments > 0 ? ` (${res.createdEnrollments} réinscription(s) créée(s))` : ''}.`
-              );
-              await fetchFinanceData(true);
-            } catch (err: any) {
-              console.error('Erreur rattachement session:', err);
-              toast.error(err?.message || "Impossible de rattacher ces encaissements à la session active.");
-            } finally {
-              setIsReassigning(false);
+      {otherSessionNotice && (() => {
+        const txKey = (tx: typeof otherSessionNotice.transactions[number]) => `${tx.isSupply ? 'sup' : 'pay'}-${tx.id}`;
+        const selectedTransactions = otherSessionNotice.transactions.filter(tx => selectedReassignKeys.includes(txKey(tx)));
+        const selectedTotalHTG = selectedTransactions.reduce((sum, tx) => sum + tx.amountHTG, 0);
+        const allSelected = otherSessionNotice.transactions.length > 0 && selectedTransactions.length === otherSessionNotice.transactions.length;
+        return (
+          <Modal
+            isOpen={isReassignModalOpen}
+            onClose={() => !isReassigning && setIsReassignModalOpen(false)}
+            title={`Rattacher des encaissements à ${otherSessionNotice.currentYearLabel}`}
+            type="info"
+            confirmLabel={
+              isReassigning
+                ? 'Transfert...'
+                : selectedTransactions.length > 0
+                  ? `Rattacher (${selectedTransactions.length} • ${Math.round(selectedTotalHTG).toLocaleString('fr-FR')} HTG)`
+                  : 'Sélectionnez un encaissement'
             }
-          }}
-        >
-          <div className="space-y-3 text-left">
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Les encaissements ci-dessous ont été enregistrés sous <strong className="text-slate-900">{otherSessionNotice.primaryYearLabel}</strong>. En confirmant, ils seront transférés vers <strong className="text-indigo-700">{otherSessionNotice.currentYearLabel}</strong> et les élèves concernés seront automatiquement inscrits dans cette session s'ils ne l'étaient pas encore.
-            </p>
-            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70">
-              {otherSessionNotice.transactions.map((tx) => (
-                <div key={`${tx.isSupply ? 'sup' : 'pay'}-${tx.id}`} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-bold text-slate-800 truncate">{tx.studentName || 'Élève'}</p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {tx.feeLabel} • {new Date(tx.created_at).toLocaleDateString('fr-FR')} • {tx.sourceYearLabel}
-                    </p>
-                  </div>
-                  <span className="font-black font-mono text-emerald-700 shrink-0">
-                    {Math.round(tx.amountHTG).toLocaleString('fr-FR')} HTG
-                  </span>
+            confirmDisabled={selectedTransactions.length === 0}
+            cancelLabel="Annuler"
+            isLoading={isReassigning}
+            onConfirm={async () => {
+              if (!user?.school_id || !otherSessionNotice || selectedTransactions.length === 0) return;
+              setIsReassigning(true);
+              try {
+                const res = await reassignRecentTransactionsToYear(supabase, {
+                  schoolId: user.school_id,
+                  targetYearId: otherSessionNotice.currentYearId,
+                  transactions: selectedTransactions,
+                  autoEnrollMissing: false
+                });
+                setIsReassignModalOpen(false);
+                setSelectedReassignKeys([]);
+                toast.success(
+                  `${res.updatedPayments + res.updatedSupplies} encaissement(s) rattaché(s) à ${otherSessionNotice.currentYearLabel}.`
+                );
+                await fetchFinanceData(true);
+              } catch (err: any) {
+                console.error('Erreur rattachement session:', err);
+                toast.error(err?.message || "Impossible de rattacher ces encaissements à la session sélectionnée.");
+              } finally {
+                setIsReassigning(false);
+              }
+            }}
+          >
+            <div className="space-y-3 text-left">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Sélectionnez uniquement les encaissements à transférer de <strong className="text-slate-900">{otherSessionNotice.primaryYearLabel}</strong> vers <strong className="text-indigo-700">{otherSessionNotice.currentYearLabel}</strong>. Aucune inscription élève ne sera créée ni modifiée.
+              </p>
+              {otherSessionNotice.transactions.length > 1 && (
+                <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
+                  <span>{selectedTransactions.length} / {otherSessionNotice.transactions.length} sélectionné{selectedTransactions.length > 1 ? 's' : ''}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReassignKeys(allSelected ? [] : otherSessionNotice.transactions.map(txKey))}
+                    className="font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  >
+                    {allSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+                  </button>
                 </div>
-              ))}
+              )}
+              <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70">
+                {otherSessionNotice.transactions.map((tx) => {
+                  const key = txKey(tx);
+                  const checked = selectedReassignKeys.includes(key);
+                  return (
+                    <label
+                      key={key}
+                      className={`px-3 py-2 flex items-center justify-between gap-2.5 text-xs cursor-pointer transition-colors ${checked ? 'bg-indigo-50/80' : 'hover:bg-white'}`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedReassignKeys(prev =>
+                              prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
+                            );
+                          }}
+                          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-800 truncate">{tx.studentName || 'Élève'}</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {tx.feeLabel} • {new Date(tx.created_at).toLocaleDateString('fr-FR')} • {tx.sourceYearLabel}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-black font-mono text-emerald-700 shrink-0">
+                        {Math.round(tx.amountHTG).toLocaleString('fr-FR')} HTG
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
     </div>
   );
 };

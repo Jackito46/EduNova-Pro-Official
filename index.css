@@ -141,9 +141,22 @@ select:disabled, option:disabled {
   background-color: #f1f5f9 !important;
 }
 
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
 ::-webkit-scrollbar, .custom-scrollbar::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 6px;
+  height: 6px;
+}
+
+@media (min-width: 1024px) {
+  ::-webkit-scrollbar, .custom-scrollbar::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
 }
 
 ::-webkit-scrollbar-track, .custom-scrollbar::-webkit-scrollbar-track {
@@ -152,7 +165,7 @@ select:disabled, option:disabled {
 
 ::-webkit-scrollbar-thumb, .custom-scrollbar::-webkit-scrollbar-thumb {
   background: #cbd5e1;
-  border-radius: 10px;
+  border-radius: 9999px;
 }
 
 /* Ascenseur haute visibilité pour tableaux comptables et registres (écrans laptops 13"-15" & desktop) */

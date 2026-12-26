@@ -154,20 +154,32 @@ const ReportCardsView: React.FC<{ user: UserProfile }> = ({ user }) => {
       try {
         const { data: enrollments } = await supabase
           .from('enrollments')
-          .select('class_id')
+          .select('class_id, status')
           .eq('school_id', user.school_id)
           .eq('academic_year_id', selectedYearId);
 
-        const activeClassIds = Array.from(new Set((enrollments || []).map(e => e.class_id).filter(Boolean)));
+        const activeClassIds = Array.from(
+          new Set(
+            (enrollments || [])
+              .filter((e: any) => {
+                const st = String(e.status || '').toUpperCase();
+                return e.class_id && !['ANNULE', 'ANNULÉ', 'CANCELLED', 'REJECTED', 'REJETE', 'REJETÉ'].includes(st);
+              })
+              .map((e: any) => e.class_id)
+          )
+        );
+
+        if (activeClassIds.length === 0) {
+          setClasses([]);
+          setSelectedClassId('');
+          return;
+        }
 
         let classesQuery = supabase
           .from('classes')
           .select('*')
-          .eq('school_id', user.school_id);
-
-        if (activeClassIds.length > 0) {
-          classesQuery = classesQuery.in('id', activeClassIds);
-        }
+          .eq('school_id', user.school_id)
+          .in('id', activeClassIds);
 
         if (currentCampusId) {
           classesQuery = classesQuery.eq('campus_id', currentCampusId);
@@ -204,42 +216,41 @@ const ReportCardsView: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       try {
-        if (selectedYearId) {
-          const { data: enrollData } = await supabase
-            .from('enrollments')
-            .select('student:students(*)')
-            .eq('school_id', user.school_id)
-            .eq('academic_year_id', selectedYearId)
-            .eq('class_id', selectedClassId);
-
-          let enrolledStudents = (enrollData || [])
-            .map((e: any) => e.student)
-            .filter((s: any) => s && (s.status === 'Actif' || s.status === 'ACTIF' || !s.status));
-
-          if (currentCampusId) {
-            enrolledStudents = enrolledStudents.filter((s: any) => !s.campus_id || s.campus_id === currentCampusId);
-          }
-
-          if (enrolledStudents.length > 0) {
-            enrolledStudents.sort((a: any, b: any) => (a.last_name || '').localeCompare(b.last_name || ''));
-            setStudents(enrolledStudents);
-            return;
-          }
+        if (!selectedYearId) {
+          setStudents([]);
+          return;
         }
 
-        // Fallback direct query
-        let stQuery = supabase
-          .from('students')
-          .select('*')
+        const { data: enrollData } = await supabase
+          .from('enrollments')
+          .select('status, student:students(*)')
           .eq('school_id', user.school_id)
+          .eq('academic_year_id', selectedYearId)
           .eq('class_id', selectedClassId);
 
+        let enrolledStudents = (enrollData || [])
+          .filter((e: any) => {
+            const st = String(e.status || '').toUpperCase();
+            return !['ANNULE', 'ANNULÉ', 'CANCELLED', 'REJECTED', 'REJETE', 'REJETÉ'].includes(st);
+          })
+          .map((e: any) => (Array.isArray(e.student) ? e.student[0] : e.student))
+          .filter((s: any) => {
+            if (!s) return false;
+            if (s.school_id && s.school_id !== user.school_id) return false;
+            const st = String(s.status || '').toUpperCase();
+            return !['INACTIF', 'REJETE', 'REJETÉ', 'REJECTED', 'ARCHIVE', 'ARCHIVÉ', 'ARCHIVED', 'SUPPRIME', 'SUPPRIMÉ', 'DELETED', 'RADIE', 'RADIÉ'].includes(st);
+          });
+
         if (currentCampusId) {
-          stQuery = stQuery.eq('campus_id', currentCampusId);
+          enrolledStudents = enrolledStudents.filter((s: any) => !s.campus_id || s.campus_id === currentCampusId);
         }
 
-        const { data: directStudents } = await stQuery.order('last_name');
-        setStudents(directStudents || []);
+        // Dédoublonner par student.id
+        const uniqueStudents = Array.from(
+          new Map(enrolledStudents.map((s: any) => [s.id, s])).values()
+        );
+        uniqueStudents.sort((a: any, b: any) => (a.last_name || '').localeCompare(b.last_name || ''));
+        setStudents(uniqueStudents);
       } catch (err) {
         console.error("Error fetching students:", err);
       }

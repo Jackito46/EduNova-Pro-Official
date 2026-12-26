@@ -133,3 +133,86 @@ export const formatActionWithTerminology = (
       return `${action} ${article}${space}${lower}`;
   }
 };
+
+const DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Parse une date en évitant le décalage UTC des chaînes SQL DATE ("YYYY-MM-DD").
+ * En JavaScript, new Date("2026-12-26") est interprété en minuit UTC, ce qui
+ * affiche le 25/12/2026 à 19h en Haïti (UTC-5).
+ */
+export const parseLocalDate = (value?: string | Date | null): Date | null => {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  const raw = String(value).trim();
+  const dateOnlyMatch = raw.match(DATE_ONLY_REGEX);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const local = new Date(year, month - 1, day);
+    return Number.isNaN(local.getTime()) ? null : local;
+  }
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+/**
+ * Formate une date (YYYY-MM-DD ou ISO timestamp) sans décalage de fuseau horaire.
+ */
+export const formatLocalDate = (
+  value?: string | Date | null,
+  options?: Intl.DateTimeFormatOptions,
+  fallback = ''
+): string => {
+  const parsed = parseLocalDate(value);
+  if (!parsed) return fallback;
+  return parsed.toLocaleDateString('fr-FR', options);
+};
+
+/**
+ * Formate une date et heure si un horodatage réel est fourni ;
+ * si la valeur est une date seule (YYYY-MM-DD), affiche uniquement la date
+ * pour ne pas inventer un horaire décalé (ex: 19:00 en UTC-5).
+ */
+export const formatLocalDateTime = (
+  value?: string | Date | null,
+  fallback = ''
+): string => {
+  if (!value) return fallback;
+  if (typeof value === 'string' && DATE_ONLY_REGEX.test(value.trim())) {
+    return formatLocalDate(value, { day: '2-digit', month: '2-digit', year: 'numeric' }, fallback);
+  }
+  const parsed = parseLocalDate(value);
+  if (!parsed) return fallback;
+  return parsed.toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+};
+
+/**
+ * Retourne la date locale courante au format YYYY-MM-DD dans le fuseau d'Haïti
+ * (America/Port-au-Prince) afin d'éviter le passage prématuré au lendemain UTC.
+ */
+export const getHaitiISODate = (date: Date = new Date()): string => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Port-au-Prince',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(date);
+  } catch {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+};
+

@@ -502,9 +502,31 @@ export interface OtherSessionNotice {
   totalHTG: number;
   primaryYearId: string;
   primaryYearLabel: string;
+  primaryYearStatus?: string | null;
+  isPastArrearsSettlement?: boolean;
   currentYearId: string;
   currentYearLabel: string;
   transactions: CrossSessionTransactionItem[];
+}
+
+export function isAcademicYearBefore(
+  sourceYear?: { status?: string | null; label?: string | null; name?: string | null; start_date?: string | null } | null,
+  currentYear?: { status?: string | null; label?: string | null; name?: string | null; start_date?: string | null } | null
+): boolean {
+  if (!sourceYear) return false;
+  if (String(sourceYear.status || '').toUpperCase() === 'PAST') return true;
+  if (String(sourceYear.status || '').toUpperCase() === 'FUTURE') return false;
+  const sMatch = String(sourceYear.label || sourceYear.name || '').match(/(\d{4})/);
+  const cMatch = String(currentYear?.label || currentYear?.name || '').match(/(\d{4})/);
+  if (sMatch && cMatch) {
+    const sNum = parseInt(sMatch[1], 10);
+    const cNum = parseInt(cMatch[1], 10);
+    if (sNum !== cNum) return sNum < cNum;
+  }
+  if (sourceYear.start_date && currentYear?.start_date) {
+    return new Date(sourceYear.start_date).getTime() < new Date(currentYear.start_date).getTime();
+  }
+  return false;
 }
 
 export async function reassignRecentTransactionsToYear(
@@ -513,9 +535,10 @@ export async function reassignRecentTransactionsToYear(
     schoolId: string;
     targetYearId: string;
     transactions: CrossSessionTransactionItem[];
+    autoEnrollMissing?: boolean;
   }
 ): Promise<{ updatedPayments: number; updatedSupplies: number; createdEnrollments: number }> {
-  const { schoolId, targetYearId, transactions } = params;
+  const { schoolId, targetYearId, transactions, autoEnrollMissing = false } = params;
   if (!supabaseClient || !schoolId || !targetYearId || !transactions || transactions.length === 0) {
     return { updatedPayments: 0, updatedSupplies: 0, createdEnrollments: 0 };
   }
@@ -548,7 +571,7 @@ export async function reassignRecentTransactionsToYear(
     updatedSupplies = supplyIds.length;
   }
 
-  if (studentIds.length > 0) {
+  if (autoEnrollMissing && studentIds.length > 0) {
     const [{ data: existingEnrollments }, { data: studentRows }] = await Promise.all([
       supabaseClient
         .from('enrollments')

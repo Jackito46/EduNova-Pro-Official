@@ -222,16 +222,31 @@ const AttendanceView: React.FC<AttendanceViewProps> = ({ user }) => {
       }
       setActiveYearId(yearId);
 
-      // 2. Fetch classes linked to school and active enrollments
+      // 2. Fetch classes linked strictly to school and active enrollments of the target year
       let activeClassIds: string[] = [];
       if (yearId) {
         const { data: enrollments } = await supabase
           .from('enrollments')
-          .select('class_id')
+          .select('class_id, status')
           .eq('school_id', user.school_id)
           .eq('academic_year_id', yearId);
         
-        activeClassIds = Array.from(new Set((enrollments || []).map(e => e.class_id).filter(Boolean)));
+        activeClassIds = Array.from(
+          new Set(
+            (enrollments || [])
+              .filter((e: any) => {
+                const st = String(e.status || '').toUpperCase();
+                return e.class_id && !['ANNULE', 'ANNULÉ', 'CANCELLED', 'REJECTED', 'REJETE', 'REJETÉ'].includes(st);
+              })
+              .map((e: any) => e.class_id)
+          )
+        );
+      }
+
+      if (yearId && activeClassIds.length === 0) {
+        setClasses([]);
+        setSelectedClassId('');
+        return;
       }
 
       let classesQuery = supabase
@@ -303,21 +318,31 @@ const AttendanceView: React.FC<AttendanceViewProps> = ({ user }) => {
     setLoading(true);
     setError(null);
     try {
-      // 1. Fetch students for the class based on active ENROLLMENTS
+      // 1. Fetch students for the class based strictly on school & target academic year ENROLLMENTS
       const { data: enrollmentData, error: enrollError } = await supabase
         .from('enrollments')
-        .select('student_id, students(id, first_name, last_name, status, reference_number, gender)')
+        .select('student_id, status, students(id, first_name, last_name, status, reference_number, gender, school_id)')
+        .eq('school_id', user.school_id)
         .eq('class_id', selectedClassId)
         .eq('academic_year_id', activeYearId);
         
       if (enrollError) throw enrollError;
       
       const stuData = (enrollmentData || [])
-        .map(e => {
+        .filter((e: any) => {
+          const st = String(e.status || '').toUpperCase();
+          return !['ANNULE', 'ANNULÉ', 'CANCELLED', 'REJECTED', 'REJETE', 'REJETÉ'].includes(st);
+        })
+        .map((e: any) => {
           const s = Array.isArray(e.students) ? e.students[0] : e.students;
           return s;
         })
-        .filter(s => s && s.status === 'Actif')
+        .filter((s: any) => {
+          if (!s) return false;
+          if (s.school_id && s.school_id !== user.school_id) return false;
+          const st = String(s.status || '').toUpperCase();
+          return !['INACTIF', 'REJETE', 'REJETÉ', 'REJECTED', 'ARCHIVE', 'ARCHIVÉ', 'ARCHIVED', 'SUPPRIME', 'SUPPRIMÉ', 'DELETED', 'RADIE', 'RADIÉ'].includes(st);
+        })
         .sort((a: any, b: any) => (a.last_name || '').localeCompare(b.last_name || ''));
         
       setStudents(stuData as any as Student[]);

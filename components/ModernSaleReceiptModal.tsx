@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { 
-  Printer, CheckCircle2, Share2, Copy, Check, 
-  Download, MessageSquare, Plus, X, FileText, 
+  Printer, CheckCircle2, Copy, Check, 
+  Download, Plus, X, FileText, 
   Receipt, Calendar, Clock, User, CreditCard, 
   ArrowLeft, Sparkles, ShieldCheck, QrCode, 
   Building, ExternalLink, Store, Tag, BadgeCheck, 
@@ -209,10 +209,7 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
     }
   };
 
-  const handleWhatsApp = () => {
-    const url = `https://wa.me/?text=${encodeURIComponent(receiptText)}`;
-    window.open(url, '_blank');
-  };
+  // Copier / télécharger le reçu (sans partage WhatsApp)
 
   const handleDownloadTxt = () => {
     const element = document.createElement("a");
@@ -376,17 +373,8 @@ export const ModernSaleReceiptModal: React.FC<ModernSaleReceiptModalProps> = ({
                 )}
               </div>
 
-              {/* Compact Utility Share Buttons */}
+              {/* Compact Utility Actions (sans WhatsApp) */}
               <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleWhatsApp}
-                  title="Partager sur WhatsApp"
-                  className="h-7 px-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-lg border border-emerald-500/30 transition-all active:scale-95 flex items-center gap-1 text-[11px] font-bold cursor-pointer"
-                >
-                  <MessageSquare size={12} />
-                  <span className="hidden md:inline">WhatsApp</span>
-                </button>
                 <button
                   type="button"
                   onClick={handleCopy}

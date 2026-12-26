@@ -65,6 +65,18 @@ import { appendSecuritySheet } from "../utils/excelWatermark";
 import { formatStudentName } from "../utils/formatters";
 import { canAccessAllCampuses } from "../utils/campusScope";
 
+const isValidEnrollmentForYear = (enrollment: any): boolean => {
+  if (!enrollment?.student_id) return false;
+  const st = String(enrollment.status || "").toUpperCase();
+  return !["ANNULE", "ANNULÉ", "CANCELLED", "REJECTED", "REJETE", "REJETÉ"].includes(st);
+};
+
+const isStudentEligibleForGradebook = (student: any): boolean => {
+  if (!student) return false;
+  const st = String(student.status || "").toUpperCase();
+  return !["INACTIF", "REJETE", "REJETÉ", "REJECTED", "ARCHIVE", "ARCHIVÉ", "ARCHIVED", "SUPPRIME", "SUPPRIMÉ", "DELETED", "RADIE", "RADIÉ"].includes(st);
+};
+
 // Helper pour déterminer le niveau d'une classe et le programme de matières adapté
 const getClassLevelKey = (classObj: any): "MATERNELLE" | "FONDAMENTALE" | "SECONDAIRE" | "UNIVERSITE" => {
   const name = (classObj?.name || "").toUpperCase();
@@ -315,7 +327,8 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
       ayList: any[],
       clsList: any[],
       resolvedSchoolName?: string,
-      teacherAssignments?: any[] | null
+      teacherAssignments?: any[] | null,
+      enrolledClassIdsForYear?: Set<string> | null
     ) => {
       if (resolvedSchoolName) {
         setSchoolName(resolvedSchoolName);
@@ -350,6 +363,11 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         );
       }
 
+      // Restreindre strictement aux classes ayant au moins un élève inscrit dans la session cible
+      if (enrolledClassIdsForYear !== undefined && enrolledClassIdsForYear !== null) {
+        availableClasses = availableClasses.filter((c: any) => enrolledClassIdsForYear.has(c.id));
+      }
+
       if (user.role === "TEACHER") {
         if (teacherAssignments && teacherAssignments.length > 0) {
           const assignedClassNames = teacherAssignments.map((a) => a.class_name).filter(Boolean);
@@ -373,7 +391,7 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
 
     const loadRefsFromOfflineVault = async () => {
-      const [cachedAy, cachedCls, cachedClsCampus, cachedAssign] = await Promise.all([
+      const [cachedAy, cachedCls, cachedClsCampus, cachedAssign, cachedEnr] = await Promise.all([
         loadEncryptedRefCache<any[]>(`ref_${user.school_id}_academic_years`, user.id, user.school_id),
         loadEncryptedRefCache<any[]>(`ref_${user.school_id}_classes`, user.id, user.school_id),
         currentCampusId
@@ -382,10 +400,33 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         user.role === "TEACHER"
           ? loadEncryptedRefCache<any[]>(`staff_${user.id}_assignments`, user.id, user.school_id)
           : Promise.resolve(null),
+        loadEncryptedRefCache<any[]>(`ref_${user.school_id}_enrollments`, user.id, user.school_id),
       ]);
       const ayList = cachedAy?.data || [];
       const clsList = cachedClsCampus?.data || cachedCls?.data || [];
-      hydrateRefs(ayList, clsList, undefined, user.role === "TEACHER" ? cachedAssign?.data ?? null : undefined);
+      const validYears = ayList.filter((y: any) => y.status !== "VIERGE" && y.status !== "FUTURE");
+      const targetYearId =
+        (selectedYearId && validYears.some((y: any) => y.id === selectedYearId) ? selectedYearId : null) ||
+        validYears.find((y: any) => y.is_active || y.status === "ACTIVE")?.id ||
+        validYears[0]?.id ||
+        null;
+
+      const enrolledClassIds =
+        targetYearId && cachedEnr?.data
+          ? new Set(
+              (cachedEnr.data || [])
+                .filter(
+                  (e: any) =>
+                    (!e.school_id || e.school_id === user.school_id) &&
+                    e.academic_year_id === targetYearId &&
+                    e.class_id &&
+                    isValidEnrollmentForYear(e)
+                )
+                .map((e: any) => String(e.class_id))
+            )
+          : null;
+
+      hydrateRefs(ayList, clsList, undefined, user.role === "TEACHER" ? cachedAssign?.data ?? null : undefined, enrolledClassIds);
     };
 
     try {
@@ -422,12 +463,42 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         return;
       }
 
+      const ayList = ayRes.data || [];
       if (ayRes.data) {
         void saveEncryptedRefCache(`ref_${user.school_id}_academic_years`, ayRes.data, user.id, user.school_id);
       }
       if (clsRes.data) {
         const clsKey = currentCampusId ? `ref_${user.school_id}_classes_${currentCampusId}` : `ref_${user.school_id}_classes`;
         void saveEncryptedRefCache(clsKey, clsRes.data, user.id, user.school_id);
+      }
+
+      // Déterminer l'année cible pour ne proposer que les classes ayant de vrais inscrits dans cette session
+      const filteredYears = ayList.filter((y: any) => y.status !== "VIERGE" && y.status !== "FUTURE");
+      const finalYears = filteredYears.length > 0 ? filteredYears : ayList.filter((y: any) => y.status !== "FUTURE");
+      const targetYearId =
+        (selectedYearId && finalYears.some((y: any) => y.id === selectedYearId) ? selectedYearId : null) ||
+        finalYears.find((y: any) => y.is_active || y.status === "ACTIVE")?.id ||
+        finalYears[0]?.id ||
+        null;
+
+      let enrolledClassIdsForYear: Set<string> | null = null;
+      if (targetYearId) {
+        const { data: yearEnrollments, error: yearEnrollErr } = await supabase
+          .from("enrollments")
+          .select("student_id, class_id, status")
+          .eq("school_id", user.school_id)
+          .eq("academic_year_id", targetYearId);
+
+        if (!yearEnrollErr) {
+          enrolledClassIdsForYear = new Set(
+            (yearEnrollments || [])
+              .filter((e: any) => e.class_id && isValidEnrollmentForYear(e))
+              .map((e: any) => String(e.class_id))
+          );
+        } else if (isTransientNetworkError(yearEnrollErr)) {
+          await loadRefsFromOfflineVault();
+          return;
+        }
       }
 
       let teacherAssignments: any[] | null | undefined = undefined;
@@ -452,7 +523,7 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
       }
 
-      hydrateRefs(ayRes.data || [], clsRes.data || [], schoolRes.data?.name, teacherAssignments);
+      hydrateRefs(ayList, clsRes.data || [], schoolRes.data?.name, teacherAssignments, enrolledClassIdsForYear);
     } catch (err) {
       console.error("Refs Error:", err);
       await loadRefsFromOfflineVault();
@@ -467,7 +538,14 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   // 2. CHARGEMENT DU CONTEXTE DE SAISIE (Matières assignées, Élèves, Notes existantes + Fallback Chiffré Hors-ligne)
   const loadGradeContext = useCallback(async () => {
-    if (!selectedYearId || !selectedClassId || !selectedTerm) return;
+    if (!selectedYearId || !selectedClassId || !selectedTerm) {
+      setStudents([]);
+      setColumns([]);
+      setGridData({});
+      setInitialGridData({});
+      setExistingGrades([]);
+      return;
+    }
 
     setLoading(true);
 
@@ -695,27 +773,21 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         (enrCache?.data || [])
           .filter(
             (e: any) =>
+              (!e.school_id || e.school_id === user.school_id) &&
               e.class_id === selectedClassId &&
-              (!e.academic_year_id || e.academic_year_id === selectedYearId)
+              e.academic_year_id === selectedYearId &&
+              isValidEnrollmentForYear(e)
           )
           .map((e: any) => e.student_id)
           .filter(Boolean)
       );
 
       const allStudents = stCache?.data || [];
-      let stuData = allStudents.filter((s: any) => {
+      const stuData = allStudents.filter((s: any) => {
+        const matchesSchool = !s.school_id || s.school_id === user.school_id;
         const matchesCampus = !currentCampusId || !s.campus_id || s.campus_id === currentCampusId;
-        const isActive = s && (s.status === "Actif" || s.status === "ACTIF" || !s.status);
-        return matchesCampus && isActive && (enrolledIds.size > 0 ? enrolledIds.has(s.id) : s.class_id === selectedClassId);
+        return matchesSchool && matchesCampus && isStudentEligibleForGradebook(s) && enrolledIds.has(s.id);
       });
-
-      if (stuData.length === 0) {
-        stuData = allStudents.filter((s: any) => {
-          const matchesCampus = !currentCampusId || !s.campus_id || s.campus_id === currentCampusId;
-          const isActive = s && (s.status === "Actif" || s.status === "ACTIF" || !s.status);
-          return matchesCampus && isActive && s.class_id === selectedClassId;
-        });
-      }
 
       await buildAndSetGradeGrid({
         rawClassSubs,
@@ -808,14 +880,14 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
       }
 
-      // B. CHARGEMENT ROBUSTE DES ÉLÈVES (Multi-Tenant & Annexe)
+      // B. CHARGEMENT STRICT DES ÉLÈVES (Multi-Tenant, Campus & Année Académique Cible)
       let enrolledStudentIds: string[] = [];
       const { data: enrollData, error: enrollErr } = await supabase
         .from("enrollments")
-        .select("student_id")
+        .select("student_id, status")
         .eq("school_id", user.school_id)
         .eq("class_id", selectedClassId)
-        .or(`academic_year_id.eq.${selectedYearId},academic_year_id.is.null`);
+        .eq("academic_year_id", selectedYearId);
 
       if (enrollErr && isTransientNetworkError(enrollErr)) {
         await loadContextFromOfflineVault();
@@ -823,7 +895,14 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       if (enrollData && enrollData.length > 0) {
-        enrolledStudentIds = Array.from(new Set(enrollData.map((e) => e.student_id).filter(Boolean)));
+        enrolledStudentIds = Array.from(
+          new Set(
+            enrollData
+              .filter((e: any) => isValidEnrollmentForYear(e))
+              .map((e: any) => e.student_id)
+              .filter(Boolean)
+          )
+        );
       }
 
       let stuData: any[] = [];
@@ -843,30 +922,7 @@ const GradesView: React.FC<{ user: UserProfile }> = ({ user }) => {
           await loadContextFromOfflineVault();
           return;
         }
-        stuData = (fromEnroll || []).filter(
-          (s: any) => s && (s.status === "Actif" || s.status === "ACTIF" || !s.status)
-        );
-      }
-
-      if (stuData.length === 0) {
-        let directQuery = supabase
-          .from("students")
-          .select("id, first_name, last_name, status, campus_id, reference_number, gender, class_id")
-          .eq("school_id", user.school_id)
-          .eq("class_id", selectedClassId);
-
-        if (currentCampusId) {
-          directQuery = directQuery.or(`campus_id.eq.${currentCampusId},campus_id.is.null`);
-        }
-
-        const { data: directStudents, error: directErr } = await directQuery;
-        if (directErr && isTransientNetworkError(directErr)) {
-          await loadContextFromOfflineVault();
-          return;
-        }
-        stuData = (directStudents || []).filter(
-          (s: any) => s && (s.status === "Actif" || s.status === "ACTIF" || !s.status)
-        );
+        stuData = (fromEnroll || []).filter((s: any) => isStudentEligibleForGradebook(s));
       }
 
       // C. CHARGER LES ÉVALUATIONS PARTICULIÈRES

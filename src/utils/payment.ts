@@ -536,7 +536,7 @@ export async function handleMonCashWebhook(
           status: 'VALIDE',
           transaction_reference: transactionId || orderId,
           notes: `Paiement automatique via MonCash Webhook (Réf: ${transactionId || orderId}${payerPhone ? `, Tél: ${payerPhone}` : ''})`,
-          payment_date: new Date().toISOString().split('T')[0]
+          payment_date: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Port-au-Prince', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
         };
 
         const { data: inserted, error: insertErr } = await supabase

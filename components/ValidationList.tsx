@@ -15,6 +15,7 @@ import {
   getDocumentDefinitionsForSchoolType, 
   normalizeStudentDocuments 
 } from '../utils/documentRequirements';
+import { syncStudentBaseClassIfActiveYear } from '../utils/studentClassSync';
 
 interface ValidationListProps {
   user: UserProfile;
@@ -232,12 +233,21 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
       if (studentError) throw studentError;
 
       // 2. Synchronisation et activation de l'inscription (enrollments)
-      const { data: existingEnrollment } = await supabase
+      const { data: studentEnrollments } = await supabase
         .from('enrollments')
-        .select('id, status, academic_year_id')
+        .select('id, status, academic_year_id, class_id, created_at')
         .eq('school_id', user.school_id)
         .eq('student_id', student.id)
-        .maybeSingle();
+        .order('created_at', { ascending: false });
+
+      const activeYearId = activeAcademicYear?.id || null;
+      const existingEnrollment =
+        (activeYearId ? (studentEnrollments || []).find((e: any) => e.academic_year_id === activeYearId) : null) ||
+        (studentEnrollments || [])[0] ||
+        null;
+
+      let resolvedClassId: string | null = existingEnrollment?.class_id || student.class_id || student.class?.id || null;
+      let resolvedYearId: string | null = existingEnrollment?.academic_year_id || activeYearId;
 
       if (existingEnrollment) {
         await supabase
@@ -245,17 +255,26 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
           .update({ status: 'ACTIVE' })
           .eq('id', existingEnrollment.id)
           .eq('school_id', user.school_id);
-      } else if (activeAcademicYear?.id) {
+      } else if (activeYearId) {
         await supabase
           .from('enrollments')
           .insert({
             school_id: user.school_id,
             student_id: student.id,
-            academic_year_id: activeAcademicYear.id,
-            class_id: student.class_id || student.class?.id || null,
+            academic_year_id: activeYearId,
+            class_id: resolvedClassId,
             status: 'ACTIVE'
           });
+        resolvedYearId = activeYearId;
       }
+
+      // Synchronise students.class_id si l'inscription validée appartient à la session ACTIVE
+      await syncStudentBaseClassIfActiveYear({
+        studentId: student.id,
+        schoolId: user.school_id,
+        academicYearId: resolvedYearId,
+        classId: resolvedClassId,
+      });
 
       AuditLogger.log({
         action: 'UPDATE',

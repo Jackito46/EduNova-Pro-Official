@@ -14,7 +14,6 @@ import {
   Receipt,
   ArrowRight,
   Sparkles,
-  Share2,
   Ban,
   AlertTriangle,
   Printer,
@@ -253,17 +252,7 @@ export const MonCashWaitingModal: React.FC<MonCashWaitingModalProps> = ({
     }
   };
 
-  // Partage instantané du reçu sur WhatsApp avec traçabilité complète
-  const handleShareReceiptWhatsApp = () => {
-    const officialTxId = confirmedPayment?.transaction_reference || confirmedPayment?.reference_number || transactionReference || 'CERTIFIÉ';
-    const cleanPhone = (payerPhone || '').replace(/\D/g, '');
-    const targetPhone = cleanPhone.startsWith('509') ? cleanPhone : (cleanPhone.length >= 8 ? `509${cleanPhone}` : '');
-    const msg = `*REÇU OFFICIEL DE PAIEMENT MONCASH* 📲\n------------------------------------\n*Élève* : ${studentName}${studentClass ? ` (${studentClass})` : ''}\n*Matricule* : ${studentCode || 'N/A'}\n*Motif* : ${feeTypeLabel}\n*Montant Encaissé* : ${Math.round(amount).toLocaleString()} HTG\n*ID Transaction MonCash* : ${officialTxId}\n*Réf. Commande* : ${orderId}\n*Statut* : PAYÉ & CERTIFIÉ SERVEUR ✅\n*Date & Heure* : ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}\n------------------------------------\n_Paiement scellé avec succès. Merci !_`;
-    const url = targetPhone 
-      ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(msg)}`
-      : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
+  // Partage WhatsApp désactivé volontairement après encaissement
 
   // Validation manuelle de secours si le parent montre son SMS Digicel
   const handleManualValidation = async (e: React.FormEvent) => {
@@ -734,32 +723,19 @@ export const MonCashWaitingModal: React.FC<MonCashWaitingModalProps> = ({
                 </div>
               </div>
 
-              {/* BOUTONS D'ACTION : IMPRESSION DU REÇU & WHATSAPP */}
+              {/* BOUTONS D'ACTION : IMPRESSION DU REÇU */}
               <div className="w-full space-y-2">
-                {/* 1. BOUTON PRIMAIRE : AFFICHER & IMPRIMER LE REÇU OFFICIEL DE CAISSE */}
                 <button
                   id="print-official-receipt-btn"
                   type="button"
                   onClick={() => onConfirmed(confirmedPayment)}
-                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer min-h-[46px]"
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-slate-900 hover:bg-indigo-700 active:scale-[0.98] text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer min-h-[46px]"
                 >
                   <Printer size={16} />
-                  <span>Imprimer le Reçu Officiel (Ticket Caisse 80mm)</span>
+                  <span>Imprimer le reçu (80mm)</span>
                   <ArrowRight size={15} />
                 </button>
 
-                {/* 2. BOUTON SECONDAIRE : ENVOI WHATSAPP 0 HTG */}
-                <button
-                  id="share-whatsapp-receipt-btn"
-                  type="button"
-                  onClick={handleShareReceiptWhatsApp}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer min-h-[44px]"
-                >
-                  <Share2 size={16} />
-                  <span>Partager le Reçu via WhatsApp (0 HTG)</span>
-                </button>
-
-                {/* 3. CLÔTURE RAPIDE */}
                 <button
                   type="button"
                   onClick={() => onConfirmed(confirmedPayment)}

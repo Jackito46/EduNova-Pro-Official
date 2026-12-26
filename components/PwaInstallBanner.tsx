@@ -89,11 +89,11 @@ export const PwaInstallBanner: React.FC = () => {
             </span>
           </div>
           
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-snug font-medium">
-            Accès 100% hors-ligne, alertes en temps réel et fluidité maximale sur {platformName}.
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug font-medium">
+            Accès rapide et hors-ligne sur {platformName}.
           </p>
 
-          <div className="flex items-center gap-2 mt-3">
+          <div className="flex items-center gap-2 mt-2.5">
             <button 
               type="button"
               onClick={() => {
@@ -102,7 +102,7 @@ export const PwaInstallBanner: React.FC = () => {
               className="flex-1 bg-blue-600 hover:bg-blue-700 active:scale-98 text-white font-bold text-xs py-2 px-3 rounded-xl transition-all shadow-sm shadow-blue-500/20 flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Download size={14} className="stroke-[2.5]" />
-              {canPromptDirectly ? 'Installer' : 'Comment installer'}
+              {canPromptDirectly ? 'Installer' : 'Guide'}
             </button>
             <button 
               type="button"

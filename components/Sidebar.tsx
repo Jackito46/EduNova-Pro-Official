@@ -669,21 +669,20 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
           )}
         </nav>
 
-        {/* FOOTER ACTIONS & LOGOUT - MODERN INTERNATIONAL STANDARD */}
-        <div className={`p-3 border-t border-slate-200/80 bg-slate-50/50 ${isNarrow ? 'flex flex-col items-center gap-3 relative' : 'relative'}`}>
-          <div className={`flex items-center ${isNarrow ? 'flex-col gap-2 w-full justify-center' : 'justify-between gap-1 bg-slate-100/70 p-1.5 rounded-2xl border border-slate-200/60'}`}>
-            
+        {/* FOOTER ACTIONS & LOGOUT */}
+        <div className={`p-2.5 sm:p-3 border-t border-slate-200/80 bg-white/80 backdrop-blur-sm ${isNarrow ? 'flex flex-col items-center gap-2 relative' : 'relative space-y-2'}`}>
+          <div className={`flex items-center ${isNarrow ? 'flex-col gap-1.5 w-full justify-center' : 'gap-1.5'}`}>
             {canAccessShortcuts && (
               <button
                 type="button"
                 onClick={() => document.dispatchEvent(new CustomEvent('openShortcutHelp'))}
-                className={`hidden lg:flex rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-white hover:shadow-xs transition-all outline-none items-center justify-center cursor-pointer ${
-                  isNarrow ? 'w-10 h-10 bg-slate-50 border border-slate-200/60' : 'flex-1 h-9'
+                className={`hidden lg:flex rounded-xl text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 border border-transparent hover:border-indigo-200/70 transition-all outline-none items-center justify-center cursor-pointer active:scale-95 ${
+                  isNarrow ? 'w-10 h-10 bg-slate-50 border-slate-200/80' : 'flex-1 h-9 bg-slate-50 border-slate-200/70'
                 }`}
-                title={`Raccourcis Clavier (Ctrl+/) • ${user.full_name || user.email}`}
-                aria-label="Raccourcis Clavier"
+                title="Raccourcis clavier (Ctrl+/)"
+                aria-label="Raccourcis clavier"
               >
-                <Keyboard size={18} />
+                <Keyboard size={16} />
               </button>
             )}
 
@@ -691,90 +690,82 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
               <button
                 type="button"
                 onClick={installPwa}
-                className={`rounded-xl transition-all outline-none flex items-center justify-center cursor-pointer text-slate-400 hover:text-indigo-600 hover:bg-white hover:shadow-xs ${
-                  isNarrow ? 'w-10 h-10 bg-slate-50 border border-slate-200/60' : 'flex-1 h-9'
+                className={`rounded-xl transition-all outline-none flex items-center justify-center cursor-pointer active:scale-95 bg-blue-50 text-blue-600 border border-blue-200/80 hover:bg-blue-600 hover:text-white hover:border-blue-600 shadow-2xs ${
+                  isNarrow ? 'w-10 h-10' : 'flex-1 h-9'
                 }`}
-                title="Installer l'application sur cet appareil (PWA)"
-                aria-label="Installer l'application"
+                title="Installer EduNova Pro"
+                aria-label="Installer EduNova Pro"
               >
-                <Download size={18} />
+                <Download size={16} />
               </button>
             )}
 
-            <div className={`relative group/control hidden lg:block ${isNarrow ? 'w-10' : 'flex-1'}`}>
-              <button 
+            <div className={`relative hidden lg:block ${isNarrow ? 'w-10' : 'flex-1'}`}>
+              <button
                 type="button"
-                onClick={() => setShowControlMenu(!showControlMenu)} 
-                className={`w-full rounded-xl flex items-center justify-center transition-all outline-none cursor-pointer ${
-                  showControlMenu 
-                    ? 'bg-white shadow-xs text-blue-600 border border-slate-200' 
-                    : 'text-slate-400 hover:text-slate-900 hover:bg-white hover:shadow-xs'
-                } ${isNarrow ? 'h-10 bg-slate-50 border border-slate-200/60' : 'h-9'}`}
-                title="Affichage & Contrôle du menu latéral"
-                aria-label="Affichage du menu"
+                onClick={() => setShowControlMenu(!showControlMenu)}
+                className={`w-full rounded-xl flex items-center justify-center transition-all outline-none cursor-pointer active:scale-95 border ${
+                  showControlMenu
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-slate-50 text-slate-500 border-slate-200/70 hover:text-slate-900 hover:bg-slate-100'
+                } ${isNarrow ? 'h-10' : 'h-9'}`}
+                title="Disposition du menu"
+                aria-label="Disposition du menu"
               >
-                <PanelLeft size={18} />
+                <PanelLeft size={16} />
               </button>
               {showControlMenu && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setShowControlMenu(false)}></div>
-                  <div className={`absolute z-50 bottom-12 ${isNarrow ? 'left-12' : 'left-0'} w-52 bg-white rounded-2xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.2)] border border-slate-200 text-sm overflow-hidden transform transition-all`}>
-                    <div className="px-4 py-2.5 text-xs font-bold text-slate-500 bg-slate-50 border-b border-slate-100">
-                      Affichage du menu
+                  <div className={`absolute z-50 bottom-12 ${isNarrow ? 'left-12' : 'left-0'} w-44 bg-white rounded-xl shadow-xl border border-slate-200 text-sm overflow-hidden`}>
+                    <div className="px-3 py-2 text-[10px] font-black uppercase tracking-wider text-slate-400 bg-slate-50 border-b border-slate-100">
+                      Menu latéral
                     </div>
-                    <button 
-                      type="button"
-                      onClick={() => { setSidebarMode('expanded'); setShowControlMenu(false); }} 
-                      className="w-full text-left px-4 py-2.5 hover:bg-slate-50 text-[13px] text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <span className={`w-2 h-2 rounded-full ${sidebarMode === 'expanded' ? 'bg-blue-600 ring-4 ring-blue-100' : 'bg-slate-300'}`}></span> 
-                      <span className={sidebarMode === 'expanded' ? 'font-bold text-slate-900' : 'font-medium'}>Déplié (Standard)</span>
-                    </button>
-                    <button 
-                      type="button"
-                      onClick={() => { setSidebarMode('collapsed'); setShowControlMenu(false); }} 
-                      className="w-full text-left px-4 py-2.5 hover:bg-slate-50 text-[13px] text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <span className={`w-2 h-2 rounded-full ${sidebarMode === 'collapsed' ? 'bg-blue-600 ring-4 ring-blue-100' : 'bg-slate-300'}`}></span> 
-                      <span className={sidebarMode === 'collapsed' ? 'font-bold text-slate-900' : 'font-medium'}>Réduit (Icônes)</span>
-                    </button>
-                    <button 
-                      type="button"
-                      onClick={() => { setSidebarMode('hover'); setShowControlMenu(false); }} 
-                      className="w-full text-left px-4 py-2.5 hover:bg-slate-50 text-[13px] text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <span className={`w-2 h-2 rounded-full ${sidebarMode === 'hover' ? 'bg-blue-600 ring-4 ring-blue-100' : 'bg-slate-300'}`}></span> 
-                      <span className={sidebarMode === 'hover' ? 'font-bold text-slate-900' : 'font-medium'}>Déplier au survol</span>
-                    </button>
+                    {[
+                      { mode: 'expanded' as const, label: 'Déplié' },
+                      { mode: 'collapsed' as const, label: 'Réduit' },
+                      { mode: 'hover' as const, label: 'Au survol' }
+                    ].map(({ mode, label }) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => { setSidebarMode(mode); setShowControlMenu(false); }}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-50 text-xs text-slate-700 flex items-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <span className={`w-2 h-2 rounded-full ${sidebarMode === mode ? 'bg-blue-600 ring-2 ring-blue-100' : 'bg-slate-300'}`} />
+                        <span className={sidebarMode === mode ? 'font-bold text-slate-900' : 'font-medium'}>{label}</span>
+                      </button>
+                    ))}
                   </div>
                 </>
               )}
             </div>
 
-            <button 
+            <button
               type="button"
               onClick={() => setIsChangePasswordModalOpen(true)}
-              className={`rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-white hover:shadow-xs transition-all active:scale-95 group flex items-center justify-center cursor-pointer ${
-                isNarrow ? 'w-10 h-10 bg-slate-50 border border-slate-200/60' : 'flex-1 h-9'
+              className={`rounded-xl bg-slate-50 text-slate-500 border border-slate-200/70 hover:text-amber-700 hover:bg-amber-50 hover:border-amber-200/80 transition-all active:scale-95 flex items-center justify-center cursor-pointer ${
+                isNarrow ? 'w-10 h-10' : 'flex-1 h-9'
               }`}
-              title="Sécurité & Changement de mot de passe"
+              title="Mot de passe"
               aria-label="Changer le mot de passe"
             >
-              <KeyRound size={18} className="group-hover:rotate-12 transition-transform" />
+              <KeyRound size={16} />
             </button>
 
-            <button 
+            {!isNarrow && <div className="w-px h-5 bg-slate-200/90 mx-0.5 shrink-0" aria-hidden="true" />}
+
+            <button
               type="button"
               onClick={() => setIsLogoutModalOpen(true)}
-              className={`rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50/80 hover:shadow-xs transition-all active:scale-95 group flex items-center justify-center cursor-pointer ${
-                isNarrow ? 'w-10 h-10 bg-slate-50 border border-slate-200/60' : 'flex-1 h-9'
+              className={`rounded-xl bg-rose-50/70 text-rose-600 border border-rose-200/60 hover:bg-rose-600 hover:text-white hover:border-rose-600 transition-all active:scale-95 flex items-center justify-center cursor-pointer ${
+                isNarrow ? 'w-10 h-10' : 'flex-1 h-9'
               }`}
               title={`Déconnexion (${user.full_name || user.email})`}
               aria-label="Déconnexion"
             >
-              <LogOut size={18} className="group-hover:translate-x-0.5 transition-transform" />
+              <LogOut size={16} />
             </button>
-
           </div>
         </div>
       </aside>

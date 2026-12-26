@@ -7,8 +7,9 @@ import {
 import { supabase } from '../supabase';
 import { useSchool } from '../contexts/SchoolContext';
 import { computeFeeCategoryBalance } from '../utils/financeCalculations';
-import { isWalletDeposit } from '../src/utils/payment';
+import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
 import { getAcademicYearScope, getStudentYearDiscount } from '../utils/academicYearScope';
+import { formatLocalDate, parseLocalDate } from '../utils/formatters';
 
 export interface StudentSolvencySummaryProps {
   studentId: string;
@@ -71,6 +72,13 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
   const isCalculatingRef = useRef(false);
   const prevResultKeyRef = useRef<string>('');
 
+  const paymentsSignature = (preloadedPayments || [])
+    .map((p: any) => {
+      const pCamp = Array.isArray(p?.campaign) ? p.campaign[0] : p?.campaign;
+      return `${p?.id || ''}:${p?.academic_year_id || ''}:${pCamp?.academic_year_id || ''}:${p?.ad_hoc_campaign_id || p?.campaign_id || ''}:${p?.status || ''}:${p?.amount || 0}`;
+    })
+    .join('|');
+
   const calculateSolvency = useCallback(async (isSilent = false) => {
     const effectiveSchoolId = schoolId || preloadedStudent?.school_id || school?.id || (window as any)?.__edunova_school_id || '';
     if (!studentId || !effectiveSchoolId) {
@@ -87,32 +95,47 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
     setError(null);
 
     try {
-      // 1. Déterminer l'année académique active si non fournie
+      // 1. Charger les années académiques de l'école pour déterminer la session cible et sa portée stricte
+      const { data: schoolYearsRaw } = await supabase
+        .from('academic_years')
+        .select('*')
+        .eq('school_id', effectiveSchoolId);
+      const schoolYearsList = schoolYearsRaw || [];
+      const yearsMap = new Map<string, any>();
+      schoolYearsList.forEach((y: any) => yearsMap.set(y.id, y));
+
       let targetYearId = academicYearId;
       let targetYearLabel = 'Session en cours';
+      let targetYearObjForScope: any = null;
 
       if (!targetYearId) {
-        const { data: activeYear } = await supabase
-          .from('academic_years')
-          .select('id, label, status')
-          .eq('school_id', effectiveSchoolId)
-          .eq('status', 'ACTIVE')
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const activeYear = [...schoolYearsList]
+          .filter((y: any) => y.status === 'ACTIVE' || y.is_active)
+          .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())[0];
 
         if (activeYear) {
           targetYearId = activeYear.id;
-          targetYearLabel = activeYear.label;
+          targetYearLabel = activeYear.label || targetYearLabel;
+          targetYearObjForScope = activeYear;
         }
       } else {
-        const { data: yData } = await supabase
-          .from('academic_years')
-          .select('label')
-          .eq('id', targetYearId)
-          .maybeSingle();
-        if (yData?.label) targetYearLabel = yData.label;
+        targetYearObjForScope = yearsMap.get(targetYearId) || null;
+        if (targetYearObjForScope?.label) {
+          targetYearLabel = targetYearObjForScope.label;
+        } else {
+          const { data: yData } = await supabase
+            .from('academic_years')
+            .select('*')
+            .eq('id', targetYearId)
+            .maybeSingle();
+          if (yData) {
+            targetYearObjForScope = yData;
+            if (yData.label) targetYearLabel = yData.label;
+            yearsMap.set(yData.id, yData);
+          }
+        }
       }
+      const targetYearScope = getAcademicYearScope(schoolYearsList, targetYearObjForScope);
       setResolvedYearId(targetYearId);
 
       // 2. Récupérer le taux de change en vigueur
@@ -193,10 +216,26 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
         if (preloadedCampaigns === undefined && adHocRes?.data) adHocFeesList = adHocRes.data || [];
       }
 
-      const uniqueEnrollmentYearIds = new Set(
-        (previousEnrollments || []).map((e: any) => e.academic_year_id).filter(Boolean)
-      );
-      const isReenrolled = uniqueEnrollmentYearIds.size > 1;
+      // Déterminer chronologiquement s'il s'agit d'une réinscription (seule la 1ère année utilise inscription_fee)
+      const parseYearStart = (label?: string | null): number => {
+        if (!label) return 0;
+        const m = String(label).match(/(\d{4})/);
+        return m ? parseInt(m[1], 10) : 0;
+      };
+      const sortedEnrollmentYearIds = Array.from(
+        new Set((previousEnrollments || []).map((e: any) => e.academic_year_id).filter(Boolean))
+      ).sort((aId, bId) => {
+        const yA = yearsMap.get(aId);
+        const yB = yearsMap.get(bId);
+        const sA = parseYearStart(yA?.label);
+        const sB = parseYearStart(yB?.label);
+        if (sA !== sB && sA > 0 && sB > 0) return sA - sB;
+        const eA = (previousEnrollments || []).find((e: any) => e.academic_year_id === aId);
+        const eB = (previousEnrollments || []).find((e: any) => e.academic_year_id === bId);
+        return new Date(eA?.created_at || 0).getTime() - new Date(eB?.created_at || 0).getTime();
+      });
+      const targetChronoIndex = targetYearId ? sortedEnrollmentYearIds.indexOf(targetYearId) : -1;
+      const isReenrolled = targetChronoIndex > 0;
       const effectiveClassId = enrollmentRecord?.class_id || classId || studentRecord?.class_id;
 
       // 4. Charger le plan tarifaire (fee_plans)
@@ -231,28 +270,57 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
       // 5. Récupérer les paiements valides (instantanément depuis preloadedPayments si dispo)
       let rawPaymentsData = preloadedPayments;
       if (!rawPaymentsData) {
-        let payQuery = supabase
+        const { data: paymentsData, error: payError } = await supabase
           .from('payments')
-          .select('*')
+          .select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)')
           .eq('student_id', studentId)
           .eq('school_id', effectiveSchoolId)
           .order('created_at', { ascending: false });
 
-        const { data: paymentsData, error: payError } = await payQuery;
-        if (payError) throw payError;
-        rawPaymentsData = paymentsData || [];
+        if (payError) {
+          // Repli compatible si la jointure n'est pas disponible sur un schéma ancien
+          const { data: fallbackPay, error: fallbackErr } = await supabase
+            .from('payments')
+            .select('*')
+            .eq('student_id', studentId)
+            .eq('school_id', effectiveSchoolId)
+            .order('created_at', { ascending: false });
+          if (fallbackErr) throw fallbackErr;
+          rawPaymentsData = fallbackPay || [];
+        } else {
+          rawPaymentsData = paymentsData || [];
+        }
       }
 
-      // Filtrer les paiements valides de frais scolaires (non annulés, non rejetés, hors dépôts portefeuille)
+      const getEffectivePayYearId = (p: any): string | null => {
+        const pCamp = Array.isArray(p?.campaign) ? p.campaign[0] : p?.campaign;
+        return pCamp?.academic_year_id || p?.academic_year_id || null;
+      };
+
+      // Filtrer strictement les paiements valides de frais scolaires RATTACHÉS À LA SESSION CIBLE
+      // (hors annulés, rejetés, en attente, dépôts portefeuille, fournitures et autres années scolaires)
       const validPayments = (rawPaymentsData || []).filter((p: any) => {
-        // Isolation stricte par élève : interdire formellement toute fuite de paiement d'un autre élève
+        // Isolation stricte par élève
         if (p.student_id && p.student_id !== studentId) return false;
-        const status = String(p.status || '').toUpperCase();
-        if (status.includes('ANNUL') || status.includes('REJET') || status.includes('CANCEL')) return false;
-        const method = String(p.payment_method || '').toUpperCase();
-        if (method.includes('REJETÉ') || method.includes('REJETE') || method.includes('EN ATTENTE')) return false;
+        if (p.school_id && effectiveSchoolId && p.school_id !== effectiveSchoolId) return false;
+        if (!isPaymentCompleted(p)) return false;
         if (isWalletDeposit(p)) return false;
+        const ft = String(p.fee_type || '').toUpperCase();
+        if (ft === 'FOURNITURE' || ft === 'SUPPLIES') return false;
+
+        if (targetYearId) {
+          const effYr = getEffectivePayYearId(p);
+          if (effYr) {
+            if (effYr !== targetYearId) return false;
+          } else if (!targetYearScope.allowUntaggedLegacy) {
+            return false;
+          }
+        }
         return true;
+      }).sort((a: any, b: any) => {
+        const dA = parseLocalDate(a.created_at || a.payment_date || a.date)?.getTime() || 0;
+        const dB = parseLocalDate(b.created_at || b.payment_date || b.date)?.getTime() || 0;
+        return dB - dA;
       });
 
       // Fonction utilitaire d'extraction robuste de la contre-valeur HTG réelle d'un paiement
@@ -270,7 +338,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
         return rawAmt;
       };
 
-      // 6. Identifier le dernier versement
+      // 6. Identifier le dernier versement de la session cible
       let lastPaymentDate: string | null = null;
       let lastPaymentAmount: number | null = null;
       if (validPayments.length > 0) {
@@ -321,32 +389,34 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
         );
       };
 
-      const isCampaignPayment = (p: any) => Boolean(
-        p.ad_hoc_campaign_id ||
-        p.fee_type === 'AD_HOC' ||
-        p.fee_type === 'CAMPAGNE' ||
-        p.fee_type === 'CAMPAIGN' ||
-        (p.nature || '').toLowerCase().includes('campagne') ||
-        (p.type || '').toLowerCase().includes('campagne') ||
-        (p.description || '').toLowerCase().includes('campagne') ||
-        (adHocFeesList || []).some((fee: any) => {
-          const cName = (fee.name || fee.campaign?.name || '').toLowerCase();
-          const nat = (p.nature || p.label || p.type || p.description || '').toLowerCase();
-          return cName && nat && (nat.includes(cName) || (cName.includes('assurance') && nat.includes('assurance')));
-        })
-      );
+      const isCampaignPayment = (p: any) => {
+        const ft = String(p.fee_type || '').toUpperCase();
+        const tp = String(p.type || '').toUpperCase();
+        const natText = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''}`.toLowerCase();
+        if (ft === 'CREDIT_PORTEFEUILLE' || tp === 'CREDIT_PORTEFEUILLE' || natText.includes('portefeuille')) {
+          return false;
+        }
+        return Boolean(
+          p.ad_hoc_campaign_id ||
+          p.fee_type === 'AD_HOC' ||
+          p.fee_type === 'CAMPAGNE' ||
+          p.fee_type === 'CAMPAIGN' ||
+          (p.nature || '').toLowerCase().includes('campagne') ||
+          (p.type || '').toLowerCase().includes('campagne') ||
+          (p.description || '').toLowerCase().includes('campagne') ||
+          (adHocFeesList || []).some((fee: any) => {
+            const cName = (fee.name || fee.campaign?.name || '').toLowerCase();
+            const nat = (p.nature || p.label || p.type || p.description || '').toLowerCase();
+            return cName && nat && (nat.includes(cName) || (cName.includes('assurance') && nat.includes('assurance')));
+          })
+        );
+      };
 
       const admissionPayments = validPayments.filter(p => !isCampaignPayment(p) && isAdmissionPayment(p));
       const miscPayments = validPayments.filter(p => !isCampaignPayment(p) && !isAdmissionPayment(p) && isMiscPayment(p));
       const tuitionPayments = validPayments.filter(p => !isCampaignPayment(p) && !isAdmissionPayment(p) && !isMiscPayment(p));
 
       // 8. Déductions & ajouts (strictement isolés par année académique)
-      const { data: schoolYearsList } = await supabase
-        .from('academic_years')
-        .select('*')
-        .eq('school_id', effectiveSchoolId);
-      const targetYearObjForScope = (schoolYearsList || []).find((y: any) => y.id === targetYearId) || null;
-      const targetYearScope = getAcademicYearScope(schoolYearsList || [], targetYearObjForScope);
       const totalDiscount = getStudentYearDiscount({
         student: studentRecord,
         enrollment: enrollmentRecord,
@@ -371,26 +441,42 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
       const tUSD = isEnrolledInTargetYear ? (plan ? Number(plan.tuition_fee_usd || 0) : 0) : 0;
       const tuitionBalance = computeFeeCategoryBalance(tHTG, tUSD, tuitionPayments, exchangeRate, isEnrolledInTargetYear ? totalDiscount : 0);
 
-      // Campagnes ad-hoc applicables
+      // Campagnes ad-hoc applicables (dédoublonnées et isolées sur la session cible)
+      const adHocByCampaignMap = new Map<string, any>();
+      for (const fee of (adHocFeesList || [])) {
+        const camp = Array.isArray(fee.campaign) ? fee.campaign[0] : fee.campaign;
+        const dedupKey = String(fee.campaign_id || camp?.id || fee.id);
+        if (!adHocByCampaignMap.has(dedupKey)) {
+          adHocByCampaignMap.set(dedupKey, { ...fee, campaign: camp });
+        }
+      }
+      const uniqueAdHocFees = Array.from(adHocByCampaignMap.values());
+
       let adHocTotalExpected = 0;
       let adHocPaid = 0;
       let adHocRemaining = 0;
 
-      (adHocFeesList || []).forEach((fee: any) => {
-        const feeYearId = fee.academic_year_id || fee.campaign?.academic_year_id;
-        if (!targetYearId || !feeYearId || feeYearId === targetYearId) {
+      uniqueAdHocFees.forEach((fee: any) => {
+        const feeYearId = fee.academic_year_id || fee.campaign?.academic_year_id || null;
+        const belongsToTargetYear = !targetYearId
+          ? true
+          : feeYearId
+            ? feeYearId === targetYearId
+            : targetYearScope.allowUntaggedLegacy;
+
+        if (belongsToTargetYear) {
           const cAmt = fee.custom_amount !== null && fee.custom_amount !== undefined
             ? Number(fee.custom_amount)
             : Number(fee.amount ?? fee.campaign?.amount ?? 0);
           const cCurr = String(fee.currency || fee.campaign?.currency || 'HTG').toUpperCase();
           const plannedHTG = cCurr === 'USD' ? 0 : cAmt;
           const plannedUSD = cCurr === 'USD' ? cAmt : 0;
-          const feeId = fee.id || fee.campaign?.id || fee.campaign_id;
+          const feeId = fee.campaign?.id || fee.campaign_id || fee.id;
           const feeName = (fee.name || fee.campaign?.name || '').toLowerCase();
 
           const campPayments = validPayments.filter(p => {
-            if (feeId && (p.ad_hoc_campaign_id === feeId || p.campaign_id === feeId)) return true;
-            if (p.campaign?.id && feeId && p.campaign.id === feeId) return true;
+            const pCamp = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+            if (feeId && (p.ad_hoc_campaign_id === feeId || p.campaign_id === feeId || pCamp?.id === feeId)) return true;
             const nat = (p.nature || p.label || p.type || p.description || '').toLowerCase();
             return feeName && nat && (nat.includes(feeName) || (feeName.includes('assurance') && nat.includes('assurance')));
           });
@@ -459,7 +545,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
       };
 
       // Anti-loop : n'émet de callback vers le parent que si le résultat a réellement varié
-      const currentKey = `${solvencyResult.totalExpected}_${solvencyResult.totalPaid}_${solvencyResult.remainingBalance}_${solvencyResult.solvencyStatus}`;
+      const currentKey = `${solvencyResult.academicYearLabel}_${solvencyResult.totalExpected}_${solvencyResult.totalPaid}_${solvencyResult.remainingBalance}_${solvencyResult.coveragePercentage}_${solvencyResult.paymentsCount}_${solvencyResult.solvencyStatus}`;
       if (prevResultKeyRef.current !== currentKey) {
         prevResultKeyRef.current = currentKey;
         setData(solvencyResult);
@@ -482,7 +568,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
     schoolId, 
     classId, 
     academicYearId, 
-    preloadedPayments?.length, 
+    paymentsSignature, 
     preloadedStudent?.id, 
     preloadedEnrollments?.length, 
     preloadedCampaigns?.length,
@@ -618,12 +704,12 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
             )}
           </div>
 
-          {/* Jauge d'acquittement financière synchronisée sur les montants réels */}
+          {/* Jauge d'acquittement financière synchronisée sur les montants réels de la session */}
           <div className="mt-3 space-y-1.5">
-            <div className="flex justify-between items-center text-[10.5px] font-bold text-slate-700">
-              <span>Taux d'acquittement : {data.coveragePercentage}%</span>
-              <span className="font-mono text-slate-600 font-semibold">
-                Reste dû : {data.remainingBalance.toLocaleString()} HTG
+            <div className="flex flex-wrap justify-between items-center gap-x-2 gap-y-0.5 text-[10.5px] font-bold text-slate-700">
+              <span className="whitespace-nowrap">Taux : {data.coveragePercentage}%</span>
+              <span className="font-mono text-slate-600 font-semibold whitespace-nowrap">
+                {data.totalPaid.toLocaleString()} / {data.netDue.toLocaleString()} HTG
               </span>
             </div>
             <div className="w-full h-2.5 bg-slate-200/80 rounded-full overflow-hidden">
@@ -648,7 +734,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
             </p>
             <p className="text-[9px] text-slate-400 truncate mt-0.5">
               {data.lastPaymentDate 
-                ? `Reçu le ${new Date(data.lastPaymentDate).toLocaleDateString('fr-FR')}` 
+                ? `Reçu le ${formatLocalDate(data.lastPaymentDate)}` 
                 : 'Aucun reçu certifié'}
             </p>
           </div>
@@ -661,7 +747,7 @@ export const StudentSolvencySummary: React.FC<StudentSolvencySummaryProps> = ({
               {isSolved ? 'Dossier Soldé' : isPartial ? 'Arriéré Actif' : 'Non Réglé'}
             </p>
             <p className="text-[9px] text-slate-400 truncate mt-0.5 font-medium">
-              {data.paymentsCount} reçu(s) certifié(s)
+              {data.paymentsCount} reçu(s) • {data.academicYearLabel}
             </p>
           </div>
         </div>

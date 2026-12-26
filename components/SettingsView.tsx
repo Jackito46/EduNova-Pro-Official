@@ -105,6 +105,7 @@ import { MonCashGatewaySettings } from './MonCashGatewaySettings';
 import { ApiCredentialsVault } from './ApiCredentialsVault';
 import { KobaraSettingsTab } from './KobaraSettingsTab';
 import { canAccessAllCampuses as checkCanAccessAllCampuses } from '../utils/campusScope';
+import { syncAllStudentsBaseClassForActiveYear } from '../utils/studentClassSync';
 
 type SettingsTab = 'school' | 'campuses' | 'academic' | 'finance' | 'payment_methods' | 'kobara' | 'gateways' | 'security' | 'diagnostic';
 
@@ -1597,6 +1598,13 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
         if (error) throw error;
       }
       
+      if (status === 'ACTIVE') {
+        void syncAllStudentsBaseClassForActiveYear({
+          schoolId: user.school_id,
+          academicYearId: yearId,
+        });
+      }
+
       await fetchData();
       toast.success("Statut de la session mis à jour");
       setConfirmState(null);

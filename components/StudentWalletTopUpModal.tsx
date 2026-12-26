@@ -6,7 +6,6 @@ import {
   AlertCircle,
   X,
   RefreshCw,
-  Share2,
   Copy,
   Check,
   Lock,
@@ -477,33 +476,7 @@ export const StudentWalletTopUpModal: React.FC<StudentWalletTopUpModalProps> = (
     }
   };
 
-  // Partage instantané du reçu sur WhatsApp
-  const handleShareWhatsApp = () => {
-    const studentFullName = `${student.first_name} ${student.last_name}`;
-    const ref = confirmedPayment?.transaction_reference || confirmedPayment?.reference || tranzakTransactionId || 'TRZ-MC';
-    const finalBal = completedBalance ?? projectedBalance;
-
-    const message = `*REÇU OFFICIEL DE RECHARGE PORTEFEUILLE* 👛📲
-------------------------------------
-*Établissement* : ${effectiveSchoolName}
-*Élève Bénéficiaire* : ${studentFullName} ${student.class_name ? `(${student.class_name})` : ''}
-*Matricule Unique* : ${student.reference_number || student.id.slice(0, 8)}
-*Montant Rechargé* : +${effectiveAmount.toLocaleString()} HTG
-*Nouveau Solde Portefeuille* : ${finalBal.toLocaleString()} HTG
-*Passerelle Officielle* : Tranzak (${operatorBrandName})
-*Réf. Transaction* : ${ref}
-*Date* : ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
-------------------------------------
-_Ce crédit est disponible immédiatement à la cantine, à l'économat et pour les activités scolaires de l'établissement._`;
-
-    const encodedMessage = encodeURIComponent(message);
-    const targetPhone = displayPhone.length >= 8 ? `509${displayPhone}` : '';
-    const whatsappUrl = targetPhone 
-      ? `https://wa.me/${targetPhone}?text=${encodedMessage}`
-      : `https://api.whatsapp.com/send?text=${encodedMessage}`;
-
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
-  };
+  // Partage WhatsApp désactivé volontairement après recharge
 
   const handleCopyRef = () => {
     const ref = confirmedPayment?.transaction_reference || confirmedPayment?.reference || tranzakTransactionId;
@@ -839,15 +812,6 @@ _Ce crédit est disponible immédiatement à la cantine, à l'économat et pour 
               </div>
 
               <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={handleShareWhatsApp}
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Share2 size={14} />
-                  <span>Partager sur WhatsApp</span>
-                </button>
-
                 {!smsSentSuccess && (
                   <button
                     type="button"

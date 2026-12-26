@@ -23,6 +23,7 @@ import { studentSchema } from '../utils/validation';
 import { normalizeIdentifier, displayIdentifier } from '../utils/authHelpers';
 import { formatStudentName, getDefiniteArticle } from '../utils/formatters';
 import { getAllowedClassesForReenrollment, getClassAgeRange, ACADEMIC_PATH, getNextClassLevel } from '../utils/academicPath';
+import { syncStudentBaseClassIfActiveYear } from '../utils/studentClassSync';
 import { computeCertifiedStudentArrears } from '../utils/studentDebtAudit';
 import { 
   getDocumentDefinitionsForSchoolType, 
@@ -1158,6 +1159,13 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           .update({ status: 'ACTIVE' })
           .eq('student_id', targetStudentId)
           .eq('academic_year_id', targetYearId);
+        await syncStudentBaseClassIfActiveYear({
+          studentId: targetStudentId,
+          schoolId: user.school_id,
+          academicYearId: targetYearId,
+          classId: formData.selectedClassId,
+          isActiveYear: Boolean(isTargetActive),
+        });
       }
 
       clearDraft();
@@ -1191,6 +1199,12 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         .update({ status: 'ACTIVE' })
         .eq('student_id', targetStudentId)
         .eq('academic_year_id', targetYearId);
+      await syncStudentBaseClassIfActiveYear({
+        studentId: targetStudentId,
+        schoolId: user.school_id,
+        academicYearId: targetYearId,
+        classId: formData.selectedClassId || null,
+      });
 
       setPaidReceiptInfo({
         amount: monCashPendingData.amount,

@@ -1,158 +1,124 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { MoveHorizontal, Check, Maximize2, Minimize2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface ResponsiveTableWrapperProps {
   children: React.ReactNode;
-  minWidth?: string; // e.g. "min-w-[700px]"
-  maxHeight?: string; // e.g. "max-h-[460px]"
+  minWidth?: string;
+  maxHeight?: string;
   defaultScrollHeight?: boolean;
   className?: string;
   hideVerticalToggle?: boolean;
   theme?: 'dark' | 'slate' | 'blue';
 }
 
+/**
+ * Conteneur de tableau à ascenseurs vertical et horizontal 100% automatiques.
+ * Les barres de défilement et flèches rapides n'apparaissent que lorsque le
+ * contenu dépasse réellement la taille de l'écran courant.
+ */
 export const ResponsiveTableWrapper: React.FC<ResponsiveTableWrapperProps> = ({
   children,
-  minWidth = "min-w-[650px]",
-  maxHeight = "max-h-[460px]",
+  minWidth = '',
+  maxHeight = 'max-h-[65vh]',
   defaultScrollHeight = false,
-  className = "",
-  hideVerticalToggle = false,
-  theme = 'slate'
+  className = ''
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [isScrollable, setIsScrollable] = useState(false);
+  const [hasHOverflow, setHasHOverflow] = useState(false);
+  const [hasVOverflow, setHasVOverflow] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
-  const [isScrollHeightMode, setIsScrollHeightMode] = useState(defaultScrollHeight);
 
   const checkScroll = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    const hasOverflow = el.scrollWidth > el.clientWidth + 6;
-    setIsScrollable(hasOverflow);
-    setCanScrollLeft(el.scrollLeft > 10);
-    setCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 10);
+    const hOverflow = el.scrollWidth > el.clientWidth + 4;
+    const vOverflow = el.scrollHeight > el.clientHeight + 4;
+    setHasHOverflow(hOverflow);
+    setHasVOverflow(vOverflow);
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 4);
   }, []);
 
   useEffect(() => {
     checkScroll();
     const handleResize = () => checkScroll();
     window.addEventListener('resize', handleResize);
-    
+
     const el = containerRef.current;
     let observer: ResizeObserver | null = null;
     if (el && typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(() => checkScroll());
       observer.observe(el);
+      if (el.firstElementChild) {
+        observer.observe(el.firstElementChild);
+      }
     }
 
     return () => {
       window.removeEventListener('resize', handleResize);
       if (observer) observer.disconnect();
     };
-  }, [checkScroll]);
+  }, [checkScroll, children]);
 
-  const scrollTable = (direction: 'left' | 'right') => {
+  const scrollHorizontal = (direction: 'left' | 'right') => {
     const el = containerRef.current;
     if (!el) return;
-    const delta = direction === 'left' ? -320 : 320;
-    el.scrollBy({ left: delta, behavior: 'smooth' });
+    const step = Math.max(220, Math.round(el.clientWidth * 0.65));
+    el.scrollBy({ left: direction === 'left' ? -step : step, behavior: 'smooth' });
   };
 
-  // Theming classes
-  const themeHeaderClass = theme === 'dark' 
-    ? 'bg-slate-900 text-slate-300 border-b border-slate-800'
-    : theme === 'blue'
-    ? 'bg-slate-900 text-slate-300 border-b border-slate-800'
-    : 'bg-slate-900 text-slate-300 border-b border-slate-800';
-
   return (
-    <div className={`overflow-hidden rounded-xl border border-slate-200 bg-white ${className}`}>
-      {/* BARRE D'ASCENSEUR & NAVIGATION ERGONOMIQUE (ADAPTATIVE POUR ÉCRANS 13"-14" POUCES AVEC SIDEBAR) */}
-      <div className={`px-3 sm:px-4 py-2 ${themeHeaderClass} flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 text-xs print:hidden select-none`}>
-        <div className="flex items-center justify-between sm:justify-start gap-2 flex-wrap">
-          {isScrollable ? (
-            <>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-500/20 text-indigo-300 font-bold text-[10.5px] sm:text-[11px] border border-indigo-500/30 whitespace-nowrap animate-in fade-in duration-200">
-                <MoveHorizontal size={13} className="text-indigo-400 shrink-0" />
-                <span>Ascenseur horizontal actif ↔</span>
-              </span>
-              <span className="text-slate-400 text-[10.5px] sm:hidden">
-                (Glissez pour naviguer)
-              </span>
-              <span className="text-slate-400 text-[11px] hidden sm:inline">
-                (Colonnes étendues : défilez avec l'ascenseur ou les flèches sans devoir réduire la barre latérale)
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 font-bold text-[10.5px] sm:text-[11px] border border-emerald-500/25 whitespace-nowrap animate-in fade-in duration-200">
-                <Check size={13} className="text-emerald-400 shrink-0" />
-                <span>Vue intégrale (Grand écran)</span>
-              </span>
-              <span className="text-slate-400 text-[10.5px] sm:text-[11px] hidden sm:inline">
-                (Toutes les colonnes sont directement visibles sans défilement horizontal)
-              </span>
-            </>
-          )}
+    <div className={`relative overflow-hidden rounded-xl border border-slate-200 bg-white ${className}`}>
+      {/* Contrôles discrets affichés uniquement si le contenu déborde horizontalement */}
+      {hasHOverflow && (
+        <div className="px-2.5 py-1 bg-slate-50/95 border-b border-slate-200/80 flex items-center justify-end gap-1 print:hidden select-none">
+          <button
+            type="button"
+            onClick={() => scrollHorizontal('left')}
+            disabled={!canScrollLeft}
+            className="p-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            title="Défiler à gauche"
+            aria-label="Défiler le tableau à gauche"
+          >
+            <ChevronLeft size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollHorizontal('right')}
+            disabled={!canScrollRight}
+            className="p-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            title="Défiler à droite"
+            aria-label="Défiler le tableau à droite"
+          >
+            <ChevronRight size={14} />
+          </button>
         </div>
+      )}
 
-        <div className="flex items-center justify-between sm:justify-end gap-2">
-          {/* Bascule mode hauteur déroulante avec ascenseur vertical */}
-          {!hideVerticalToggle && (
-            <button
-              type="button"
-              onClick={() => setIsScrollHeightMode(!isScrollHeightMode)}
-              className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[10.5px] sm:text-[11px] transition-all cursor-pointer border flex-1 sm:flex-none whitespace-nowrap ${
-                isScrollHeightMode
-                  ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
-                  : 'bg-white/10 hover:bg-white/20 text-slate-200 border-white/10'
-              }`}
-              title={isScrollHeightMode ? "Revenir à la hauteur normale" : "Activer la vue déroulante avec ascenseur vertical"}
-            >
-              {isScrollHeightMode ? <Minimize2 size={12} className="shrink-0" /> : <Maximize2 size={12} className="shrink-0" />}
-              <span>{isScrollHeightMode ? 'Ascenseur vertical actif' : 'Mode Déroulant'}</span>
-            </button>
-          )}
-
-          {/* Boutons de défilement horizontal rapide ◄ ► (affichés UNIQUEMENT si l'écran a besoin de défiler) */}
-          {isScrollable && (
-            <div className="flex items-center gap-0.5 sm:gap-1 bg-white/10 p-0.5 rounded-lg border border-white/10 shrink-0 animate-in fade-in duration-200">
-              <button
-                type="button"
-                onClick={() => scrollTable('left')}
-                disabled={!canScrollLeft}
-                className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                title="Défiler le tableau vers la gauche"
-              >
-                <ChevronLeft size={14} />
-              </button>
-              <span className="text-[10px] font-mono px-0.5 sm:px-1 text-slate-400 font-bold select-none">◄ ►</span>
-              <button
-                type="button"
-                onClick={() => scrollTable('right')}
-                disabled={!canScrollRight}
-                className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                title="Défiler le tableau vers la droite"
-              >
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Conteneur avec ascenseur fluide et défilement horizontal/vertical */}
+      {/* Défilement horizontal & vertical adaptatif automatique */}
       <div
         ref={containerRef}
         onScroll={checkScroll}
-        className={`overflow-x-auto custom-scrollbar ${isScrollHeightMode ? `${maxHeight} overflow-y-auto` : ''}`}
+        className={`w-full overflow-x-auto overflow-y-auto overscroll-contain custom-scrollbar ${
+          defaultScrollHeight ? maxHeight : 'max-h-[70vh]'
+        }`}
       >
-        <div className={minWidth}>
+        <div className={minWidth ? `${minWidth} w-full` : 'w-full'}>
           {children}
         </div>
       </div>
+
+      {/* Dégradés subtils sur les bords en cas de défilement horizontal ou vertical */}
+      {hasHOverflow && canScrollRight && (
+        <div className="pointer-events-none absolute top-8 bottom-0 right-0 w-6 bg-gradient-to-l from-white/90 to-transparent print:hidden" />
+      )}
+      {hasHOverflow && canScrollLeft && (
+        <div className="pointer-events-none absolute top-8 bottom-0 left-0 w-6 bg-gradient-to-r from-white/90 to-transparent print:hidden" />
+      )}
+      {hasVOverflow && (
+        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-3 bg-gradient-to-t from-slate-100/60 to-transparent print:hidden" />
+      )}
     </div>
   );
 };

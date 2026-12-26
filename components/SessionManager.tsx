@@ -37,6 +37,7 @@ import { UserProfile, SchoolType } from '../types';
 import { toast } from 'sonner';
 import { useSchool } from '../contexts/SchoolContext';
 import { invalidateSchoolAcademicCaches, markAcademicYearActivated } from '../utils/academicYearScope';
+import { syncAllStudentsBaseClassForActiveYear } from '../utils/studentClassSync';
 import Modal from './Modal';
 import { DatePickerPill } from './DatePickerPill';
 import { StaffReconductionModal } from './StaffReconductionModal';
@@ -317,6 +318,22 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
 
     setActionLoading('status_' + yearId);
     try {
+      let autoClosedCampaignsCount = 0;
+      const closeOpenCampaignsForYears = async (yearIds: string[]) => {
+        const cleanIds = Array.from(new Set(yearIds.filter(Boolean)));
+        if (cleanIds.length === 0) return;
+        const { data: closedRows } = await supabase
+          .from('ad_hoc_campaigns')
+          .update({ status: 'COMPLETED' })
+          .eq('school_id', user.school_id)
+          .in('academic_year_id', cleanIds)
+          .eq('status', 'PROGRESS')
+          .select('id');
+        if (Array.isArray(closedRows)) {
+          autoClosedCampaignsCount += closedRows.length;
+        }
+      };
+
       if (status === 'ACTIVE') {
         if (isHigherEd) {
           const { error } = await supabase
@@ -326,11 +343,22 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
             .eq('school_id', user.school_id);
           if (error) throw error;
         } else {
+          const { data: prevActiveRows } = await supabase
+            .from('academic_years')
+            .select('id')
+            .eq('school_id', user.school_id)
+            .or('status.eq.ACTIVE,is_active.eq.true')
+            .neq('id', yearId);
+
           await supabase
             .from('academic_years')
             .update({ status: 'PAST', is_active: false })
             .eq('school_id', user.school_id)
             .or('status.eq.ACTIVE,is_active.eq.true');
+
+          if (prevActiveRows && prevActiveRows.length > 0) {
+            await closeOpenCampaignsForYears(prevActiveRows.map((r: any) => r.id));
+          }
 
           const { error: activateError } = await supabase
             .from('academic_years')
@@ -354,12 +382,20 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
           .eq('id', yearId)
           .eq('school_id', user.school_id);
         if (error) throw error;
+
+        if (status === 'PAST') {
+          await closeOpenCampaignsForYears([yearId]);
+        }
       }
 
       invalidateSchoolAcademicCaches(user.school_id);
       if (status === 'ACTIVE') {
         markAcademicYearActivated(user.school_id, yearId);
         setSelectedAcademicYearId(yearId);
+        void syncAllStudentsBaseClassForActiveYear({
+          schoolId: user.school_id,
+          academicYearId: yearId,
+        });
         try {
           const { data: schoolRow } = await supabase
             .from('schools')
@@ -395,7 +431,11 @@ export default function SessionManager({ user, schoolData, years, onRefresh }: S
           activeYearId: status === 'ACTIVE' ? yearId : undefined
         }
       }));
-      toast.success("Statut de la session mis à jour avec succès");
+      toast.success(
+        autoClosedCampaignsCount > 0
+          ? `Session mise à jour (${autoClosedCampaignsCount} campagne(s) en cours clôturée(s) automatiquement ; les soldes impayés restent exigibles).`
+          : "Statut de la session mis à jour avec succès"
+      );
       setConfirmState(null);
     } catch (err: any) {
       console.error("Error updating status:", err);

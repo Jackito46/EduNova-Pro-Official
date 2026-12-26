@@ -29,6 +29,119 @@ import {
 import { loadEncryptedRefCache, saveEncryptedRefCache } from '../services/offlineEncryptedStore';
 import { isTransientNetworkError } from '../services/offlineSyncEngine';
 import { prefetchRouteChunk } from '../utils/routePrefetch';
+import { computeFeeCategoryBalance } from '../utils/financeCalculations';
+import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { getAcademicYearScope, getStudentYearDiscount, sortAcademicYearsChronologically } from '../utils/academicYearScope';
+
+interface StudentSolvencyInfo {
+  computed: boolean;
+  status: 'UP_TO_DATE' | 'DUE' | 'PENDING_PLAN' | 'UNKNOWN';
+  totalDue: number;
+  totalPaid: number;
+  remainingBalance: number;
+  hasOrphanCampaign: boolean;
+  targetYearId: string | null;
+}
+
+const isEnrollmentCancelled = (e: any): boolean => {
+  const st = String(e?.status || '').toUpperCase();
+  return st === 'ANNULE' || st === 'ANNULÉ' || st === 'CANCELLED';
+};
+
+const isAdmissionPaymentRow = (p: any): boolean => {
+  const s = `${p.fee_type || ''} ${p.nature || ''} ${p.type || ''} ${p.description || ''}`.toLowerCase();
+  return (
+    s.includes('inscri') ||
+    s.includes('admiss') ||
+    s.includes('reinscri') ||
+    s.includes('réinscri') ||
+    s.includes('entree') ||
+    s.includes('entrée')
+  );
+};
+
+const isMiscPaymentRow = (p: any): boolean => {
+  const s = `${p.fee_type || ''} ${p.nature || ''} ${p.type || ''} ${p.description || ''}`.toLowerCase();
+  return s.includes('divers') || s.includes('misc');
+};
+
+const isSupplyPaymentRow = (p: any): boolean => {
+  const ft = String(p.fee_type || '').toUpperCase();
+  return ft === 'FOURNITURE' || ft === 'SUPPLIES';
+};
+
+const isPaymentInYearWindow = (p: any, startStr?: string | null, endStr?: string | null): boolean => {
+  if (!startStr && !endStr) return true;
+  const rawDate = p.created_at || p.payment_date || p.date || p.created_date;
+  if (!rawDate) return true;
+  let pDate = '';
+  try {
+    const d = rawDate instanceof Date ? rawDate : new Date(rawDate);
+    if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      pDate = `${y}-${m}-${day}`;
+    }
+  } catch {
+    pDate = typeof rawDate === 'string' ? rawDate.substring(0, 10) : '';
+  }
+  if (!pDate) return true;
+  if (startStr && pDate < startStr) return false;
+  if (endStr && pDate > endStr) return false;
+  return true;
+};
+
+const isCampaignPaymentRow = (p: any, campaignsForYear: any[]): boolean => {
+  const ft = String(p.fee_type || '').toUpperCase();
+  const typeUpper = String(p.type || '').toUpperCase();
+  const text = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
+  if (ft === 'CREDIT_PORTEFEUILLE' || typeUpper === 'CREDIT_PORTEFEUILLE' || text.includes('portefeuille')) return false;
+  const campRel = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+  if (p.ad_hoc_campaign_id || p.campaign_id || campRel?.id) return true;
+  if (ft === 'AD_HOC' || ft === 'CAMPAGNE' || ft === 'CAMPAIGN') return true;
+  if (text.includes('campagne') || text.includes('adhoc') || text.includes('ad-hoc')) return true;
+  return (campaignsForYear || []).some((fee: any) => {
+    const camp = Array.isArray(fee.campaign) ? fee.campaign[0] : fee.campaign;
+    const cName = String(fee.name || camp?.name || '').trim().toLowerCase();
+    const cType = String(camp?.type || '').trim().toLowerCase();
+    if (!cName) return false;
+    return (
+      text.includes(cName) ||
+      (cName.includes('assurance') && text.includes('assurance')) ||
+      (cType && cType !== 'autre' && text.includes(cType))
+    );
+  });
+};
+
+const getPaymentHTGValue = (p: any, fallbackRate: number): number => {
+  const htgEq = Number(p.amount_htg_equivalent || 0);
+  if (htgEq > 0) return htgEq;
+  const raw = Number(p.rawAmount ?? p.amount ?? 0);
+  if (String(p.currency || 'HTG').toUpperCase() === 'USD') {
+    if (raw > 2000) return raw;
+    const pRate = Number(p.exchange_rate_applied || 0) || fallbackRate;
+    return Math.round(raw * pRate);
+  }
+  return raw;
+};
+
+const isAdminPendingOrInactiveStatus = (status?: string | null, enrollmentStatus?: string | null): boolean => {
+  const s = String(status || '').trim();
+  const su = s.toUpperCase();
+  const esu = String(enrollmentStatus || '').trim().toUpperCase();
+  return (
+    su === 'PENDING_VALIDATION' ||
+    su === 'EN_ATTENTE' ||
+    s === 'En attente' ||
+    esu === 'PENDING_VALIDATION' ||
+    esu === 'WAITING_PAYMENT' ||
+    s === 'Rejeté' ||
+    su === 'REJETE' ||
+    s === 'Inactif' ||
+    su === 'INACTIF'
+  );
+};
 
 const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
@@ -65,7 +178,7 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [closeReason, setCloseReason] = useState('');
 
   // Document state and filters
-  const [docFilter, setDocFilter] = useState<'ALL' | 'COMPLETE' | 'INCOMPLETE' | 'REJECTED'>('ALL');
+  const [docFilter, setDocFilter] = useState<'ALL' | 'COMPLETE' | 'INCOMPLETE' | 'REJECTED' | 'DEBT'>('ALL');
   const [docModalStudent, setDocModalStudent] = useState<any | null>(null);
   const [showDocModal, setShowDocModal] = useState(false);
 
@@ -116,28 +229,64 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
     rawStudents: any[],
     rawEnrollments: any[],
     overrideYearId?: string,
-    overrideYears?: any[]
+    overrideYears?: any[],
+    overrideClasses?: any[],
+    financeData?: {
+      feePlans: any[];
+      payments: any[];
+      adHocFees: any[];
+      exchangeRate: number;
+    } | null
   ) => {
     const activeYearId = overrideYearId ?? selectedYearId;
     const yearsList = overrideYears ?? academicYears;
+    const classesList = overrideClasses ?? classes;
     const isYearFiltered = Boolean(activeYearId && activeYearId !== 'all');
+
+    const classesById = new Map<string, any>();
+    (classesList || []).forEach((c: any) => {
+      if (c?.id) classesById.set(c.id, c);
+    });
+
+    const yearsById = new Map<string, any>();
+    (yearsList || []).forEach((y: any) => {
+      if (y?.id) yearsById.set(y.id, y);
+    });
+
+    const sortedYears = sortAcademicYearsChronologically(yearsList || []);
+    const activeDefaultYear =
+      sortedYears.find((y: any) => y.status === 'ACTIVE' || y.is_active) ||
+      sortedYears[sortedYears.length - 1] ||
+      null;
 
     let filteredStudents = rawStudents || [];
     if (currentCampusId) {
       filteredStudents = filteredStudents.filter((s: any) => !s.campus_id || s.campus_id === currentCampusId);
     }
 
-    const enrollmentMap = new Map<string, string[]>();
-    const statusMap = new Map<string, string>();
+    // Dédoublonner les inscriptions actives par (student_id, academic_year_id) en conservant la plus récente
+    const enrollmentsByStudent = new Map<string, Map<string, any>>();
     const yearEnrolledIds = new Set<string>();
 
     (rawEnrollments || []).forEach((e: any) => {
-      const list = enrollmentMap.get(e.student_id) || [];
-      list.push(e.academic_year_id);
-      enrollmentMap.set(e.student_id, list);
+      if (!e?.student_id || !e?.academic_year_id || isEnrollmentCancelled(e)) return;
+      let studentYearMap = enrollmentsByStudent.get(e.student_id);
+      if (!studentYearMap) {
+        studentYearMap = new Map<string, any>();
+        enrollmentsByStudent.set(e.student_id, studentYearMap);
+      }
+      const existing = studentYearMap.get(e.academic_year_id);
+      if (!existing) {
+        studentYearMap.set(e.academic_year_id, e);
+      } else {
+        const prevTs = new Date(existing.created_at || 0).getTime();
+        const currTs = new Date(e.created_at || 0).getTime();
+        if (currTs >= prevTs) {
+          studentYearMap.set(e.academic_year_id, e);
+        }
+      }
       if (isYearFiltered && e.academic_year_id === activeYearId) {
-        statusMap.set(e.student_id, e.status);
-        if (e.student_id) yearEnrolledIds.add(e.student_id);
+        yearEnrolledIds.add(e.student_id);
       }
     });
 
@@ -145,14 +294,70 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
       filteredStudents = filteredStudents.filter((s: any) => yearEnrolledIds.has(s.id));
     }
 
-    const currentSelectedYear = yearsList.find((y) => y.id === activeYearId);
+    // Indexer les données financières par élève pour un calcul O(N) instantané
+    const paymentsByStudent = new Map<string, any[]>();
+    const adHocByStudent = new Map<string, any[]>();
+    const feePlans = financeData?.feePlans || [];
+    const currentExchangeRate =
+      financeData?.exchangeRate && financeData.exchangeRate > 1 ? financeData.exchangeRate : 132.5;
+
+    if (financeData) {
+      (financeData.payments || []).forEach((p: any) => {
+        if (!p?.student_id) return;
+        const list = paymentsByStudent.get(p.student_id) || [];
+        list.push(p);
+        paymentsByStudent.set(p.student_id, list);
+      });
+      (financeData.adHocFees || []).forEach((f: any) => {
+        if (!f?.student_id) return;
+        const list = adHocByStudent.get(f.student_id) || [];
+        list.push(f);
+        adHocByStudent.set(f.student_id, list);
+      });
+    }
+
+    const currentSelectedYear = yearsById.get(activeYearId);
     const isFutureSession = currentSelectedYear?.status === 'FUTURE';
 
     const enrichedStudents = filteredStudents.map((s) => {
-      const history = enrollmentMap.get(s.id) || [];
+      const studentYearMap = enrollmentsByStudent.get(s.id) || new Map<string, any>();
+      const studentEnrollmentsList = Array.from(studentYearMap.values()).sort((a, b) => {
+        const yA = yearsById.get(a.academic_year_id);
+        const yB = yearsById.get(b.academic_year_id);
+        const mA = String(yA?.label || '').match(/(\d{4})/);
+        const mB = String(yB?.label || '').match(/(\d{4})/);
+        const nA = mA ? parseInt(mA[1], 10) : 0;
+        const nB = mB ? parseInt(mB[1], 10) : 0;
+        if (nA !== nB && nA > 0 && nB > 0) return nA - nB;
+        return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+      });
+
+      const targetEnrollment = isYearFiltered
+        ? studentYearMap.get(activeYearId) || null
+        : (activeDefaultYear ? studentYearMap.get(activeDefaultYear.id) : null) ||
+          studentEnrollmentsList[studentEnrollmentsList.length - 1] ||
+          null;
+
+      const targetYearId = targetEnrollment?.academic_year_id || (isYearFiltered ? activeYearId : activeDefaultYear?.id || null);
+
+      const historyCount = studentYearMap.size;
       const isReturning = isYearFiltered
-        ? history.length > 1 && history.includes(activeYearId)
-        : history.length > 1;
+        ? historyCount > 1 && studentYearMap.has(activeYearId)
+        : historyCount > 1;
+
+      // Résolution prioritaire de la classe depuis l'inscription de la session active/sélectionnée
+      const rawEnrClass = targetEnrollment
+        ? (Array.isArray(targetEnrollment.class) ? targetEnrollment.class[0] : targetEnrollment.class)
+        : null;
+      const enrollmentClass =
+        rawEnrClass ||
+        (targetEnrollment?.class_id ? classesById.get(targetEnrollment.class_id) || null : null);
+      const baseClass = Array.isArray(s.class) ? s.class[0] : s.class;
+      const effectiveClass = enrollmentClass || baseClass || null;
+      const effectiveClassId = enrollmentClass?.id || targetEnrollment?.class_id || s.class_id || null;
+      const classMismatch = Boolean(
+        enrollmentClass?.id && baseClass?.id && enrollmentClass.id !== baseClass.id
+      );
 
       let age = null;
       let ageStatus = 'NORMAL';
@@ -164,12 +369,12 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (m < 0 || (m === 0 && refDate.getDate() < birthDate.getDate())) {
           age--;
         }
-        if (s.class) {
-          ageStatus = getStudentAgeStatus(age, s.class.name, s.class.level);
+        if (effectiveClass) {
+          ageStatus = getStudentAgeStatus(age, effectiveClass.name, effectiveClass.level);
         }
       }
 
-      const targetStatus = statusMap.get(s.id) || s.status || 'ACTIVE';
+      const targetStatus = targetEnrollment?.status || s.status || 'ACTIVE';
       const normalizedDocs = normalizeStudentDocuments(
         s.submitted_documents,
         school?.school_type,
@@ -186,20 +391,167 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
         displayEnrollmentType = isReturning ? 'Réinscrit (Pré-ins)' : 'Pré-inscrit';
       }
 
+      // Calcul temps réel de la solvabilité financière sur la session cible
+      let solvency: StudentSolvencyInfo = {
+        computed: false,
+        status: 'UNKNOWN',
+        totalDue: 0,
+        totalPaid: 0,
+        remainingBalance: 0,
+        hasOrphanCampaign: false,
+        targetYearId,
+      };
+
+      if (financeData && targetYearId) {
+        const targetYearObj = yearsById.get(targetYearId) || null;
+        const plan =
+          feePlans.find((p: any) => p.class_id === effectiveClassId && p.academic_year_id === targetYearId) ||
+          feePlans.find((p: any) => p.class_id === effectiveClassId && !p.academic_year_id) ||
+          null;
+
+        const chronoIdx = studentEnrollmentsList.findIndex((e) => e.academic_year_id === targetYearId);
+        const isReenrollForYear = chronoIdx > 0;
+
+        const yearStart = targetYearObj?.start_date ? String(targetYearObj.start_date).substring(0, 10) : null;
+        const yearEnd = targetYearObj?.end_date ? String(targetYearObj.end_date).substring(0, 10) : null;
+
+        const validStudentPayments = (paymentsByStudent.get(s.id) || []).filter((p: any) => {
+          if (!isPaymentCompleted(p)) return false;
+          if (isWalletDeposit(p)) return false;
+          if (isSupplyPaymentRow(p)) return false;
+          const pCamp = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+          const effectivePayYearId = pCamp?.academic_year_id || p.academic_year_id || null;
+          if (effectivePayYearId) return effectivePayYearId === targetYearId;
+          return isPaymentInYearWindow(p, yearStart, yearEnd);
+        });
+
+        // Campagnes dédoublonnées pour cette session
+        const activeCampaignMap = new Map<string, any>();
+        (adHocByStudent.get(s.id) || []).forEach((fee: any) => {
+          const camp = Array.isArray(fee.campaign) ? fee.campaign[0] : fee.campaign;
+          if (!camp || (camp.academic_year_id && camp.academic_year_id !== targetYearId)) return;
+          const cid = String(camp.id || fee.campaign_id || fee.id);
+          if (!activeCampaignMap.has(cid)) {
+            activeCampaignMap.set(cid, {
+              ...camp,
+              custom_amount: fee.custom_amount,
+              fee_id: fee.id,
+            });
+          }
+        });
+        const activeCampaigns = Array.from(activeCampaignMap.values());
+
+        const campaignPayments = validStudentPayments.filter((p) => isCampaignPaymentRow(p, activeCampaigns));
+        const admissionPayments = validStudentPayments.filter((p) => !isCampaignPaymentRow(p, activeCampaigns) && isAdmissionPaymentRow(p));
+        const miscPayments = validStudentPayments.filter((p) => !isCampaignPaymentRow(p, activeCampaigns) && !isAdmissionPaymentRow(p) && isMiscPaymentRow(p));
+        const tuitionPayments = validStudentPayments.filter((p) => !isCampaignPaymentRow(p, activeCampaigns) && !isAdmissionPaymentRow(p) && !isMiscPaymentRow(p));
+
+        const inscriptionHTG = plan ? (isReenrollForYear ? Number(plan.reenrollment_fee || 0) : Number(plan.inscription_fee || 0)) : 0;
+        const inscriptionUSD = plan ? (isReenrollForYear ? Number(plan.reenrollment_fee_usd || 0) : Number(plan.inscription_fee_usd || 0)) : 0;
+        const miscHTG = plan && plan.is_misc_mandatory ? Number(plan.misc_fee_htg || 0) : 0;
+        const miscUSD = plan && plan.is_misc_mandatory ? Number(plan.misc_fee_usd || 0) : 0;
+
+        const yearScope = getAcademicYearScope(yearsList || [], targetYearObj);
+        const totalDiscount = getStudentYearDiscount({
+          student: s,
+          enrollment: targetEnrollment,
+          yearScope,
+          targetYearId,
+          schoolGlobalSettings: school?.global_settings,
+        }).amount;
+
+        const baseTuitionHTG = plan
+          ? Number((s.is_foreign && plan.foreign_tuition_fee ? plan.foreign_tuition_fee : plan.tuition_fee) || 0)
+          : 0;
+        const tuitionAddition = Number(targetEnrollment?.tuition_addition || 0);
+        const tuitionHTG = baseTuitionHTG + tuitionAddition;
+        const tuitionUSD = plan ? Number(plan.tuition_fee_usd || 0) : 0;
+
+        const admBal = computeFeeCategoryBalance(inscriptionHTG, inscriptionUSD, admissionPayments, currentExchangeRate);
+        const miscBal = computeFeeCategoryBalance(miscHTG, miscUSD, miscPayments, currentExchangeRate);
+        const tuitionBal = computeFeeCategoryBalance(tuitionHTG, tuitionUSD, tuitionPayments, currentExchangeRate, totalDiscount);
+
+        let campDueHTG = 0;
+        let campPaidHTG = 0;
+        let campRemainingHTG = 0;
+        const matchedCampPayIds = new Set<string>();
+
+        activeCampaigns.forEach((camp: any) => {
+          const cAmt = camp.custom_amount !== null && camp.custom_amount !== undefined
+            ? Number(camp.custom_amount)
+            : Number(camp.amount || 0);
+          const cCurr = String(camp.currency || 'HTG').toUpperCase();
+          const pHTG = cCurr === 'USD' ? 0 : cAmt;
+          const pUSD = cCurr === 'USD' ? cAmt : 0;
+          const cName = String(camp.name || '').trim().toLowerCase();
+          const cPayments = campaignPayments.filter((p: any) => {
+            const pCamp = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+            if (camp.id && (p.ad_hoc_campaign_id === camp.id || p.campaign_id === camp.id || pCamp?.id === camp.id)) return true;
+            const text = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
+            return Boolean(cName && (text.includes(cName) || (cName.includes('assurance') && text.includes('assurance'))));
+          });
+          cPayments.forEach((p: any) => {
+            if (p.id) matchedCampPayIds.add(String(p.id));
+          });
+          const cBal = computeFeeCategoryBalance(pHTG, pUSD, cPayments, currentExchangeRate);
+          campDueHTG += cBal.effectiveDueHTG;
+          campPaidHTG += cBal.paidHTGEquiv;
+          campRemainingHTG += cBal.remainingHTGEquiv;
+        });
+
+        const orphanCampPayments = campaignPayments.filter((p: any) => !p.id || !matchedCampPayIds.has(String(p.id)));
+        const orphanCampPaid = orphanCampPayments.reduce((sum: number, p: any) => sum + getPaymentHTGValue(p, currentExchangeRate), 0);
+        const hasOrphanCampaign = orphanCampPayments.length > 0 && orphanCampPaid > 0;
+        if (hasOrphanCampaign) {
+          campPaidHTG += orphanCampPaid;
+          campDueHTG += orphanCampPaid;
+        }
+
+        const totalDue = Math.round(
+          admBal.effectiveDueHTG + miscBal.effectiveDueHTG + tuitionBal.effectiveDueHTG + campDueHTG
+        );
+        const totalPaid = Math.round(
+          admBal.paidHTGEquiv + miscBal.paidHTGEquiv + tuitionBal.paidHTGEquiv + campPaidHTG
+        );
+        const rawCatRemaining =
+          admBal.remainingHTGEquiv + miscBal.remainingHTGEquiv + tuitionBal.remainingHTGEquiv + campRemainingHTG;
+        const netDiff = totalDue - totalPaid;
+        const remainingBalance =
+          netDiff <= 50 || rawCatRemaining <= 50
+            ? 0
+            : Math.min(Math.round(rawCatRemaining), Math.max(0, Math.round(netDiff)));
+
+        const hasPlanOrObligation = Boolean(plan) || totalDue > 0 || totalPaid > 0;
+        solvency = {
+          computed: true,
+          status: !hasPlanOrObligation ? 'PENDING_PLAN' : remainingBalance > 0 ? 'DUE' : 'UP_TO_DATE',
+          totalDue,
+          totalPaid,
+          remainingBalance,
+          hasOrphanCampaign,
+          targetYearId,
+        };
+      }
+
       return {
         ...s,
+        class_id: effectiveClassId,
+        class: effectiveClass,
+        baseClass,
+        classMismatch,
         age,
         ageStatus,
         enrollmentType: displayEnrollmentType,
         enrollmentStatus: targetStatus,
         normalizedDocs,
         completeness,
+        solvency,
       };
     });
 
     setStudents(enrichedStudents);
     return enrichedStudents.length;
-  }, [selectedYearId, academicYears, currentCampusId, school?.school_type, school?.global_settings]);
+  }, [selectedYearId, academicYears, classes, currentCampusId, school?.school_type, school?.global_settings]);
 
   const hydrateFromEncryptedCache = useCallback(async (forceOfflineFlag = false) => {
     if (!user?.school_id) return false;
@@ -222,7 +574,9 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
         cachedStudents?.data || [],
         cachedEnrollments?.data || [],
         selectedYearId !== 'all' ? selectedYearId : targetYearId,
-        activeYears
+        activeYears,
+        cachedClasses?.data || [],
+        null
       );
       hasHydratedCacheRef.current = true;
       setIsOfflineData(true);
@@ -370,9 +724,63 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (studentsData && studentsData.length > 0) {
         const enrollQuery = supabase
           .from('enrollments')
-          .select('student_id, academic_year_id, status, class_id')
+          .select('*, class:classes(id, name, level)')
           .or(`school_id.eq.${schoolId},school_id.is.null`);
-        const { data: allEnrollments } = await withQueryTimeout(enrollQuery, 6500);
+
+        const [enrollRes, plansRes, paymentsRes, adHocRes, rateRes] = await Promise.all([
+          withQueryTimeout(enrollQuery, 6500),
+          withQueryTimeout(supabase.from('fee_plans').select('*').eq('school_id', schoolId), 6500),
+          withQueryTimeout(
+            supabase.from('payments').select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)').eq('school_id', schoolId),
+            7500
+          ),
+          withQueryTimeout(
+            supabase.from('student_ad_hoc_fees').select('*, campaign:ad_hoc_campaigns!campaign_id(*)').eq('school_id', schoolId),
+            6500
+          ),
+          withQueryTimeout(
+            supabase.from('exchange_rates').select('rate_usd_to_htg').eq('school_id', schoolId).order('effective_date', { ascending: false }).limit(1),
+            6000
+          ),
+        ]);
+
+        let allEnrollments = enrollRes.data;
+        if (enrollRes.error) {
+          const { data: fbEnroll } = await withQueryTimeout(
+            supabase.from('enrollments').select('*').or(`school_id.eq.${schoolId},school_id.is.null`),
+            6500
+          );
+          allEnrollments = fbEnroll || [];
+        }
+
+        let allPayments = paymentsRes.data;
+        if (paymentsRes.error) {
+          const { data: fbPay } = await withQueryTimeout(
+            supabase.from('payments').select('*').eq('school_id', schoolId),
+            7000
+          );
+          allPayments = fbPay || null;
+        }
+
+        let allAdHocFees = adHocRes.data;
+        if (adHocRes.error) {
+          const { data: fbAdHoc } = await withQueryTimeout(
+            supabase.from('student_ad_hoc_fees').select('*').eq('school_id', schoolId),
+            6500
+          );
+          allAdHocFees = fbAdHoc || [];
+        }
+
+        const exchangeRate = Number(rateRes.data?.[0]?.rate_usd_to_htg || 132.5);
+        const financeData =
+          !plansRes.error && allPayments !== null
+            ? {
+                feePlans: plansRes.data || [],
+                payments: allPayments || [],
+                adHocFees: allAdHocFees || [],
+                exchangeRate: Number.isFinite(exchangeRate) && exchangeRate > 1 ? exchangeRate : 132.5,
+              }
+            : null;
 
         if (!isYearFiltered && !currentCampusId) {
           void saveEncryptedRefCache(`ref_${schoolId}_students`, studentsData, user.id, schoolId);
@@ -381,7 +789,7 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
           void saveEncryptedRefCache(`ref_${schoolId}_enrollments`, allEnrollments, user.id, schoolId);
         }
 
-        enrichAndSetStudents(studentsData, allEnrollments || []);
+        enrichAndSetStudents(studentsData, allEnrollments || [], undefined, undefined, undefined, financeData);
         setIsOfflineData(false);
       } else {
         setStudents([]);
@@ -530,6 +938,8 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
         matchesDoc = !s.completeness?.isComplete && !s.completeness?.hasRejection;
       } else if (docFilter === 'REJECTED') {
         matchesDoc = !!s.completeness?.hasRejection;
+      } else if (docFilter === 'DEBT') {
+        matchesDoc = Boolean(s.solvency?.computed && s.solvency?.remainingBalance > 0 && !isAdminPendingOrInactiveStatus(s.status, s.enrollmentStatus));
       }
 
       return matchesSearch && matchesCycle && matchesClass && matchesDoc;
@@ -554,7 +964,8 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
     const completeDocs = students.filter(s => s.completeness?.isComplete).length;
     const incompleteDocs = students.filter(s => !s.completeness?.isComplete && !s.completeness?.hasRejection).length;
     const rejectedDocs = students.filter(s => s.completeness?.hasRejection).length;
-    return { total, boys, girls, completeDocs, incompleteDocs, rejectedDocs };
+    const debtors = students.filter(s => s.solvency?.computed && s.solvency?.remainingBalance > 0 && !isAdminPendingOrInactiveStatus(s.status, s.enrollmentStatus)).length;
+    return { total, boys, girls, completeDocs, incompleteDocs, rejectedDocs, debtors };
   }, [students]);
 
   const currentStudents = useMemo(() => {
@@ -650,6 +1061,19 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                   title="Filtrer les dossiers ayant des pièces rejetées"
                 >
                   <XCircle size={13} /> {stats.rejectedDocs} Rejetée(s)
+                </button>
+              )}
+
+              {stats.debtors > 0 && (
+                <button 
+                  type="button"
+                  onClick={() => { setDocFilter(docFilter === 'DEBT' ? 'ALL' : 'DEBT'); setCurrentPage(1); }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    docFilter === 'DEBT' ? 'bg-amber-600 text-white shadow-xs' : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200/80'
+                  }`}
+                  title="Filtrer les dossiers avec solde financier restant dû sur la session active"
+                >
+                  <AlertCircle size={13} /> {stats.debtors} Solde dû
                 </button>
               )}
             </div>
@@ -895,6 +1319,8 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                           ? `Aucun ${terminology.student.toLowerCase()} avec pièces manquantes trouvé`
                           : docFilter === 'REJECTED'
                           ? `Aucun dossier avec pièces rejetées trouvé`
+                          : docFilter === 'DEBT'
+                          ? `Aucun ${terminology.student.toLowerCase()} avec solde dû pour cette session`
                           : academicYears.find(y => y.id === selectedYearId)?.status === 'FUTURE'
                           ? `Aucun ${terminology.student.toLowerCase()} pré-inscrit pour cette session en préparation.`
                           : `Aucun ${terminology.student.toLowerCase()} inscrit pour la session sélectionnée.`}
@@ -1014,8 +1440,16 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </td>
                   <td className="px-6 py-4">
                     <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-xs font-bold text-slate-900">{student.class?.name || 'Non assigné'}</span>
+                        {student.classMismatch && student.baseClass?.name && (
+                          <span
+                            className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px] font-bold border border-slate-200/80"
+                            title={`Classe issue de l'inscription active (${student.class?.name}). La fiche de base indique encore : ${student.baseClass.name}.`}
+                          >
+                            Fiche: {student.baseClass.name}
+                          </span>
+                        )}
                         {terminology.student !== 'Élève' && student.ageStatus === 'LATE' && (
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[9px] font-bold uppercase tracking-tight" title={`${terminology.student} en retard pour son âge`}>Retardataire</span>
                         )}
@@ -1027,11 +1461,7 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                     </div>
                   </td>
                   <td className="px-6 py-4">
-                    {(student.status === 'Actif' || student.status === 'ACTIF') ? (
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        À jour
-                      </span>
-                    ) : (student.status === 'PENDING_VALIDATION' || student.status === 'En attente' || student.status === 'EN_ATTENTE' || student.enrollmentStatus === 'PENDING_VALIDATION') ? (
+                    {(student.status === 'PENDING_VALIDATION' || student.status === 'En attente' || student.status === 'EN_ATTENTE' || student.enrollmentStatus === 'PENDING_VALIDATION') ? (
                       <span className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
                         Attente Validation
                       </span>
@@ -1039,13 +1469,62 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                       <span className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
                         Attente Paiement
                       </span>
+                    ) : (student.status === 'Rejeté' || student.status === 'REJETE') ? (
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                        Rejeté
+                      </span>
+                    ) : (student.status === 'Inactif' || student.status === 'INACTIF') ? (
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                        Inactif
+                      </span>
+                    ) : student.solvency?.computed ? (
+                      student.solvency.status === 'DUE' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const yr = student.solvency?.targetYearId || (selectedYearId !== 'all' ? selectedYearId : '');
+                            navigate(`/economat/releves?studentId=${student.id}&tab=generator${yr ? `&academicYearId=${yr}` : ''}`);
+                          }}
+                          className="inline-flex flex-col items-start px-2.5 py-1 rounded-xl text-left bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 transition-colors cursor-pointer"
+                          title={`Total dû : ${student.solvency.totalDue.toLocaleString()} HTG • Encaissé : ${student.solvency.totalPaid.toLocaleString()} HTG. Cliquer pour ouvrir le relevé.`}
+                        >
+                          <span className="text-[11px] font-black leading-tight whitespace-nowrap">
+                            {student.solvency.remainingBalance.toLocaleString()} G dû
+                          </span>
+                          {student.solvency.hasOrphanCampaign && (
+                            <span className="text-[9px] font-bold text-amber-700 leading-tight">
+                              + paiement hors session
+                            </span>
+                          )}
+                        </button>
+                      ) : student.solvency.status === 'PENDING_PLAN' ? (
+                        <span
+                          className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-50 text-slate-500 border border-slate-200"
+                          title="Aucun plan tarifaire configuré pour cette classe sur la session."
+                        >
+                          Barème N/D
+                        </span>
+                      ) : (
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span
+                            className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            title={`Solde soldé (${student.solvency.totalPaid.toLocaleString()} HTG encaissés)`}
+                          >
+                            À jour
+                          </span>
+                          {student.solvency.hasOrphanCampaign && (
+                            <span className="text-[9px] font-bold text-amber-700 pl-1">
+                              Paiement hors session
+                            </span>
+                          )}
+                        </div>
+                      )
                     ) : (
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold border ${
-                        student.status === 'Reliquat' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                        student.status === 'Rejeté' || student.status === 'REJETE' ? 'bg-rose-50 text-rose-700 border-rose-200' :
-                        'bg-slate-50 text-slate-700 border-slate-200'
-                      }`}>
-                        {student.status}
+                      <span
+                        className="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-50 text-slate-500 border border-slate-200"
+                        title="Solde financier non calculé (mode hors-ligne ou barème indisponible)."
+                      >
+                        —
                       </span>
                     )}
                   </td>
@@ -1071,7 +1550,10 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                         <Eye size={16} />
                       </button>
                       <button 
-                        onClick={() => navigate(`/economat/releves?studentId=${student.id}&tab=generator`)}
+                        onClick={() => {
+                          const yr = student.solvency?.targetYearId || (selectedYearId !== 'all' ? selectedYearId : '');
+                          navigate(`/economat/releves?studentId=${student.id}&tab=generator${yr ? `&academicYearId=${yr}` : ''}`);
+                        }}
                         className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors cursor-pointer"
                         title="Relevé de Compte & Audit Financier"
                         aria-label={`Relevé de Compte de ${formatStudentName(student.last_name, student.first_name).fullName}`}
@@ -1306,8 +1788,15 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <GraduationCap size={12} className="text-blue-400" /> Statut {terminology.academicYear.includes('Académique') ? 'Académique' : 'Scolaire'}
                   </h4>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-slate-300">{terminology.option} Actuelle</span>
-                    <span className="text-sm font-black text-white">{quickViewStudent.class?.name || 'Non assigné'}</span>
+                    <span className="text-xs font-medium text-slate-300">{terminology.option} Active</span>
+                    <span className="text-sm font-black text-white text-right">
+                      {quickViewStudent.class?.name || 'Non assigné'}
+                      {quickViewStudent.classMismatch && quickViewStudent.baseClass?.name && (
+                        <span className="block text-[10px] font-medium text-amber-300">
+                          Fiche de base : {quickViewStudent.baseClass.name}
+                        </span>
+                      )}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-slate-300">Niveau</span>
@@ -1316,11 +1805,35 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <div className="pt-2 border-t border-white/10 flex items-center justify-between">
                     <span className="text-xs font-medium text-slate-300">Statut Dossier</span>
                     <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-tighter ${
-                      quickViewStudent.status === 'Actif' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                      quickViewStudent.status === 'Actif' || quickViewStudent.status === 'ACTIF' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
                     }`}>
                       {quickViewStudent.status}
                     </span>
                   </div>
+                  {quickViewStudent.solvency?.computed && (
+                    <div className="pt-2 border-t border-white/10 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-slate-300">Solvabilité Session</span>
+                        <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-tighter ${
+                          quickViewStudent.solvency.status === 'DUE'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : quickViewStudent.solvency.status === 'UP_TO_DATE'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-slate-700 text-slate-300'
+                        }`}>
+                          {quickViewStudent.solvency.status === 'DUE'
+                            ? `${quickViewStudent.solvency.remainingBalance.toLocaleString()} HTG dû`
+                            : quickViewStudent.solvency.status === 'UP_TO_DATE'
+                            ? 'À jour'
+                            : 'Barème N/D'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Dû : {quickViewStudent.solvency.totalDue.toLocaleString()} G</span>
+                        <span>Encaissé : {quickViewStudent.solvency.totalPaid.toLocaleString()} G</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-3 pt-4 w-full">
@@ -1336,8 +1849,9 @@ const StudentList: React.FC<{ user: UserProfile }> = ({ user }) => {
 
                   <button 
                     onClick={() => {
+                      const yr = quickViewStudent.solvency?.targetYearId || (selectedYearId !== 'all' ? selectedYearId : '');
                       setQuickViewStudent(null);
-                      navigate(`/economat/releves?studentId=${quickViewStudent.id}&tab=generator`);
+                      navigate(`/economat/releves?studentId=${quickViewStudent.id}&tab=generator${yr ? `&academicYearId=${yr}` : ''}`);
                     }}
                     className="py-3 px-4 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
                     title="Relevé de Compte & Audit Financier"

@@ -7,7 +7,7 @@ import {
   History, Ban, CheckCircle2, ChevronLeft, ChevronRight,
   Printer, Download, Trash2, Edit2, Info, RefreshCw, Rocket, Copy, MessageCircle,
   FileCheck2, Clock, XCircle, Smartphone, Wallet, Eye, EyeOff, KeyRound, Sparkles,
-  TrendingUp, Receipt, PlusCircle, Check
+  TrendingUp, Receipt, PlusCircle, Check, Building2
 } from 'lucide-react';
 import { supabase, supabaseUrl, supabaseAnonKey, withTimeout, isNetworkOrTimeoutError } from '../supabase';
 import { loadEncryptedRefCache } from '../services/offlineEncryptedStore';
@@ -22,7 +22,7 @@ const secondarySupabase = createClient(supabaseUrl, supabaseAnonKey, {
   }
 });
 import { UserProfile, UserRole, DocumentStatus } from '../types';
-import { formatStudentName } from '../utils/formatters';
+import { formatStudentName, parseLocalDate, formatLocalDate, formatLocalDateTime } from '../utils/formatters';
 import { normalizeIdentifier, displayIdentifier } from '../utils/authHelpers';
 import { toast } from 'sonner';
 import Modal from './Modal';
@@ -42,11 +42,57 @@ import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
 import { computeCertifiedStudentArrears, SessionArrearsDetail } from '../utils/studentDebtAudit';
 import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 import { StudentDossierSkeleton } from './SkeletonLoader';
+import { emitFinanceDataUpdated } from '../utils/academicYearScope';
+import { shouldIncludeUntaggedCampusRows, isValidCampusUuid } from '../utils/campusScope';
 
 const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { terminology, school } = useSchool();
+  const {
+    terminology,
+    school,
+    activeAcademicYear,
+    campuses,
+    currentCampusId,
+    canAccessAllCampuses,
+    isModuleEnabled
+  } = useSchool();
+  const hasMultiCampus = Boolean(school?.has_multi_campus && Array.isArray(campuses) && campuses.length > 1);
+  const isLockedToCampus = Boolean(user.campus_id && !canAccessAllCampuses);
+  const isDisciplineEnabled = isModuleEnabled('discipline');
+  const canManageDiscipline = [
+    UserRole.SUPER_ADMIN,
+    UserRole.SCHOOL_ADMIN,
+    UserRole.DIRECTOR,
+    UserRole.SUPERVISOR,
+    UserRole.SECRETARY
+  ].includes(user.role) || Boolean(user.is_super_admin);
+  const canTransferCampaignSurplus = [
+    UserRole.SUPER_ADMIN,
+    UserRole.SCHOOL_ADMIN,
+    UserRole.DIRECTOR,
+    UserRole.ACCOUNTANT
+  ].includes(user.role) || Boolean(user.is_super_admin);
+  const [surplusTransferTarget, setSurplusTransferTarget] = useState<{
+    campaign: any;
+    surplus: number;
+    requiredAmount: number;
+    totalPaid: number;
+    sourcePayment: any;
+    isExactMatch: boolean;
+  } | null>(null);
+  const [isTransferringSurplus, setIsTransferringSurplus] = useState(false);
+  const [surplusCancelTarget, setSurplusCancelTarget] = useState<{
+    campaign: any;
+    surplus: number;
+    requiredAmount: number;
+    totalPaid: number;
+    sourcePayment: any;
+    isExactMatch: boolean;
+  } | null>(null);
+  const [cancelSurplusReason, setCancelSurplusReason] = useState('');
+  const [isCancellingSurplus, setIsCancellingSurplus] = useState(false);
+  const [relinkingPaymentId, setRelinkingPaymentId] = useState<string | null>(null);
   
   const [student, setStudent] = useState<any | null>(null);
   const [studentDebt, setStudentDebt] = useState<number>(0);
@@ -68,6 +114,8 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [closeReason, setCloseReason] = useState('');
   const [grandLivreFilter, setGrandLivreFilter] = useState<'all' | 'fees' | 'wallet'>('all');
+  const [grandLivrePage, setGrandLivrePage] = useState<number>(1);
+  const [grandLivrePageSize, setGrandLivrePageSize] = useState<number>(8);
 
   // Documents status modal state
   const [showDocsModal, setShowDocsModal] = useState(false);
@@ -93,13 +141,13 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
           // Fallback silencieux si audit lent : l'affichage principal reste intact
         });
 
-      // Chargement parallèle du noyau de la fiche élève avec garde-fou anti-blocage réseau
+      // Chargement parallèle du noyau de la fiche élève avec garde-fou anti-blocage réseau et isolation multi-tenant
       const [
         studentRes,
         { data: enrollData },
         { data: payData, error: payErr },
         { data: supplyData },
-        { data: discData },
+        discRes,
         { data: rawCampaignData }
       ] = await withTimeout(
         Promise.all([
@@ -114,11 +162,13 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             .from('enrollments')
             .select('*, academic_year:academic_years(*), class:classes(*)')
             .eq('student_id', studentId)
+            .eq('school_id', user.school_id)
             .order('created_at', { ascending: false }),
           supabase
             .from('payments')
-            .select('*, campaign:ad_hoc_campaigns(id, name)')
+            .select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)')
             .eq('student_id', studentId)
+            .eq('school_id', user.school_id)
             .order('created_at', { ascending: false }),
           supabase
             .from('school_supplies')
@@ -128,22 +178,38 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             .gt('paid_amount', 0),
           supabase
             .from('disciplinary_records')
-            .select('*')
+            .select('*, academic_year:academic_years(id, label)')
             .eq('student_id', studentId)
-            .order('incident_date', { ascending: false }),
+            .eq('school_id', user.school_id)
+            .order('incident_date', { ascending: false })
+            .then(async (res) => {
+              if (!res.error) return res;
+              return supabase
+                .from('disciplinary_records')
+                .select('*')
+                .eq('student_id', studentId)
+                .eq('school_id', user.school_id)
+                .order('incident_date', { ascending: false });
+            }),
           supabase
             .from('student_ad_hoc_fees')
             .select(`
               id,
               custom_amount,
               adjustment_reason,
-              campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, due_date, type, academic_year:academic_year_id(label))
+              campaign:ad_hoc_campaigns!campaign_id(id, name, amount, currency, status, due_date, type, academic_year_id, academic_year:academic_year_id(label))
             `)
             .eq('student_id', studentId)
+            .eq('school_id', user.school_id)
         ]),
         18000,
-        'Connexion lente lors de l’ouverture de la fiche élève.'
+        'Connexion lente lors de l’ouverture de la fiche.'
       );
+
+      const discData = discRes?.data || [];
+      if (discRes?.error) {
+        console.warn("Erreur chargement discipline:", discRes.error);
+      }
 
       const studentData: any = studentRes?.data || null;
       if (!studentData && studentRes?.error) {
@@ -153,10 +219,26 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (!studentData) {
         throw new Error("Dossier introuvable.");
       }
+
+      // Contrôle strict d'isolement par annexe (multi-campus)
+      if (Array.isArray(campuses) && campuses.length > 0 && isLockedToCampus && user.campus_id) {
+        const resolvedStudentCampus =
+          studentData.campus_id ||
+          studentData.class?.campus_id ||
+          (enrollData || []).find((e: any) => e?.class?.campus_id)?.class?.campus_id ||
+          null;
+        const allowedByCampus = resolvedStudentCampus
+          ? resolvedStudentCampus === user.campus_id
+          : shouldIncludeUntaggedCampusRows(user.campus_id, campuses);
+        if (!allowedByCampus) {
+          throw new Error("Accès refusé : ce dossier est rattaché à une autre annexe de l'établissement.");
+        }
+      }
+
       setStudent(studentData);
 
       if (payErr) {
-        console.error("Erreur chargement des versements de l'élève:", payErr);
+        console.error("Erreur chargement des versements:", payErr);
       }
 
       const rawEnrollments = enrollData || [];
@@ -175,9 +257,9 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
               ? p.nature 
               : `Campagne (${p.nature || 'Ad-Hoc'})`;
           } else if (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE' || p.nature === 'Scolarité'))) {
-            tLabel = 'Frais Académiques';
+            tLabel = terminology.tuition || 'Scolarité';
           } else if (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription") {
-            tLabel = 'Inscription';
+            tLabel = terminology.enrollment || 'Inscription';
           }
           const isUSD = p.currency === 'USD';
           const rawAmt = Number(p.amount || 0);
@@ -190,6 +272,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             id: p.id,
             student_id: p.student_id || studentId,
             date: p.date || p.payment_date || p.created_at,
+            created_at: p.created_at || null,
             label: tLabel,
             amount: finalHTG,
             rawAmount: isUSD ? (rawAmt > 2000 ? rawAmt / pRate : rawAmt) : rawAmt,
@@ -205,7 +288,9 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             reference_number: p.reference_number || p.receipt_number || null,
             payment_method: p.payment_method || p.method || 'Cash',
             nature: p.nature || tLabel,
-            fee_type: p.fee_type || 'AUTRE'
+            fee_type: p.fee_type || 'AUTRE',
+            academic_year_id: p.academic_year_id || null,
+            campus_id: p.campus_id || null
           };
         }),
         ...(supplyData || []).map((s: any) => ({
@@ -228,7 +313,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
         }))
       ];
       
-      normalizedPayments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      normalizedPayments.sort((a, b) => (parseLocalDate(b.created_at || b.date)?.getTime() || 0) - (parseLocalDate(a.created_at || a.date)?.getTime() || 0));
       setPayments(normalizedPayments);
 
       // Synchronisation non-bloquante des dépôts mobiles Tranzak (MonCash & NatCash) en arrière-plan
@@ -359,18 +444,30 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [user.school_id, user.id]);
+  }, [user.school_id, user.id, user.campus_id, campuses, isLockedToCampus]);
 
   const fetchNavigationList = useCallback(async () => {
     try {
       const { data } = await supabase
         .from('students')
-        .select('id')
+        .select('id, campus_id, class:classes(campus_id)')
         .eq('school_id', user.school_id)
         .order('last_name');
       
       if (data) {
-        const ids = data.map(s => s.id);
+        const effectiveNavCampusId = isLockedToCampus && user.campus_id
+          ? user.campus_id
+          : (hasMultiCampus && currentCampusId && isValidCampusUuid(currentCampusId) ? currentCampusId : null);
+
+        const scopedList = effectiveNavCampusId
+          ? data.filter((s: any) => {
+              const sCampusId = s?.campus_id || s?.class?.campus_id || null;
+              if (sCampusId) return sCampusId === effectiveNavCampusId;
+              return shouldIncludeUntaggedCampusRows(effectiveNavCampusId, campuses);
+            })
+          : data;
+
+        const ids = scopedList.map((s: any) => s.id);
         setAllStudentIds(ids);
         if (id) {
           setCurrentIndex(ids.indexOf(id));
@@ -379,7 +476,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
     } catch (err) {
       console.error("Error fetching navigation list:", err);
     }
-  }, [user.school_id, id]);
+  }, [user.school_id, user.campus_id, id, isLockedToCampus, hasMultiCampus, currentCampusId, campuses]);
 
   useEffect(() => {
     if (id) {
@@ -426,6 +523,14 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
       }, () => {
         fetchStudentData(id);
       })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'disciplinary_records',
+        filter: `student_id=eq.${id}`
+      }, () => {
+        fetchStudentData(id);
+      })
       .subscribe();
 
     return () => {
@@ -433,8 +538,133 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
   }, [id, user?.school_id, fetchStudentData]);
 
+  // Terminologie dynamique selon le type d'établissement (Classique, Professionnelle, Universitaire)
+  const schoolType = school?.school_type;
+  const studentLower = terminology.student?.toLowerCase() || 'élève';
+  const studentDemonstrative = /^[aeiouyéèêëàâîïôûù]/i.test(studentLower) ? `cet ${studentLower}` : `ce ${studentLower}`;
+  const disciplineTitle =
+    schoolType === 'UNIVERSITY'
+      ? 'Discipline & Déontologie'
+      : schoolType === 'PROFESSIONAL'
+        ? 'Discipline & Climat Académique'
+        : 'Discipline';
+
+  const studentCampusId = useMemo(() => {
+    if (!student) return null;
+    return (
+      student.campus_id ||
+      student.class?.campus_id ||
+      enrollments.find((e: any) => e?.class?.campus_id)?.class?.campus_id ||
+      null
+    );
+  }, [student, enrollments]);
+
+  const studentCampusName = useMemo(() => {
+    if (!studentCampusId || !Array.isArray(campuses)) return null;
+    return campuses.find((c) => c.id === studentCampusId)?.name || null;
+  }, [studentCampusId, campuses]);
+
+  const enrollmentYearLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    enrollments.forEach((e: any) => {
+      if (e?.academic_year_id && e?.academic_year?.label) {
+        map.set(e.academic_year_id, e.academic_year.label);
+      }
+    });
+    return map;
+  }, [enrollments]);
+
+  const activeDisciplinaryRecords = useMemo(() => {
+    return disciplinaryRecords.filter((rec: any) => String(rec?.status || '').toUpperCase() !== 'ANNULÉ');
+  }, [disciplinaryRecords]);
+
+  const getIncidentTypeMeta = (rawType?: string | null) => {
+    const t = String(rawType || 'AUTRE').toUpperCase();
+    switch (t) {
+      case 'CONDUITE':
+        return { label: 'Conduite', cls: 'bg-purple-50 text-purple-700 border-purple-200/80' };
+      case 'RETARD':
+        return { label: 'Retard', cls: 'bg-amber-50 text-amber-700 border-amber-200/80' };
+      case 'ABSENCE_NON_JUSTIFIEE':
+        return { label: 'Absence', cls: 'bg-rose-50 text-rose-700 border-rose-200/80' };
+      case 'TRAVAIL_NON_FAIT':
+        return { label: 'Travail', cls: 'bg-blue-50 text-blue-700 border-blue-200/80' };
+      case 'FRAUDE':
+        return { label: 'Fraude', cls: 'bg-red-100 text-red-800 border-red-300/80' };
+      case 'VIOLENCE':
+        return { label: 'Gravité', cls: 'bg-rose-600 text-white border-rose-600' };
+      default:
+        return { label: rawType && rawType !== 'AUTRE' ? String(rawType) : 'Autre', cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+    }
+  };
+
+  const getIncidentStatusMeta = (rawStatus?: string | null) => {
+    const s = String(rawStatus || 'SIGNALÉ').toUpperCase();
+    switch (s) {
+      case 'SIGNALÉ':
+        return { label: 'Signalé', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+      case 'EN_COURS':
+        return { label: 'En cours', cls: 'bg-blue-50 text-blue-700 border-blue-200' };
+      case 'CLOS':
+        return { label: 'Clos', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+      case 'ANNULÉ':
+        return { label: 'Annulé', cls: 'bg-slate-100 text-slate-500 border-slate-200' };
+      default:
+        return { label: rawStatus || 'Signalé', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
+    }
+  };
+
+  const formatSanctionLabel = (rec: any): string | null => {
+    const raw = String(rec?.sanction_type || rec?.sanction || '').trim();
+    if (!raw || raw.toUpperCase() === 'AUCUNE') return null;
+    const prettyMap: Record<string, string> = {
+      AVERTISSEMENT: 'Avertissement',
+      BLAME: 'Blâme',
+      RETENUE: 'Retenue',
+      EXCLUSION_TEMPORAIRE: 'Exclusion temporaire',
+      EXCLUSION_DEFINITIVE: 'Exclusion définitive'
+    };
+    const label = prettyMap[raw.toUpperCase()] || raw.replace(/_/g, ' ');
+    const days = Number(rec?.sanction_duration || 0);
+    return days > 0 ? `${label} (${days} j)` : label;
+  };
+
+  const feesLabel =
+    schoolType === 'UNIVERSITY'
+      ? 'Frais Académiques'
+      : schoolType === 'PROFESSIONAL'
+        ? 'Frais de Formation'
+        : 'Frais Scolaires';
+  const getPaymentDisplayLabel = useCallback((p: any): string => {
+    if (p.campaign?.name) return `Campagne : ${p.campaign.name}`;
+    if (p.ad_hoc_campaign_id) {
+      return p.nature && String(p.nature).toLowerCase().includes('campagne')
+        ? p.nature
+        : `Campagne (${p.nature || 'Ad-Hoc'})`;
+    }
+    const ft = String(p.fee_type || '').toUpperCase();
+    const natRaw = String(p.nature || '').trim();
+    const natUp = natRaw.toUpperCase();
+    if (
+      ft === 'SCOLARITE' ||
+      (!ft && (!natRaw || natUp === 'SCOLARITE' || natUp === 'SCOLARITÉ')) ||
+      p.label === 'Frais Académiques'
+    ) {
+      return terminology.tuition || 'Scolarité';
+    }
+    if (
+      ft === 'INSCRIPTION' ||
+      natUp === 'INSCRIPTION' ||
+      natRaw.toLowerCase() === "frais d'inscription" ||
+      p.label === 'Inscription'
+    ) {
+      return terminology.enrollment || 'Inscription';
+    }
+    return p.label || p.nature || 'Frais Divers';
+  }, [terminology.tuition, terminology.enrollment]);
+
   // Calculs financiers synthétiques pour la mise en avant immédiate (Solde, Paiements, Solvabilité)
-  // Les paiements de scolarité/frais scolaires excluent rigoureusement les recharges de portefeuille
+  // Les paiements de frais principaux excluent rigoureusement les recharges de portefeuille
   const validFeePayments = useMemo(() => {
     return (payments || []).filter(p => isPaymentCompleted(p) && !isWalletDeposit(p));
   }, [payments]);
@@ -491,6 +721,19 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
     if (grandLivreFilter === 'wallet') return walletDeposits;
     return payments;
   }, [grandLivreFilter, validFeePayments, walletDeposits, payments]);
+
+  useEffect(() => {
+    setGrandLivrePage(1);
+  }, [grandLivreFilter, grandLivrePageSize, id]);
+
+  const totalGrandLivrePages = Math.max(1, Math.ceil(displayedPayments.length / grandLivrePageSize));
+  const safeGrandLivrePage = Math.min(grandLivrePage, totalGrandLivrePages);
+  const grandLivreStartIdx = (safeGrandLivrePage - 1) * grandLivrePageSize;
+  const grandLivreEndIdx = Math.min(grandLivreStartIdx + grandLivrePageSize, displayedPayments.length);
+  const paginatedPayments = useMemo(
+    () => displayedPayments.slice(grandLivreStartIdx, grandLivreEndIdx),
+    [displayedPayments, grandLivreStartIdx, grandLivreEndIdx]
+  );
 
   const unpaidArrearsSession = useMemo(() => {
     return arrearsSessions.find(s => Number(s.remainingDebtHTG || 0) > 0) || null;
@@ -759,11 +1002,17 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                     </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 text-slate-500 text-xs font-semibold">
+                <div className="flex items-center flex-wrap gap-2 text-slate-500 text-xs font-semibold">
                   <span className="text-[10px] sm:text-xs font-black uppercase text-slate-400 tracking-wider">{terminology.class} :</span>
                   <span className="text-indigo-600 font-black uppercase tracking-wider bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-lg text-[10px] sm:text-xs">
-                    {student.class?.name || 'Sans Classe'}
+                    {student.class?.name || 'Non assignée'}
                   </span>
+                  {hasMultiCampus && studentCampusName && (
+                    <span className="inline-flex items-center gap-1 text-slate-700 font-bold bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-lg text-[10px] sm:text-xs">
+                      <Building2 size={11} className="text-indigo-500 shrink-0" />
+                      <span className="truncate max-w-[160px] sm:max-w-[220px]">{studentCampusName}</span>
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -927,10 +1176,10 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
               type="button"
               onClick={() => document.getElementById('grand-livre-paiements')?.scrollIntoView({ behavior: 'smooth' })}
               className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
-              title="Consulter le grand livre des règlements"
+              title={`Consulter le grand livre (${validFeePayments.length} ${feesLabel.toLowerCase()}${walletDeposits.length > 0 ? ` + ${walletDeposits.length} dépôt(s) portefeuille` : ''})`}
             >
               <Receipt size={14} />
-              <span>Grand Livre ({payments.length})</span>
+              <span>Grand Livre ({payments.length} flux)</span>
             </button>
             <button
               type="button"
@@ -999,8 +1248,8 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
               {solvencyInfo && (
                 <span className="text-[9px] text-slate-500 font-normal">
                   {isDossierSolde 
-                    ? '0 arriéré' 
-                    : `${Math.min(99.9, solvencyInfo.coveragePercentage)}% réglé`}
+                    ? `0 arriéré • ${solvencyInfo.academicYearLabel}` 
+                    : `${Math.min(99.9, solvencyInfo.coveragePercentage)}% réglé (${solvencyInfo.academicYearLabel})`}
                 </span>
               )}
             </div>
@@ -1030,7 +1279,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                     {lastPayment.receipt_number || 'Reçu scellé'}
                   </span>
                   <span className="text-slate-400">
-                    {new Date(lastPayment.date).toLocaleDateString('fr-FR')} • {lastPayment.payment_method}
+                    {formatLocalDate(lastPayment.date)} • {lastPayment.payment_method}
                   </span>
                 </div>
               </>
@@ -1039,10 +1288,10 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             )}
           </div>
 
-          {/* KPI 3 : Total Encaissé sur la Session */}
+          {/* KPI 3 : Total Encaissé (Toutes Sessions) */}
           <div className="p-4 rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-600">Total Versé (Session)</span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-600">Total Versé (Cumulé)</span>
               <TrendingUp size={16} className="text-emerald-600" />
             </div>
             <div className="flex items-baseline gap-1.5">
@@ -1052,8 +1301,10 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
               <span className="text-xs font-bold text-emerald-600">HTG</span>
             </div>
             <div className="mt-2 flex items-center justify-between text-[10px] font-bold text-slate-500">
-              <span>{validFeePayments.length} versement(s) scellé(s)</span>
-              <span className="text-emerald-700 font-mono">Certifié</span>
+              <span title={walletDeposits.length > 0 ? `${validFeePayments.length} ${feesLabel.toLowerCase()} + ${walletDeposits.length} dépôt(s) portefeuille = ${payments.length} flux au Grand Livre` : `${validFeePayments.length} reçu(s) de ${feesLabel.toLowerCase()}`}>
+                {validFeePayments.length} frais{walletDeposits.length > 0 ? ` • +${walletDeposits.length} portefeuille` : ''}
+              </span>
+              <span className="text-emerald-700 font-mono">Toutes sessions</span>
             </div>
           </div>
 
@@ -1103,7 +1354,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <div className="w-10 h-10 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center"><Calendar size={18} /></div>
                   <div>
                     <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Date de Naissance</p>
-                    <p className="text-sm font-bold text-gray-900">{student.dob ? new Date(student.dob).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Non renseignée'}</p>
+                    <p className="text-sm font-bold text-gray-900">{student.dob ? formatLocalDate(student.dob, { day: 'numeric', month: 'long', year: 'numeric' }, 'Non renseignée') : 'Non renseignée'}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
@@ -1272,106 +1523,106 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             </div>
           </div>
 
-          {/* Section: Pièces Justificatives & Dossier d'Admission */}
+          {/* Section: Pièces Justificatives */}
           {(() => {
             const defs = getDocumentDefinitionsForSchoolType(school?.school_type, school?.global_settings);
             const normalizedDocs = normalizeStudentDocuments(student.submitted_documents, school?.school_type, school?.global_settings);
             const completeness = calculateDocumentsCompleteness(normalizedDocs, school?.school_type, school?.global_settings);
+            const canEditDocs = [UserRole.SUPER_ADMIN, UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR, UserRole.SECRETARY].includes(user.role);
+            const schoolTypeLabel = school?.school_type === 'UNIVERSITY' ? 'Universitaire' : school?.school_type === 'PROFESSIONAL' ? 'Professionnel' : 'Classique';
 
             return (
-              <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-                <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="px-4 sm:px-5 py-3 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100 shrink-0">
-                      <FileCheck2 size={18} />
+                      <FileCheck2 size={16} />
                     </div>
-                    <div>
-                      <h3 className="font-bold text-gray-900 text-sm uppercase tracking-wider">
-                        Pièces Justificatives & Dossier d'Admission
+                    <div className="min-w-0">
+                      <h3 className="font-black text-slate-900 text-xs sm:text-[13px] uppercase tracking-wider truncate">
+                        Pièces Justificatives
                       </h3>
-                      <p className="text-[11px] text-slate-500 font-medium">
-                        Contrôle réglementaire ({school?.school_type === 'UNIVERSITY' ? 'Universitaire' : school?.school_type === 'PROFESSIONAL' ? 'Professionnel' : 'Classique'})
+                      <p className="text-[10.5px] text-slate-500 font-medium leading-tight">
+                        {schoolTypeLabel}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end flex-wrap">
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black border ${
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap ${
                       completeness.isComplete ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
                       completeness.hasRejection ? 'bg-rose-50 text-rose-700 border-rose-200' :
                       'bg-amber-50 text-amber-700 border-amber-200'
                     }`}>
-                      {completeness.isComplete ? <CheckCircle2 size={14} className="text-emerald-600" /> :
-                       completeness.hasRejection ? <XCircle size={14} className="text-rose-600" /> :
-                       <Clock size={14} className="text-amber-600" />}
-                      {completeness.validatedCount}/{completeness.total} Validée(s)
-                      {completeness.rejectedCount > 0 && ` • ${completeness.rejectedCount} Rejetée(s)`}
+                      {completeness.isComplete ? <CheckCircle2 size={12} className="text-emerald-600" /> :
+                       completeness.hasRejection ? <XCircle size={12} className="text-rose-600" /> :
+                       <Clock size={12} className="text-amber-600" />}
+                      <span>{completeness.validatedCount}/{completeness.total} validée{completeness.validatedCount > 1 ? 's' : ''}</span>
+                      {completeness.rejectedCount > 0 && <span>• {completeness.rejectedCount} rejetée{completeness.rejectedCount > 1 ? 's' : ''}</span>}
                     </span>
 
-                    {(user.role === UserRole.SUPER_ADMIN || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR || user.role === UserRole.SECRETARY) && (
+                    {canEditDocs && (
                       <button
                         type="button"
                         onClick={() => setShowDocsModal(true)}
-                        className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs hover:shadow transition-all cursor-pointer shrink-0 active:scale-95"
-                        title="Mettre à jour le statut des pièces"
+                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer active:scale-95 whitespace-nowrap"
+                        title="Mettre à jour les pièces justificatives"
                       >
-                        <Edit2 size={13} />
-                        <span>Mettre à jour</span>
+                        <Edit2 size={12} />
+                        <span>Gérer</span>
                       </button>
                     )}
                   </div>
                 </div>
 
-                <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className={`p-4 grid grid-cols-1 sm:grid-cols-2 ${defs.length >= 3 ? 'lg:grid-cols-3' : ''} gap-2.5`}>
                   {defs.map((def) => {
                     const doc = normalizedDocs[def.id] || { name: def.name, status: 'EN_ATTENTE' as DocumentStatus, notes: '', updated_at: undefined, updated_by: undefined };
                     const isValide = doc.status === 'VALIDE';
                     const isRejete = doc.status === 'REJETE';
-                    const isAttente = doc.status === 'EN_ATTENTE';
 
                     return (
                       <div
                         key={def.id}
+                        title={def.description || def.name}
                         onClick={() => {
-                          if (user.role === UserRole.SUPER_ADMIN || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR || user.role === UserRole.SECRETARY) {
-                            setShowDocsModal(true);
-                          }
+                          if (canEditDocs) setShowDocsModal(true);
                         }}
-                        className={`p-3.5 rounded-xl border transition-all duration-200 space-y-2 cursor-pointer hover:shadow-xs ${
-                          isValide ? 'bg-emerald-50/30 border-emerald-200/80 hover:bg-emerald-50/60' :
-                          isRejete ? 'bg-rose-50/30 border-rose-200/80 hover:bg-rose-50/60' :
-                          'bg-slate-50/60 border-slate-200/80 hover:bg-slate-50'
+                        className={`p-3 rounded-xl border border-l-[3px] transition-all flex flex-col justify-between gap-2 ${
+                          canEditDocs ? 'cursor-pointer hover:shadow-xs' : ''
+                        } ${
+                          isValide ? 'bg-emerald-50/25 border-emerald-200/80 border-l-emerald-500 hover:bg-emerald-50/50' :
+                          isRejete ? 'bg-rose-50/25 border-rose-200/80 border-l-rose-500 hover:bg-rose-50/50' :
+                          'bg-slate-50/60 border-slate-200/80 border-l-amber-400 hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="space-y-0.5">
-                            <div className="text-xs font-black text-slate-900 leading-snug">{def.name}</div>
-                            <div className="text-[11px] text-slate-500 font-medium leading-relaxed">{def.description}</div>
-                          </div>
-                          
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 border ${
-                            isValide ? 'bg-emerald-100 text-emerald-800 border-emerald-300' :
-                            isRejete ? 'bg-rose-100 text-rose-800 border-rose-300' :
-                            'bg-amber-100 text-amber-800 border-amber-300'
+                          <span className="text-xs font-bold text-slate-900 leading-snug line-clamp-2">
+                            {def.name}
+                          </span>
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 border whitespace-nowrap ${
+                            isValide ? 'bg-emerald-100/80 text-emerald-800 border-emerald-200' :
+                            isRejete ? 'bg-rose-100/80 text-rose-800 border-rose-200' :
+                            'bg-amber-100/80 text-amber-800 border-amber-200'
                           }`}>
-                            {isValide ? <CheckCircle2 size={12} className="text-emerald-700" /> :
-                             isRejete ? <XCircle size={12} className="text-rose-700" /> :
-                             <Clock size={12} className="text-amber-700" />}
-                            {isValide ? 'Validé' : isRejete ? 'Rejeté' : 'En attente'}
+                            {isValide ? <CheckCircle2 size={10} /> :
+                             isRejete ? <XCircle size={10} /> :
+                             <Clock size={10} />}
+                            {isValide ? 'Validé' : isRejete ? 'Rejeté' : 'Attente'}
                           </span>
                         </div>
 
                         {doc.notes && (
-                          <div className={`p-2 rounded-lg text-[11px] font-medium border ${
-                            isRejete ? 'bg-rose-100/70 border-rose-200 text-rose-900' : 'bg-slate-100 border-slate-200 text-slate-700'
-                          }`}>
-                            <span className="font-bold">Observation : </span>{doc.notes}
+                          <div className={`px-2 py-1 rounded-md text-[10.5px] font-medium border truncate ${
+                            isRejete ? 'bg-rose-100/60 border-rose-200 text-rose-900' : 'bg-white border-slate-200 text-slate-600'
+                          }`} title={doc.notes}>
+                            {doc.notes}
                           </div>
                         )}
 
                         {doc.updated_at && (
-                          <div className="text-[10px] text-slate-400 font-medium text-right pt-0.5">
-                            Mis à jour le {new Date(doc.updated_at).toLocaleDateString('fr-FR')} {doc.updated_by ? `par ${doc.updated_by}` : ''}
+                          <div className="text-[10px] text-slate-400 font-medium truncate">
+                            {formatLocalDate(doc.updated_at)}{doc.updated_by ? ` • ${doc.updated_by}` : ''}
                           </div>
                         )}
                       </div>
@@ -1427,7 +1678,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                           <span className="text-xs text-gray-400 italic">Standard</span>
                         )}
                       </td>
-                      <td className="px-6 py-4 text-xs text-gray-400 whitespace-nowrap">{new Date(env.created_at).toLocaleDateString()}</td>
+                      <td className="px-6 py-4 text-xs text-gray-400 whitespace-nowrap">{formatLocalDate(env.created_at)}</td>
                     </tr>
                   ))}
                   {enrollments.length === 0 && (
@@ -1439,221 +1690,391 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </table>
             </ResponsiveTableWrapper>
           </div>
-          {/* Ad-Hoc Campaigns / Campagnes & Événements (Tableau aligné en pleine largeur avec Parcours Académique) */}
+          {/* Ad-Hoc Campaigns / Campagnes & Événements (Format compact moderne sans défilement horizontal) */}
           {adHocCampaigns.length > 0 && (
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-              <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-3">
-                  <Rocket className="text-indigo-600" size={20} />
-                  <h3 className="font-bold text-gray-900 text-sm uppercase tracking-wider">Campagnes & Événements</h3>
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
+                    <Rocket size={16} />
+                  </div>
+                  <h3 className="font-bold text-slate-900 text-sm uppercase tracking-wider truncate">
+                    Campagnes & Événements
+                  </h3>
                 </div>
-                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100 font-mono">
-                  {adHocCampaigns.length} campagne(s)
+                <span className="text-[10.5px] font-bold px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100 font-mono whitespace-nowrap shrink-0">
+                  {adHocCampaigns.length} campagne{adHocCampaigns.length > 1 ? 's' : ''}
                 </span>
               </div>
-              <ResponsiveTableWrapper minWidth="min-w-[740px]" className="border-0 rounded-none">
-                <table className="w-full text-left">
-                  <thead>
-                    <tr className="bg-gray-50/50 text-[10px] font-black text-gray-400 uppercase tracking-widest border-b border-gray-100">
-                      <th className="px-6 py-3 whitespace-nowrap">Campagne & Type</th>
-                      <th className="px-6 py-3 whitespace-nowrap">Session & Échéance</th>
-                      <th className="px-6 py-3 whitespace-nowrap">Statut</th>
-                      <th className="px-6 py-3 text-right whitespace-nowrap">Barème</th>
-                      <th className="px-6 py-3 text-right whitespace-nowrap">Réglé</th>
-                      <th className="px-6 py-3 text-right whitespace-nowrap">Solde Dû</th>
-                      <th className="px-6 py-3 whitespace-nowrap">Reçu(s) Scellé(s)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {adHocCampaigns.map((camp, idx) => {
-                      const campPayments = payments.filter((p: any) => {
-                        if (!isPaymentCompleted(p)) return false;
-                        if (p.ad_hoc_campaign_id && (p.ad_hoc_campaign_id === camp.id || p.ad_hoc_campaign_id === camp.fee_id)) return true;
-                        if (p.campaign_id && (p.campaign_id === camp.id || p.campaign_id === camp.fee_id)) return true;
-                        if (p.campaign?.id === camp.id) return true;
-                        const pLabel = (p.label || p.nature || p.type || p.description || '').toLowerCase();
-                        const cName = (camp.name || '').toLowerCase();
-                        return cName && (pLabel.includes(cName) || (cName.includes('assurance') && pLabel.includes('assurance')));
-                      });
-                      const totalPaidForCamp = campPayments.reduce((sum: number, p: any) => sum + Number(p.amount), 0);
-                      const requiredCampAmount = camp.custom_amount !== null && camp.custom_amount !== undefined ? Number(camp.custom_amount) : Number(camp.amount);
-                      const campBalance = Math.max(requiredCampAmount - totalPaidForCamp, 0);
-                      const isCampSolde = campBalance === 0;
 
-                      return (
-                        <tr key={camp.id || idx} className="hover:bg-gray-50/70 transition-colors">
-                          <td className="px-6 py-4">
-                            <span className="font-bold text-gray-900 text-sm block tracking-tight">{camp.name}</span>
-                            <span className="text-[10px] font-bold text-indigo-500 uppercase tracking-wide">
-                              {camp.type?.toLowerCase() || 'activité'}
+              <div className="divide-y divide-slate-100">
+                {adHocCampaigns.map((camp, idx) => {
+                  const campPayments = payments.filter((p: any) => {
+                    if (!isPaymentCompleted(p) || isWalletDeposit(p)) return false;
+                    if (p.ad_hoc_campaign_id && (p.ad_hoc_campaign_id === camp.id || p.ad_hoc_campaign_id === camp.fee_id)) return true;
+                    if (p.campaign_id && (p.campaign_id === camp.id || p.campaign_id === camp.fee_id)) return true;
+                    if (p.campaign?.id === camp.id) return true;
+                    const pLabel = (p.label || p.nature || p.type || p.description || '').toLowerCase();
+                    const cName = (camp.name || '').toLowerCase();
+                    return cName && (pLabel.includes(cName) || (cName.includes('assurance') && pLabel.includes('assurance')));
+                  });
+                  const totalPaidForCamp = campPayments.reduce((sum: number, p: any) => sum + Number(p.amount), 0);
+                  const requiredCampAmount = camp.custom_amount !== null && camp.custom_amount !== undefined ? Number(camp.custom_amount) : Number(camp.amount);
+                  const rawCampBalance = requiredCampAmount - totalPaidForCamp;
+                  const campBalance = Math.max(rawCampBalance, 0);
+                  const campSurplus = rawCampBalance < -0.01 ? Math.abs(rawCampBalance) : 0;
+                  const isCampSolde = campBalance === 0;
+
+                  const sortedByNewest = [...campPayments].sort(
+                    (a: any, b: any) => (parseLocalDate(b.created_at || b.date)?.getTime() || 0) - (parseLocalDate(a.created_at || a.date)?.getTime() || 0)
+                  );
+                  const exactMatchPayment = sortedByNewest.find(
+                    (p: any) => Math.abs(Number(p.amount || 0) - campSurplus) <= 0.01
+                  );
+                  const sourcePayment = exactMatchPayment || sortedByNewest.find((p: any) => Number(p.amount || 0) >= campSurplus) || sortedByNewest[0];
+                  const isExactMatch = Boolean(sourcePayment && Math.abs(Number(sourcePayment.amount || 0) - campSurplus) <= 0.01);
+
+                  return (
+                    <div key={camp.id || idx} className="p-4 hover:bg-slate-50/50 transition-colors space-y-2.5">
+                      {/* Ligne 1 : Titre, métadonnées & statut */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="font-bold text-slate-900 text-sm tracking-tight">{camp.name}</span>
+                          {camp.type && (
+                            <span className="text-[9.5px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 uppercase tracking-wide px-1.5 py-0.5 rounded whitespace-nowrap">
+                              {camp.type}
                             </span>
-                          </td>
-                          <td className="px-6 py-4">
-                            <div className="flex flex-col gap-1">
-                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-blue-100 text-blue-700 w-fit">
-                                {camp.academic_year?.label || 'Session Active'}
-                              </span>
-                              {camp.due_date && (
-                                <span className="text-xs font-medium text-gray-500 flex items-center gap-1.5">
-                                  <Calendar size={12} className="text-gray-400" />
-                                  <span>Échéance: {new Date(camp.due_date).toLocaleDateString()}</span>
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
-                              camp.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                              camp.status === 'PROGRESS' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                              'bg-gray-50 text-gray-600 border-gray-200'
-                            }`}>
-                              {camp.status === 'PROGRESS' ? 'En Cours' : camp.status === 'COMPLETED' ? 'Clôturée' : 'Brouillon'}
+                          )}
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-100 whitespace-nowrap">
+                            {camp.academic_year?.label || 'Session Active'}
+                          </span>
+                          {camp.due_date && (
+                            <span className="text-[11px] font-medium text-slate-500 inline-flex items-center gap-1 whitespace-nowrap">
+                              <Calendar size={11} className="text-slate-400 shrink-0" />
+                              Éch. {formatLocalDate(camp.due_date)}
                             </span>
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <span className="text-sm font-black font-mono text-slate-800">
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider border whitespace-nowrap ${
+                            camp.status === 'COMPLETED' ? 'bg-slate-100 text-slate-600 border-slate-200' :
+                            camp.status === 'PROGRESS' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                            'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}>
+                            {camp.status === 'PROGRESS' ? 'En Cours' : camp.status === 'COMPLETED' ? 'Clôturée' : 'Brouillon'}
+                          </span>
+
+                          {campSurplus > 0 ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full whitespace-nowrap">
+                              Surplus +{Math.round(campSurplus).toLocaleString('fr-FR')} {camp.currency}
+                            </span>
+                          ) : isCampSolde ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full whitespace-nowrap">
+                              <CheckCircle2 size={11} className="text-emerald-600 shrink-0" />
+                              Soldé
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full font-mono whitespace-nowrap">
+                              {campBalance.toLocaleString()} {camp.currency} dû
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Ligne 2 : Résumé chiffré compact + actions surplus éventuelles */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 border border-slate-200/70 rounded-xl px-3 py-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Barème</span>
+                            <span className="font-mono font-black text-slate-800">
                               {requiredCampAmount.toLocaleString()} {camp.currency}
                             </span>
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <span className="text-sm font-black font-mono text-emerald-600">
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Réglé</span>
+                            <span className="font-mono font-black text-emerald-700">
                               {totalPaidForCamp > 0 ? `+${totalPaidForCamp.toLocaleString()} ${camp.currency}` : `0 ${camp.currency}`}
                             </span>
                             {campPayments.length > 0 && (
-                              <span className="block text-[10px] font-medium text-slate-400 font-mono">
-                                {campPayments.length} versement(s)
+                              <span className="text-[10px] text-slate-400 font-medium">
+                                ({campPayments.length} vers.)
                               </span>
                             )}
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            {isCampSolde ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
-                                ✅ Soldé
-                              </span>
-                            ) : (
-                              <span className="text-sm font-black font-mono text-rose-600">
-                                {campBalance.toLocaleString()} {camp.currency}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-6 py-4">
-                            {campPayments.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5 max-w-[340px]">
-                                {campPayments.map((p: any, pIdx: number) => {
-                                  const pDate = p.date ? new Date(p.date).toLocaleDateString('fr-FR') : 'Scellé';
-                                  return (
-                                    <div
-                                      key={p.id || pIdx}
-                                      className="inline-flex items-center gap-1.5 px-2 py-1 bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 rounded-lg text-[10px] font-medium text-slate-700 transition-colors shadow-2xs"
-                                      title={`${pDate} • ${p.payment_method || 'Cash'}`}
-                                    >
-                                      <span className="font-mono font-bold text-indigo-700">
-                                        {p.receipt_number || p.reference_number || `Reçu #${p.id.slice(0, 8)}`}
-                                      </span>
-                                      <span className="text-slate-300">•</span>
-                                      <span className="text-[9.5px] text-slate-500">{pDate}</span>
-                                      <span className="text-slate-300">•</span>
-                                      <span className="text-[9.5px] text-slate-500 font-semibold">{p.payment_method || 'Cash'}</span>
-                                      <span className="text-slate-300">•</span>
-                                      <span className="font-bold font-mono text-emerald-700">
-                                        +{Number(p.amount).toLocaleString()} {p.currency || 'HTG'}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Solde</span>
+                            <span className={`font-mono font-black ${isCampSolde ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              {campBalance.toLocaleString()} {camp.currency}
+                            </span>
+                          </span>
+                        </div>
+
+                        {campSurplus > 0 && canTransferCampaignSurplus && sourcePayment && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSurplusTransferTarget({
+                                campaign: camp,
+                                surplus: campSurplus,
+                                requiredAmount: requiredCampAmount,
+                                totalPaid: totalPaidForCamp,
+                                sourcePayment,
+                                isExactMatch
+                              })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-bold transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                              title={`Convertir ce surplus en crédit portefeuille pour l'${studentLower}`}
+                            >
+                              <Wallet size={11} />
+                              <span>Transférer au portefeuille</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelSurplusReason(`Remboursement / annulation du trop-perçu sur ${camp.name}`);
+                                setSurplusCancelTarget({
+                                  campaign: camp,
+                                  surplus: campSurplus,
+                                  requiredAmount: requiredCampAmount,
+                                  totalPaid: totalPaidForCamp,
+                                  sourcePayment,
+                                  isExactMatch
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[10.5px] font-bold transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                              title="Annuler ce surplus avec motif (sans supprimer la trace d'audit)"
+                            >
+                              <Ban size={11} />
+                              <span>Annuler</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Ligne 3 : Reçus scellés en puces horizontales compactes */}
+                      {campPayments.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {campPayments.map((p: any, pIdx: number) => {
+                            const pDate = p.date ? formatLocalDate(p.date, undefined, 'Scellé') : 'Scellé';
+                            const missingCampaignLink = Boolean(camp.id && p.ad_hoc_campaign_id !== camp.id);
+                            const wrongYearLink = Boolean(camp.academic_year_id && p.academic_year_id !== camp.academic_year_id);
+                            const isMislinked = missingCampaignLink || wrongYearLink;
+                            return (
+                              <div
+                                key={p.id || pIdx}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10.5px] font-medium transition-colors border whitespace-nowrap ${
+                                  isMislinked
+                                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                    : 'bg-white hover:bg-indigo-50/60 border-slate-200 text-slate-700'
+                                }`}
+                                title={
+                                  isMislinked
+                                    ? `Rattachement incomplet : ${wrongYearLink ? 'session différente' : ''}${wrongYearLink && missingCampaignLink ? ' • ' : ''}${missingCampaignLink ? 'ID campagne manquant' : ''}`
+                                    : `${pDate} • ${p.payment_method || 'Cash'}`
+                                }
+                              >
+                                <span className="font-mono font-bold text-indigo-700">
+                                  {p.receipt_number || p.reference_number || `Reçu #${p.id.slice(0, 8)}`}
+                                </span>
+                                <span className="text-slate-300">•</span>
+                                <span className="text-slate-500">{pDate}</span>
+                                <span className="text-slate-300">•</span>
+                                <span className="text-slate-500 font-semibold">{p.payment_method || 'Cash'}</span>
+                                <span className="text-slate-300">•</span>
+                                <span className="font-bold font-mono text-emerald-700">
+                                  +{Number(p.amount).toLocaleString()} {p.currency || 'HTG'}
+                                </span>
+                                {isMislinked && (
+                                  <>
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[8.5px] font-black uppercase tracking-tight">
+                                      {wrongYearLink ? 'Hors session' : 'Non lié'}
+                                    </span>
+                                    {canTransferCampaignSurplus && p.id && (
+                                      <button
+                                        type="button"
+                                        disabled={relinkingPaymentId === p.id}
+                                        onClick={async () => {
+                                          if (!user?.school_id) return;
+                                          setRelinkingPaymentId(p.id);
+                                          try {
+                                            const updatePayload: Record<string, any> = {};
+                                            if (camp.id) updatePayload.ad_hoc_campaign_id = camp.id;
+                                            if (camp.academic_year_id) updatePayload.academic_year_id = camp.academic_year_id;
+                                            const { error: relErr } = await supabase
+                                              .from('payments')
+                                              .update(updatePayload)
+                                              .eq('id', p.id)
+                                              .eq('school_id', user.school_id);
+                                            if (relErr) throw relErr;
+                                            AuditLogger.log({
+                                              school_id: user.school_id,
+                                              user_id: user.id,
+                                              action: 'UPDATE',
+                                              entity_type: 'payment',
+                                              entity_id: p.id,
+                                              details: {
+                                                type: 'relink_campaign_payment',
+                                                student_id: student?.id,
+                                                campaign_id: camp.id,
+                                                campaign_name: camp.name,
+                                                previous_academic_year_id: p.academic_year_id || null,
+                                                new_academic_year_id: camp.academic_year_id || null,
+                                                previous_ad_hoc_campaign_id: p.ad_hoc_campaign_id || null
+                                              }
+                                            });
+                                            emitFinanceDataUpdated(user.school_id);
+                                            toast.success(`Reçu rattaché à ${camp.name}${camp.academic_year?.label ? ` (${camp.academic_year.label})` : ''}.`);
+                                            if (id) await fetchStudentData(id);
+                                          } catch (e: any) {
+                                            console.error('Erreur rattachement reçu campagne:', e);
+                                            toast.error(e?.message || 'Impossible de rattacher ce reçu.');
+                                          } finally {
+                                            setRelinkingPaymentId(null);
+                                          }
+                                        }}
+                                        className="px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[8.5px] font-bold cursor-pointer transition-colors"
+                                      >
+                                        {relinkingPaymentId === p.id ? '...' : 'Rattacher'}
+                                      </button>
+                                    )}
+                                  </>
+                                )}
                               </div>
-                            ) : (
-                              <span className="text-xs text-gray-400 italic">Aucun versement</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </ResponsiveTableWrapper>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 italic">Aucun versement enregistré pour cette campagne.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {/* 💳 MODULE DE TRAÇABILITÉ DES DÉPÔTS PORTEFEUILLE */}
           {walletDeposits.length > 0 && (
-            <div className="bg-gradient-to-br from-blue-50/70 via-white to-blue-50/40 rounded-2xl p-4 sm:p-5 shadow-sm border border-blue-200/90 space-y-3.5 sm:space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                    <Wallet size={20} />
+            <div className="bg-gradient-to-br from-blue-50/70 via-white to-blue-50/40 rounded-2xl p-4 sm:p-5 shadow-sm border border-blue-200/90 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                    <Wallet size={18} />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="font-black text-sm uppercase tracking-wider text-slate-900">
-                        Traçabilité des Dépôts Portefeuille {terminology.student}
+                      <h4 className="font-black text-xs sm:text-sm uppercase tracking-wider text-slate-900">
+                        Portefeuille {terminology.student}
                       </h4>
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200">
-                        {walletDeposits.length} dépôt(s) certifié(s)
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
+                        {walletDeposits.length} dépôt{walletDeposits.length > 1 ? 's' : ''}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 font-medium mt-0.5">
-                      Renflouements MonCash & NatCash certifiés en réserve personnelle.
-                    </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-xl border border-blue-200 shadow-2xs self-start sm:self-auto">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Solde Disponible :</span>
-                  <span className="font-mono text-base font-black text-blue-700">
-                    {certifiedWalletBalanceHTG.toLocaleString()} HTG
+                <div className="inline-flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-blue-200 shadow-2xs self-start sm:self-auto whitespace-nowrap shrink-0">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 whitespace-nowrap">Solde dispo :</span>
+                  <span className="font-mono text-sm sm:text-base font-black text-blue-700 whitespace-nowrap tabular-nums">
+                    {certifiedWalletBalanceHTG.toLocaleString()}&nbsp;HTG
                   </span>
                 </div>
               </div>
 
-              {/* Table de traçabilité des recharges avec ascenseur ergonomique pour écrans 13"-14" */}
-              <ResponsiveTableWrapper minWidth="min-w-[720px]" className="border-blue-200">
+              {/* Cartes compactes sur mobile */}
+              <div className="md:hidden space-y-2">
+                {walletDeposits.map((tx: any, idx: number) => {
+                  const fullRef = String(tx.receipt_number || tx.reference_number || tx.id || '—');
+                  const shortRef = fullRef.length > 18 ? `#${fullRef.slice(0, 8)}` : fullRef;
+                  const displayDate = tx.created_at
+                    ? formatLocalDateTime(tx.created_at, '—')
+                    : tx.date
+                      ? formatLocalDateTime(tx.date, '—')
+                      : '—';
+                  return (
+                    <div key={tx.id || idx} className="bg-white rounded-xl border border-blue-100 p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[10.5px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200" title={fullRef}>
+                            {shortRef}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px] border border-slate-200">
+                            {tx.payment_method || 'Cash'}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] text-slate-500 font-medium">{displayDate}</p>
+                      </div>
+                      <div className="text-right shrink-0 space-y-1">
+                        <p className="font-mono text-xs font-black text-blue-700 whitespace-nowrap">
+                          +{Number(tx.amount || 0).toLocaleString()}&nbsp;HTG
+                        </p>
+                        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 whitespace-nowrap">
+                          <ShieldCheck size={10} /> Disponible
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Tableau adaptatif sur tablette et desktop */}
+              <ResponsiveTableWrapper minWidth="min-w-[540px]" className="hidden md:block border-blue-200/80">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-blue-50/70 border-b border-blue-100 text-[10px] font-black uppercase text-blue-900 tracking-wider">
-                      <th className="py-2.5 px-3.5 whitespace-nowrap">Date & Heure</th>
-                      <th className="py-2.5 px-3.5 whitespace-nowrap">Réf. Transaction / Reçu</th>
-                      <th className="py-2.5 px-3.5 whitespace-nowrap">Canal & Opérateur</th>
-                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Montant Crédité</th>
-                      <th className="py-2.5 px-3.5 text-center whitespace-nowrap">Statut d'Accréditation</th>
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">Date</th>
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">Référence</th>
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">Canal</th>
+                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Montant</th>
+                      <th className="py-2.5 px-3.5 text-center whitespace-nowrap">Statut</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-blue-50">
                     {walletDeposits.map((tx: any, idx: number) => {
-                      const displayDate = tx.date ? new Date(tx.date).toLocaleString('fr-FR', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      }) : 'Date certifiée';
+                      const displayDate = tx.created_at
+                        ? formatLocalDateTime(tx.created_at, '—')
+                        : tx.date
+                          ? formatLocalDateTime(tx.date, '—')
+                          : '—';
+                      const fullRef = String(tx.receipt_number || tx.reference_number || tx.id || '—');
+                      const shortRef = fullRef.length > 20 ? `#${fullRef.slice(0, 8)}…${fullRef.slice(-4)}` : fullRef;
 
                       return (
                         <tr key={tx.id || idx} className="hover:bg-blue-50/40 transition-colors">
-                          <td className="py-2.5 px-3.5 font-bold text-slate-800 whitespace-nowrap">
+                          <td className="py-2.5 px-3.5 font-semibold text-slate-800 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <Calendar size={13} className="text-blue-500 shrink-0" />
                               <span>{displayDate}</span>
                             </div>
                           </td>
                           <td className="py-2.5 px-3.5 font-mono text-[11px] font-bold text-blue-800 whitespace-nowrap">
-                            <span className="bg-blue-50 px-2 py-0.5 rounded border border-blue-200 select-all">
-                              {tx.receipt_number || tx.reference_number || tx.id}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (fullRef && fullRef !== '—') {
+                                  navigator.clipboard.writeText(fullRef).then(() => toast.success('Référence copiée !')).catch(() => {});
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded border border-blue-200 transition-colors cursor-pointer"
+                              title={`Copier : ${fullRef}`}
+                            >
+                              <span>{shortRef}</span>
+                              <Copy size={10} className="text-blue-500 shrink-0" />
+                            </button>
                           </td>
                           <td className="py-2.5 px-3.5 font-medium text-slate-700 whitespace-nowrap">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-bold text-[10px] border border-slate-200">
-                              <Smartphone size={11} className="text-blue-600" />
-                              {tx.payment_method || 'MonCash'}
+                              <Smartphone size={11} className="text-blue-600 shrink-0" />
+                              {tx.payment_method || 'Cash'}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3.5 text-right font-mono font-black text-blue-700 whitespace-nowrap">
-                            +{Number(tx.amount || 0).toLocaleString()} HTG
+                          <td className="py-2.5 px-3.5 text-right font-mono font-black text-blue-700 whitespace-nowrap tabular-nums">
+                            +{Number(tx.amount || 0).toLocaleString()}&nbsp;HTG
                           </td>
                           <td className="py-2.5 px-3.5 text-center whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
-                              <ShieldCheck size={12} className="text-blue-600" />
-                              <span>DISPONIBLE AU GUICHET</span>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200 whitespace-nowrap">
+                              <ShieldCheck size={11} className="text-blue-600 shrink-0" />
+                              <span>Disponible</span>
                             </span>
                           </td>
                         </tr>
@@ -1663,12 +2084,10 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </table>
               </ResponsiveTableWrapper>
 
-              <div className="flex items-center gap-2 text-[10.5px] text-slate-600 font-medium bg-blue-50/60 p-2.5 rounded-xl border border-blue-100/90">
-                <Info size={13} className="text-blue-600 shrink-0" />
-                <span>
-                  Réserve personnelle de l'{terminology.student?.toLowerCase() || 'élève'} mobilisable pour tout règlement au comptoir (non imputée unilatéralement).
-                </span>
-              </div>
+              <p className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
+                <Info size={12} className="text-blue-500 shrink-0" />
+                <span>Réserve mobilisable au guichet.</span>
+              </p>
             </div>
           )}
 
@@ -1743,7 +2162,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                       : 'bg-white text-emerald-700 hover:bg-emerald-50 border border-emerald-200'
                   }`}
                 >
-                  Frais Scolaires ({validFeePayments.length})
+                  {feesLabel} ({validFeePayments.length})
                 </button>
                 <button
                   type="button"
@@ -1759,153 +2178,321 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {walletDeposits.length > 0 && (
-                <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full flex items-center gap-1 whitespace-nowrap">
                   <Wallet size={12} />
-                  Solde Portefeuille : {certifiedWalletBalanceHTG.toLocaleString()} HTG
+                  Portefeuille : {certifiedWalletBalanceHTG.toLocaleString()} HTG
                 </span>
               )}
             </div>
 
-            {/* Table des versements avec ascenseur responsive pour écrans 13"-14" */}
+            {/* Liste responsive : cartes compactes sur mobile, tableau sur tablette/desktop */}
             {displayedPayments.length === 0 ? (
               <div className="p-8 text-center text-slate-400 text-xs italic">
                 Aucun flux n'a été trouvé pour le filtre sélectionné.
               </div>
             ) : (
-              <ResponsiveTableWrapper minWidth="min-w-[780px]" className="border-0 rounded-none">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50/90 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500 tracking-wider">
-                      <th className="py-3 px-4 whitespace-nowrap">Réf. / Date</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Rubrique & Nature</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Mode</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap">Encaissé</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap">Équivalent Comptable</th>
-                      <th className="py-3 px-4 text-center whitespace-nowrap">Statut</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {displayedPayments.map((p: any, idx: number) => {
-                      const isWallet = isWalletDeposit(p);
-                      const displayDate = p.date ? new Date(p.date).toLocaleDateString('fr-FR') : 'Date scellée';
-                      const isUSD = p.currency === 'USD';
-                      const appliedRate = Number(p.exchange_rate_applied || 0);
+              <>
+                {/* Vue mobile (< md) : cartes empilées fluides */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {paginatedPayments.map((p: any, idx: number) => {
+                    const isWallet = isWalletDeposit(p);
+                    const displayDate = p.date ? formatLocalDate(p.date, undefined, 'Date scellée') : 'Date scellée';
+                    const isUSD = p.currency === 'USD';
+                    const appliedRate = Number(p.exchange_rate_applied || 0);
+                    const paymentTitle = getPaymentDisplayLabel(p);
 
-                      return (
-                        <tr key={p.id || idx} className={`transition-colors ${isWallet ? 'bg-blue-50/25 hover:bg-blue-50/50' : 'hover:bg-slate-50/60'}`}>
-                          <td className="py-3 px-4">
-                            <div className="flex flex-col">
-                              <span className={`font-mono font-bold px-1.5 py-0.5 rounded text-[10px] w-fit border ${isWallet ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-indigo-700 bg-indigo-50 border-indigo-100'}`}>
-                                {p.receipt_number || p.reference_number || `Reçu #${p.id.slice(0, 8)}`}
-                              </span>
-                              <span className="text-[10px] text-slate-400 mt-0.5">
-                                {displayDate}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3 px-4">
-                            {isWallet ? (
-                              <div>
-                                <div className="font-bold text-blue-900 text-xs flex items-center gap-1.5">
-                                  <Wallet size={13} className="text-blue-600 shrink-0" />
-                                  <span>Recharge Portefeuille {terminology.student}</span>
-                                </div>
-                                <span className="text-[9px] uppercase tracking-wider text-blue-600 font-semibold block">
-                                  Dépôt Portefeuille • Fonds Non Affectés aux Frais Scolaires
-                                </span>
-                              </div>
-                            ) : (
-                              <div>
-                                <div className="font-bold text-slate-800 text-xs">
-                                  {p.label || p.nature}
-                                </div>
-                                {p.fee_type && (
-                                  <span className="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">
-                                    Type: {p.fee_type}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-medium border ${isWallet ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200/60'}`}>
-                              {p.payment_method || 'Cash'}
+                    return (
+                      <div
+                        key={p.id || idx}
+                        className={`p-3.5 space-y-2 transition-colors ${isWallet ? 'bg-blue-50/25' : 'bg-white'}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`font-mono font-bold px-2 py-0.5 rounded text-[10px] border whitespace-nowrap ${isWallet ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-indigo-700 bg-indigo-50 border-indigo-100'}`}>
+                              {p.receipt_number || p.reference_number || `Reçu #${p.id.slice(0, 8)}`}
                             </span>
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            {isUSD ? (
-                              <div className="flex flex-col items-end">
-                                <span className="font-mono font-black text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded text-xs">
-                                  ${p.rawAmount?.toLocaleString()} USD
-                                </span>
-                                {appliedRate > 0 && (
-                                  <span className="text-[9px] font-mono text-slate-400 mt-0.5">
-                                    @ 1 USD = {appliedRate} HTG
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="font-mono font-black text-slate-800 text-xs">
-                                {Number(p.amount || 0).toLocaleString()} HTG
-                              </span>
+                            <span className="text-[10.5px] text-slate-400 whitespace-nowrap">{displayDate}</span>
+                          </div>
+                          {isWallet ? (
+                            <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 whitespace-nowrap shrink-0">
+                              <Wallet size={10} className="text-blue-600 shrink-0" />
+                              Portefeuille
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 whitespace-nowrap shrink-0">
+                              <CheckCircle2 size={10} className="text-emerald-600 shrink-0" />
+                              {p.status || 'VALIDE'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className={`font-bold text-xs leading-snug ${isWallet ? 'text-blue-900' : 'text-slate-800'}`}>
+                              {isWallet ? `Recharge Portefeuille ${terminology.student}` : paymentTitle}
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+                              {isWallet
+                                ? `Réserve personnelle • Hors ${feesLabel.toLowerCase()}`
+                                : p.fee_type === 'SCOLARITE'
+                                  ? terminology.tuition
+                                  : p.fee_type === 'INSCRIPTION'
+                                    ? terminology.enrollment
+                                    : p.fee_type}
+                            </div>
+                          </div>
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border whitespace-nowrap shrink-0 ${isWallet ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200/70'}`}>
+                            {p.payment_method || 'Cash'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                          <span className="font-mono font-bold text-slate-700 text-[11px] whitespace-nowrap">
+                            {isUSD ? `$${p.rawAmount?.toLocaleString()} USD` : `${Number(p.amount || 0).toLocaleString()} HTG`}
+                            {isUSD && appliedRate > 0 && (
+                              <span className="text-[9.5px] font-normal text-slate-400 ml-1">(@ {appliedRate})</span>
                             )}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            {isWallet ? (
-                              <span className="font-mono font-black text-blue-700 text-xs bg-blue-50 border border-blue-200 px-2 py-0.5 rounded inline-block" title={`Fonds disponibles sur le portefeuille de l'${terminology.student?.toLowerCase() || 'élève'}. Ce montant n'est pas débité pour les dettes scolaires.`}>
-                                +{Number(p.amount || 0).toLocaleString()} HTG (Portefeuille)
-                              </span>
-                            ) : (
-                              <span className="font-mono font-black text-emerald-700 text-xs bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded inline-block">
-                                +{Number(p.amount || 0).toLocaleString()} HTG
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            {isWallet ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
-                                <Wallet size={11} className="text-blue-600 shrink-0" />
-                                <span>PORTEFEUILLE DISPONIBLE</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                                <CheckCircle2 size={11} className="text-emerald-600 shrink-0" />
-                                <span>{p.status || 'VALIDE'}</span>
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-slate-50 font-black border-t-2 border-slate-200 text-slate-800">
-                      <td colSpan={4} className="py-3.5 px-4 text-right uppercase tracking-wider text-[10px] text-slate-500">
-                        Total Frais Scolaires Encaissés (Session) :
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono text-sm text-emerald-700">
-                        +{totalPaidHTG.toLocaleString()} HTG
-                      </td>
-                      <td className="py-3.5 px-4 text-center text-[10px] text-emerald-700 font-extrabold">
-                        {isDossierSolde ? 'Soldé à 100%' : 'Partiel'}
-                      </td>
-                    </tr>
-                    {Boolean(certifiedWalletBalanceHTG > 0) && (
-                      <tr className="bg-blue-50/30 border-t border-blue-100 font-bold text-slate-700 text-xs">
-                        <td colSpan={4} className="py-2 px-4 text-right uppercase tracking-wider text-[10px] text-blue-700">
-                          Solde Portefeuille Disponible (Fonds d'avance {terminology.student?.toLowerCase() || 'élève'}) :
-                        </td>
-                        <td className="py-2 px-4 text-right font-mono text-xs text-blue-700">
-                          +{certifiedWalletBalanceHTG.toLocaleString()} HTG
-                        </td>
-                        <td className="py-2 px-4 text-center text-[10px] text-blue-700 font-bold">
-                          Réserve {terminology.student || 'Élève'}
-                        </td>
+                          </span>
+                          <span className={`font-mono font-black text-[11px] px-2 py-0.5 rounded border whitespace-nowrap ${isWallet ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-emerald-700 bg-emerald-50 border-emerald-100'}`}>
+                            +{Number(p.amount || 0).toLocaleString()} HTG
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Vue tablette & desktop (>= md) : tableau compact */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50/90 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500 tracking-wider">
+                        <th className="py-2.5 px-3.5 whitespace-nowrap">Réf. / Date</th>
+                        <th className="py-2.5 px-3.5 whitespace-nowrap">Rubrique & Nature</th>
+                        <th className="py-2.5 px-3 whitespace-nowrap">Mode</th>
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Encaissé</th>
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Équivalent</th>
+                        <th className="py-2.5 px-3.5 text-center whitespace-nowrap">Statut</th>
                       </tr>
-                    )}
-                  </tfoot>
-                </table>
-              </ResponsiveTableWrapper>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {paginatedPayments.map((p: any, idx: number) => {
+                        const isWallet = isWalletDeposit(p);
+                        const displayDate = p.date ? formatLocalDate(p.date, undefined, 'Date scellée') : 'Date scellée';
+                        const isUSD = p.currency === 'USD';
+                        const appliedRate = Number(p.exchange_rate_applied || 0);
+                        const paymentTitle = getPaymentDisplayLabel(p);
+
+                        return (
+                          <tr key={p.id || idx} className={`transition-colors ${isWallet ? 'bg-blue-50/25 hover:bg-blue-50/50' : 'hover:bg-slate-50/60'}`}>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <div className="flex flex-col gap-0.5">
+                                <span className={`font-mono font-bold px-2 py-0.5 rounded text-[10.5px] w-fit border whitespace-nowrap ${isWallet ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-indigo-700 bg-indigo-50 border-indigo-100'}`}>
+                                  {p.receipt_number || p.reference_number || `Reçu #${p.id.slice(0, 8)}`}
+                                </span>
+                                <span className="text-[10px] text-slate-400">
+                                  {displayDate}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3.5 min-w-[170px]">
+                              {isWallet ? (
+                                <div>
+                                  <div className="font-bold text-blue-900 text-xs flex items-center gap-1.5">
+                                    <Wallet size={13} className="text-blue-600 shrink-0" />
+                                    <span>Recharge Portefeuille {terminology.student}</span>
+                                  </div>
+                                  <span className="text-[9.5px] text-blue-600/90 font-medium block">
+                                    Réserve personnelle • Hors {feesLabel.toLowerCase()}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div>
+                                  <div className="font-bold text-slate-800 text-xs leading-snug">
+                                    {paymentTitle}
+                                  </div>
+                                  {p.fee_type && (
+                                    <span className="text-[9.5px] uppercase tracking-wider text-slate-400 font-semibold">
+                                      {p.fee_type === 'SCOLARITE' ? terminology.tuition : p.fee_type === 'INSCRIPTION' ? terminology.enrollment : p.fee_type}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-semibold border whitespace-nowrap ${isWallet ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200/70'}`}>
+                                {p.payment_method || 'Cash'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              {isUSD ? (
+                                <div className="flex flex-col items-end">
+                                  <span className="font-mono font-black text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded text-xs whitespace-nowrap">
+                                    ${p.rawAmount?.toLocaleString()} USD
+                                  </span>
+                                  {appliedRate > 0 && (
+                                    <span className="text-[9px] font-mono text-slate-400 mt-0.5">
+                                      @ 1 USD = {appliedRate} HTG
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="font-mono font-black text-slate-800 text-xs whitespace-nowrap">
+                                  {Number(p.amount || 0).toLocaleString()} HTG
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              {isWallet ? (
+                                <span className="font-mono font-black text-blue-700 text-[11px] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded inline-block whitespace-nowrap" title={`Fonds disponibles sur le portefeuille de l'${studentLower}. Ce montant n'est pas imputé sur les ${feesLabel.toLowerCase()}.`}>
+                                  +{Number(p.amount || 0).toLocaleString()} HTG
+                                </span>
+                              ) : (
+                                <span className="font-mono font-black text-emerald-700 text-[11px] bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded inline-block whitespace-nowrap">
+                                  +{Number(p.amount || 0).toLocaleString()} HTG
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3.5 text-center whitespace-nowrap">
+                              {isWallet ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200 whitespace-nowrap">
+                                  <Wallet size={11} className="text-blue-600 shrink-0" />
+                                  <span>Portefeuille</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 whitespace-nowrap">
+                                  <CheckCircle2 size={11} className="text-emerald-600 shrink-0" />
+                                  <span>{p.status || 'VALIDE'}</span>
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Barre de pagination responsive */}
+                <div className="px-3.5 sm:px-5 py-2.5 bg-white border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                  <div className="flex items-center justify-between sm:justify-start gap-3">
+                    <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">
+                      <span className="font-bold text-slate-800">{grandLivreStartIdx + 1}–{grandLivreEndIdx}</span> sur{' '}
+                      <span className="font-bold text-slate-800">{displayedPayments.length}</span> flux
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 font-medium whitespace-nowrap">
+                      <span>Afficher</span>
+                      <select
+                        value={grandLivrePageSize}
+                        onChange={(e) => setGrandLivrePageSize(Number(e.target.value))}
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+                        aria-label={`Nombre de transactions par page pour ${terminology.student}`}
+                      >
+                        <option value={5}>5</option>
+                        <option value={8}>8</option>
+                        <option value={15}>15</option>
+                        <option value={25}>25</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {totalGrandLivrePages > 1 && (
+                    <div className="flex items-center justify-center sm:justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setGrandLivrePage(p => Math.max(1, p - 1))}
+                        disabled={safeGrandLivrePage <= 1}
+                        className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer inline-flex items-center gap-1 text-[11px] font-bold"
+                        aria-label="Page précédente"
+                      >
+                        <ChevronLeft size={14} />
+                        <span className="hidden sm:inline">Préc.</span>
+                      </button>
+
+                      {/* Numéros de page sur tablette/desktop */}
+                      <div className="hidden sm:flex items-center gap-1">
+                        {Array.from({ length: totalGrandLivrePages }, (_, i) => i + 1)
+                          .filter(pg => pg === 1 || pg === totalGrandLivrePages || Math.abs(pg - safeGrandLivrePage) <= 1)
+                          .reduce<(number | 'ellipsis')[]>((acc, pg, i, arr) => {
+                            if (i > 0 && pg - arr[i - 1] > 1) acc.push('ellipsis');
+                            acc.push(pg);
+                            return acc;
+                          }, [])
+                          .map((item, idx) =>
+                            item === 'ellipsis' ? (
+                              <span key={`el-${idx}`} className="px-1.5 text-slate-400 text-[11px] font-bold">…</span>
+                            ) : (
+                              <button
+                                key={item}
+                                type="button"
+                                onClick={() => setGrandLivrePage(item)}
+                                className={`min-w-[28px] h-7 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                  safeGrandLivrePage === item
+                                    ? 'bg-slate-900 text-white shadow-xs'
+                                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                {item}
+                              </button>
+                            )
+                          )}
+                      </div>
+
+                      {/* Indicateur compact sur mobile */}
+                      <span className="sm:hidden px-2.5 text-[11px] font-bold text-slate-700 font-mono whitespace-nowrap">
+                        {safeGrandLivrePage} / {totalGrandLivrePages}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => setGrandLivrePage(p => Math.min(totalGrandLivrePages, p + 1))}
+                        disabled={safeGrandLivrePage >= totalGrandLivrePages}
+                        className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer inline-flex items-center gap-1 text-[11px] font-bold"
+                        aria-label="Page suivante"
+                      >
+                        <span className="hidden sm:inline">Suiv.</span>
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Totaux cumulés globaux (toujours calculés sur tout le dossier, jamais la seule page) */}
+                <div className="bg-slate-50 border-t-2 border-slate-200 divide-y divide-blue-100/80">
+                  <div className="px-3.5 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="uppercase tracking-wider text-[10px] font-black text-slate-500">
+                      Total {feesLabel} Encaissés (Cumulé • {validFeePayments.length} reçu(s))
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-mono font-black text-sm text-emerald-700 whitespace-nowrap">
+                        +{totalPaidHTG.toLocaleString()} HTG
+                      </span>
+                      <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                        isDossierSolde
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}>
+                        {isDossierSolde ? 'Soldé à 100%' : 'Partiel'}
+                      </span>
+                    </div>
+                  </div>
+                  {Boolean(certifiedWalletBalanceHTG > 0) && (
+                    <div className="px-3.5 sm:px-5 py-2.5 bg-blue-50/40 flex flex-wrap items-center justify-between gap-2">
+                      <span className="uppercase tracking-wider text-[10px] font-bold text-blue-700">
+                        Solde Portefeuille Disponible (Réserve {studentLower})
+                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono font-black text-xs text-blue-700 whitespace-nowrap">
+                          +{certifiedWalletBalanceHTG.toLocaleString()} HTG
+                        </span>
+                        <span className="text-[10px] font-bold text-blue-700 whitespace-nowrap">
+                          Réserve {terminology.student || 'Élève'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
 
@@ -2008,7 +2595,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
                 {payments.map(p => {
-                  const displayDate = p.date ? new Date(p.date).toLocaleDateString('fr-FR') : 'Date inconnue';
+                  const displayDate = p.date ? formatLocalDate(p.date, undefined, 'Date inconnue') : 'Date inconnue';
                   const isUSD = p.currency === 'USD';
                   const appliedRate = p.exchange_rate_applied;
                   return (
@@ -2042,48 +2629,135 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             </div>
           </div>
 
-          {/* Disciplinary Records */}
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-            <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center gap-3">
-              <History className="text-rose-600" size={20} />
-              <h3 className="font-bold text-gray-900 text-sm uppercase tracking-wider">Discipline</h3>
-            </div>
-            <div className="p-6 space-y-4">
-              {disciplinaryRecords.length === 0 ? (
-                <div className="text-center py-8 space-y-2">
-                  <CheckCircle2 className="mx-auto text-emerald-500" size={32} />
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Conduite Exemplaire</p>
-                  <p className="text-[10px] text-gray-500">Aucun incident répertorié au dossier.</p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {disciplinaryRecords.map(rec => (
-                    <div key={rec.id} className="p-4 bg-rose-50 border border-rose-100 rounded-xl space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black text-rose-600 uppercase tracking-widest">{rec.type}</span>
-                        <span className="text-[10px] font-bold text-gray-400">{new Date(rec.incident_date).toLocaleDateString()}</span>
-                      </div>
-                      <p className="text-xs font-bold text-rose-900">{rec.description}</p>
-                      {rec.sanction && (
-                        <div className="pt-2 border-t border-rose-200/50">
-                          <p className="text-[10px] font-black text-rose-800 uppercase tracking-widest">Sanction : {rec.sanction}</p>
-                        </div>
+          {/* Disciplinary Records (Multi-tenant & annexe scoped) */}
+          {(isDisciplineEnabled || disciplinaryRecords.length > 0) && (
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+              <div className="px-4 sm:px-5 lg:px-6 py-3.5 sm:py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
+                    <History className="text-rose-600" size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-bold text-gray-900 text-xs sm:text-sm uppercase tracking-wider truncate">
+                        {disciplineTitle}
+                      </h3>
+                      {disciplinaryRecords.length > 0 && (
+                        <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-black border shrink-0 ${
+                          activeDisciplinaryRecords.length > 0
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}>
+                          {activeDisciplinaryRecords.length} actif{activeDisciplinaryRecords.length > 1 ? 's' : ''}
+                        </span>
                       )}
                     </div>
-                  ))}
+                    {hasMultiCampus && studentCampusName && (
+                      <p className="text-[10px] text-slate-500 font-semibold flex items-center gap-1 mt-0.5 truncate">
+                        <Building2 size={10} className="text-indigo-500 shrink-0" />
+                        <span className="truncate">{studentCampusName}</span>
+                      </p>
+                    )}
+                  </div>
                 </div>
+                {isDisciplineEnabled && canManageDiscipline && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/discipline')}
+                    className="text-[10px] font-black text-indigo-600 hover:text-indigo-800 uppercase tracking-wider inline-flex items-center gap-0.5 cursor-pointer shrink-0"
+                    title={`Ouvrir le registre ${disciplineTitle.toLowerCase()}`}
+                  >
+                    <span>Registre</span>
+                    <ChevronRight size={12} />
+                  </button>
+                )}
+              </div>
+
+              <div className="p-4 sm:p-5 lg:p-6">
+                {disciplinaryRecords.length === 0 ? (
+                  <div className="text-center py-5 sm:py-6 space-y-2">
+                    <CheckCircle2 className="mx-auto text-emerald-500" size={30} />
+                    <p className="text-[11px] sm:text-xs font-black text-slate-500 uppercase tracking-widest">
+                      Conduite Exemplaire
+                    </p>
+                    <p className="text-[11px] sm:text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
+                      Aucun incident répertorié au dossier de {studentDemonstrative}.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3 max-h-96 overflow-y-auto pr-0.5 custom-scrollbar">
+                    {disciplinaryRecords.map((rec: any) => {
+                      const typeMeta = getIncidentTypeMeta(rec.incident_type || rec.type);
+                      const statusMeta = getIncidentStatusMeta(rec.status);
+                      const sanctionLabel = formatSanctionLabel(rec);
+                      const sessionLabel = rec.academic_year?.label || enrollmentYearLabels.get(rec.academic_year_id) || null;
+                      const isCancelled = String(rec.status || '').toUpperCase() === 'ANNULÉ';
+                      return (
+                        <div
+                          key={rec.id}
+                          className={`p-3.5 sm:p-4 rounded-xl border space-y-2 transition-colors ${
+                            isCancelled
+                              ? 'bg-slate-50/80 border-slate-200 opacity-75'
+                              : 'bg-rose-50/60 border-rose-100'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                              <span className={`px-2 py-0.5 rounded-md border text-[9.5px] font-black uppercase tracking-wider ${typeMeta.cls}`}>
+                                {typeMeta.label}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full border text-[9.5px] font-bold ${statusMeta.cls}`}>
+                                {statusMeta.label}
+                              </span>
+                              {sessionLabel && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-white/80 border border-slate-200 text-[9.5px] font-mono font-bold text-slate-600">
+                                  {sessionLabel}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] font-mono font-bold text-slate-500 shrink-0">
+                              {formatLocalDate(rec.incident_date, undefined, 'Date inconnue')}
+                            </span>
+                          </div>
+                          {rec.description && (
+                            <p className={`text-xs font-semibold leading-relaxed break-words ${isCancelled ? 'text-slate-600 line-through' : 'text-rose-950'}`}>
+                              {rec.description}
+                            </p>
+                          )}
+                          {sanctionLabel && (
+                            <div className="pt-2 border-t border-rose-200/60">
+                              <p className="text-[10px] font-black text-rose-800 uppercase tracking-wider break-words">
+                                Sanction : <span className="font-bold normal-case tracking-normal text-rose-900">{sanctionLabel}</span>
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Notes & Observations (Multi-tenant & annexe scoped) */}
+          <div className="bg-amber-50/90 rounded-2xl border border-amber-200/90 p-4 sm:p-5 lg:p-6 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-amber-800 min-w-0">
+                <div className="w-7 h-7 rounded-lg bg-amber-100 border border-amber-200/80 flex items-center justify-center shrink-0">
+                  <FileText size={15} />
+                </div>
+                <h3 className="font-bold text-xs sm:text-sm uppercase tracking-wider truncate">Observations</h3>
+              </div>
+              {hasMultiCampus && studentCampusName && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/75 border border-amber-200 text-[9.5px] font-bold text-amber-800 shrink-0 max-w-full">
+                  <Building2 size={10} className="shrink-0" />
+                  <span className="truncate max-w-[140px]">{studentCampusName}</span>
+                </span>
               )}
             </div>
-          </div>
-
-          {/* Notes & Observations */}
-          <div className="bg-amber-50 rounded-2xl border border-amber-200 p-6 space-y-3">
-            <div className="flex items-center gap-2 text-amber-700">
-              <FileText size={18} />
-              <h3 className="font-bold text-sm uppercase tracking-wider">Observations</h3>
-            </div>
-            <p className="text-xs font-medium text-amber-800 leading-relaxed italic">
-              {student.notes || `Aucune observation particulière n'a été consignée pour cet ${terminology.student.toLowerCase()}.`}
+            <p className={`text-xs sm:text-[13px] font-medium text-amber-900 leading-relaxed break-words whitespace-pre-line ${student.notes ? '' : 'italic text-amber-800/90'}`}>
+              {student.notes || `Aucune observation particulière n'a été consignée pour ${studentDemonstrative}.`}
             </p>
           </div>
         </div>
@@ -2262,6 +2936,269 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
         />
       )}
 
+
+      {/* Campaign Surplus -> Wallet Transfer Modal */}
+      {surplusTransferTarget && (
+        <Modal
+          isOpen={true}
+          onClose={() => !isTransferringSurplus && setSurplusTransferTarget(null)}
+          title="Transférer le surplus au portefeuille"
+          type="info"
+          confirmLabel={isTransferringSurplus ? 'Transfert...' : `Transférer ${Math.round(surplusTransferTarget.surplus).toLocaleString('fr-FR')} ${surplusTransferTarget.campaign.currency}`}
+          cancelLabel="Annuler"
+          isLoading={isTransferringSurplus}
+          onConfirm={async () => {
+            if (!user?.school_id || !student?.id || !surplusTransferTarget) return;
+            setIsTransferringSurplus(true);
+            const { campaign: camp, surplus, sourcePayment, isExactMatch } = surplusTransferTarget;
+            const targetYearId = activeAcademicYear?.id || sourcePayment.academic_year_id || camp.academic_year_id || null;
+            const creditLabel = `Crédit Portefeuille (Surplus campagne)`;
+            try {
+              if (isExactMatch) {
+                const { error: updErr } = await supabase
+                  .from('payments')
+                  .update({
+                    fee_type: 'CREDIT_PORTEFEUILLE',
+                    type: 'CREDIT_PORTEFEUILLE',
+                    nature: creditLabel,
+                    ad_hoc_campaign_id: null,
+                    ...(targetYearId ? { academic_year_id: targetYearId } : {})
+                  })
+                  .eq('id', sourcePayment.id)
+                  .eq('school_id', user.school_id);
+                if (updErr) throw updErr;
+              } else {
+                const srcAmt = Number(sourcePayment.amount || 0);
+                const keepAmt = Math.max(0, Math.round((srcAmt - surplus) * 100) / 100);
+                const baseRef = sourcePayment.receipt_number || sourcePayment.reference_number || `RCP-${String(sourcePayment.id).slice(0, 8).toUpperCase()}`;
+                const { error: updErr } = await supabase
+                  .from('payments')
+                  .update({
+                    amount: keepAmt,
+                    amount_htg_equivalent: keepAmt
+                  })
+                  .eq('id', sourcePayment.id)
+                  .eq('school_id', user.school_id);
+                if (updErr) throw updErr;
+
+                const { error: insErr } = await supabase
+                  .from('payments')
+                  .insert([{
+                    school_id: user.school_id,
+                    campus_id: sourcePayment.campus_id || student.campus_id || null,
+                    student_id: student.id,
+                    academic_year_id: targetYearId,
+                    amount: surplus,
+                    amount_htg_equivalent: surplus,
+                    currency: camp.currency || 'HTG',
+                    exchange_rate_applied: Number(sourcePayment.exchange_rate_applied || school?.exchange_rate || 132.5),
+                    payment_method: sourcePayment.payment_method || 'Cash',
+                    fee_type: 'CREDIT_PORTEFEUILLE',
+                    type: 'CREDIT_PORTEFEUILLE',
+                    nature: creditLabel,
+                    ad_hoc_campaign_id: null,
+                    reference_number: `${baseRef}-SURPLUS`,
+                    status: 'VALIDE'
+                  }]);
+                if (insErr) throw insErr;
+              }
+
+              AuditLogger.log({
+                school_id: user.school_id,
+                user_id: user.id,
+                action: 'UPDATE',
+                entity_type: 'payment',
+                entity_id: sourcePayment.id,
+                details: {
+                  type: 'transfer_campaign_surplus_to_wallet',
+                  student_id: student.id,
+                  campaign_id: camp.id,
+                  campaign_name: camp.name,
+                  amount: surplus,
+                  currency: camp.currency || 'HTG',
+                  mode: isExactMatch ? 'reclassify' : 'split',
+                  target_academic_year_id: targetYearId
+                }
+              });
+
+              emitFinanceDataUpdated(user.school_id);
+              toast.success(`Surplus de ${Math.round(surplus).toLocaleString('fr-FR')} ${camp.currency} transféré au portefeuille de l'élève.`);
+              setSurplusTransferTarget(null);
+              if (id) {
+                await fetchStudentData(id);
+              }
+            } catch (err: any) {
+              console.error('Erreur transfert surplus vers portefeuille:', err);
+              toast.error(err?.message || "Impossible de transférer ce surplus vers le portefeuille.");
+            } finally {
+              setIsTransferringSurplus(false);
+            }
+          }}
+        >
+          <div className="space-y-3 text-left text-xs text-slate-600">
+            <p className="leading-relaxed">
+              Le trop-perçu sur <strong className="text-slate-900">{surplusTransferTarget.campaign.name}</strong> ({surplusTransferTarget.campaign.academic_year?.label || 'Session précédente'}) sera converti en <strong>crédit portefeuille</strong> disponible sur la session active (<strong className="text-indigo-700">{activeAcademicYear?.label || 'en cours'}</strong>).
+            </p>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Barème exigé</span>
+                <span className="font-mono font-bold text-slate-800">{Math.round(surplusTransferTarget.requiredAmount).toLocaleString('fr-FR')} {surplusTransferTarget.campaign.currency}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Total encaissé</span>
+                <span className="font-mono font-bold text-emerald-700">{Math.round(surplusTransferTarget.totalPaid).toLocaleString('fr-FR')} {surplusTransferTarget.campaign.currency}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-1.5">
+                <span className="font-bold text-amber-800">Surplus transféré</span>
+                <span className="font-mono font-black text-amber-800">+{Math.round(surplusTransferTarget.surplus).toLocaleString('fr-FR')} {surplusTransferTarget.campaign.currency}</span>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              {surplusTransferTarget.isExactMatch
+                ? <>Le reçu <strong className="font-mono text-slate-700">{surplusTransferTarget.sourcePayment.receipt_number || surplusTransferTarget.sourcePayment.reference_number || `#${String(surplusTransferTarget.sourcePayment.id).slice(0, 8)}`}</strong> sera reclassé en crédit portefeuille sans double comptage.</>
+                : <>Le reçu <strong className="font-mono text-slate-700">{surplusTransferTarget.sourcePayment.receipt_number || surplusTransferTarget.sourcePayment.reference_number || `#${String(surplusTransferTarget.sourcePayment.id).slice(0, 8)}`}</strong> sera ventilé pour isoler exactement ce surplus en crédit portefeuille sans double comptage.</>
+              }
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {/* Campaign Surplus Cancellation Modal */}
+      {surplusCancelTarget && (
+        <Modal
+          isOpen={true}
+          onClose={() => !isCancellingSurplus && setSurplusCancelTarget(null)}
+          title="Annuler le surplus encaissé"
+          type="danger"
+          confirmLabel={isCancellingSurplus ? 'Annulation...' : `Annuler ${Math.round(surplusCancelTarget.surplus).toLocaleString('fr-FR')} ${surplusCancelTarget.campaign.currency}`}
+          confirmDisabled={!cancelSurplusReason.trim()}
+          cancelLabel="Fermer"
+          isLoading={isCancellingSurplus}
+          onConfirm={async () => {
+            if (!user?.school_id || !student?.id || !surplusCancelTarget) return;
+            const trimmedReason = cancelSurplusReason.trim();
+            if (!trimmedReason) return;
+            setIsCancellingSurplus(true);
+            const { campaign: camp, surplus, sourcePayment, isExactMatch } = surplusCancelTarget;
+            try {
+              if (isExactMatch) {
+                const { error: updErr } = await supabase
+                  .from('payments')
+                  .update({
+                    status: 'ANNULE',
+                    cancel_reason: trimmedReason
+                  })
+                  .eq('id', sourcePayment.id)
+                  .eq('school_id', user.school_id);
+                if (updErr) throw updErr;
+              } else {
+                const srcAmt = Number(sourcePayment.amount || 0);
+                const keepAmt = Math.max(0, Math.round((srcAmt - surplus) * 100) / 100);
+                const baseRef = sourcePayment.receipt_number || sourcePayment.reference_number || `RCP-${String(sourcePayment.id).slice(0, 8).toUpperCase()}`;
+                const { error: updErr } = await supabase
+                  .from('payments')
+                  .update({
+                    amount: keepAmt,
+                    amount_htg_equivalent: keepAmt
+                  })
+                  .eq('id', sourcePayment.id)
+                  .eq('school_id', user.school_id);
+                if (updErr) throw updErr;
+
+                const { error: insErr } = await supabase
+                  .from('payments')
+                  .insert([{
+                    school_id: user.school_id,
+                    campus_id: sourcePayment.campus_id || student.campus_id || null,
+                    student_id: student.id,
+                    academic_year_id: sourcePayment.academic_year_id || camp.academic_year_id || null,
+                    amount: surplus,
+                    amount_htg_equivalent: surplus,
+                    currency: camp.currency || 'HTG',
+                    exchange_rate_applied: Number(sourcePayment.exchange_rate_applied || school?.exchange_rate || 132.5),
+                    payment_method: sourcePayment.payment_method || 'Cash',
+                    fee_type: sourcePayment.fee_type || 'DIVERS',
+                    type: sourcePayment.type || camp.name,
+                    nature: `${camp.name} (Surplus annulé)`,
+                    ad_hoc_campaign_id: camp.id,
+                    reference_number: `${baseRef}-ANNULE`,
+                    status: 'ANNULE',
+                    cancel_reason: trimmedReason
+                  }]);
+                if (insErr) throw insErr;
+              }
+
+              AuditLogger.log({
+                school_id: user.school_id,
+                user_id: user.id,
+                action: 'UPDATE',
+                entity_type: 'payment',
+                entity_id: sourcePayment.id,
+                details: {
+                  type: 'cancel_campaign_surplus',
+                  student_id: student.id,
+                  campaign_id: camp.id,
+                  campaign_name: camp.name,
+                  amount: surplus,
+                  currency: camp.currency || 'HTG',
+                  mode: isExactMatch ? 'void_receipt' : 'split_void',
+                  reason: trimmedReason
+                }
+              });
+
+              emitFinanceDataUpdated(user.school_id);
+              toast.success(`Surplus de ${Math.round(surplus).toLocaleString('fr-FR')} ${camp.currency} annulé avec traçabilité conservée.`);
+              setSurplusCancelTarget(null);
+              setCancelSurplusReason('');
+              if (id) {
+                await fetchStudentData(id);
+              }
+            } catch (err: any) {
+              console.error('Erreur annulation surplus:', err);
+              toast.error(err?.message || "Impossible d'annuler ce surplus.");
+            } finally {
+              setIsCancellingSurplus(false);
+            }
+          }}
+        >
+          <div className="space-y-3 text-left text-xs text-slate-600">
+            <p className="leading-relaxed">
+              Le trop-perçu sur <strong className="text-slate-900">{surplusCancelTarget.campaign.name}</strong> ({surplusCancelTarget.campaign.academic_year?.label || 'Session précédente'}) sera marqué <strong>ANNULÉ</strong> — la ligne restera archivée pour l'audit sans compter dans les recettes ni dans le solde élève.
+            </p>
+            <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 p-3 space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-600">Reçu concerné</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {surplusCancelTarget.sourcePayment.receipt_number || surplusCancelTarget.sourcePayment.reference_number || `#${String(surplusCancelTarget.sourcePayment.id).slice(0, 8)}`}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Montant annulé</span>
+                <span className="font-mono font-black text-rose-700">
+                  -{Math.round(surplusCancelTarget.surplus).toLocaleString('fr-FR')} {surplusCancelTarget.campaign.currency}
+                </span>
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Motif d'annulation (obligatoire)
+              </label>
+              <textarea
+                rows={2}
+                value={cancelSurplusReason}
+                onChange={(e) => setCancelSurplusReason(e.target.value)}
+                placeholder="Ex: Doublon de saisie ou remboursement effectué au parent"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 resize-none"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              {surplusCancelTarget.isExactMatch
+                ? 'Le reçu sera simplement passé au statut ANNULÉ sans aucune suppression physique.'
+                : 'Le reçu sera ventilé pour ne marquer ANNULÉ que la fraction correspondant exactement au surplus.'}
+            </p>
+          </div>
+        </Modal>
+      )}
 
     </div>
   );

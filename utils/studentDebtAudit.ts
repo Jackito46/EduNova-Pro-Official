@@ -63,11 +63,12 @@ const isSupplyPayment = (p: any): boolean => {
 
 const isCampaignPayment = (p: any, campaignsForYear: any[]): boolean => {
   const ft = String(p.fee_type || '').toUpperCase();
+  const tp = String(p.type || '').toUpperCase();
+  const text = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
+  if (ft === 'CREDIT_PORTEFEUILLE' || tp === 'CREDIT_PORTEFEUILLE' || text.includes('portefeuille')) return false;
   const campRel = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
   if (p.ad_hoc_campaign_id || p.campaign_id || campRel?.id) return true;
   if (ft === 'AD_HOC' || ft === 'CAMPAGNE' || ft === 'CAMPAIGN') return true;
-
-  const text = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
   if (text.includes('campagne') || text.includes('adhoc') || text.includes('ad-hoc')) return true;
 
   return (campaignsForYear || []).some((fee: any) => {
@@ -166,7 +167,7 @@ export async function computeCertifiedStudentArrears({
           .eq('student_id', studentId),
         supabase
           .from('payments')
-          .select('*, campaign:ad_hoc_campaigns(id, name)')
+          .select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)')
           .eq('student_id', studentId),
         supabase
           .from('student_ad_hoc_fees')
@@ -330,12 +331,18 @@ export async function computeCertifiedStudentArrears({
     }
     const allAdHocFees = Array.from(adHocByCampaignMap.values());
 
+    const getEffectivePayYearId = (p: any): string | null => {
+      const pCamp = Array.isArray(p?.campaign) ? p.campaign[0] : p?.campaign;
+      return pCamp?.academic_year_id || p?.academic_year_id || null;
+    };
+
     // Rattacher à la dernière session auditable les paiements sans année OU dont l'année n'appartient à aucune inscription existante (et n'est pas l'année exclue)
     const enrolledYearIds = new Set(allEnrollments.map(e => e.academic_year_id));
     const unallocatedPayments = validFeePayments.filter((p) => {
-      if (!p.academic_year_id) return true;
-      if (excludeYearId && p.academic_year_id === excludeYearId) return false;
-      return !enrolledYearIds.has(p.academic_year_id);
+      const effYr = getEffectivePayYearId(p);
+      if (!effYr) return true;
+      if (excludeYearId && effYr === excludeYearId) return false;
+      return !enrolledYearIds.has(effYr);
     });
 
     let totalArrears = 0;
@@ -359,7 +366,7 @@ export async function computeCertifiedStudentArrears({
         null;
 
       // Paiements attribués à cette année (plus les paiements non tagués rattachés à la session auditable la plus récente)
-      const yearSpecificPayments = validFeePayments.filter(p => p.academic_year_id === yrId);
+      const yearSpecificPayments = validFeePayments.filter(p => getEffectivePayYearId(p) === yrId);
       const yearPayments = isLatestAuditableSession
         ? [...yearSpecificPayments, ...unallocatedPayments]
         : yearSpecificPayments;

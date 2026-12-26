@@ -260,13 +260,13 @@ const DisciplinaryView: React.FC<{ user: UserProfile }> = ({ user }) => {
         studentIncidentCounts[r.student_id] = (studentIncidentCounts[r.student_id] || 0) + 1;
       });
 
-      // 4. Fetch Enrolled Students for this academic year + Students fallback
+      // 4. Fetch Enrolled Students strictly scoped to school & target academic year
       let enrollQuery = supabase
         .from('enrollments')
         .select('id, student_id, class_id, academic_year_id, status');
       
       if (user.school_id) {
-        enrollQuery = enrollQuery.or(`school_id.eq.${user.school_id},school_id.is.null`);
+        enrollQuery = enrollQuery.eq('school_id', user.school_id);
       }
       if (yearId) {
         enrollQuery = enrollQuery.eq('academic_year_id', yearId);
@@ -274,23 +274,24 @@ const DisciplinaryView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       const { data: enrollData } = await enrollQuery;
 
-      // Query all students for this school
+      // Query students strictly scoped to this school
       let stQuery = supabase
         .from('students')
         .select('id, first_name, last_name, class_id, status')
         .order('last_name', { ascending: true });
 
       if (user.school_id) {
-        stQuery = stQuery.or(`school_id.eq.${user.school_id},school_id.is.null`);
+        stQuery = stQuery.eq('school_id', user.school_id);
       }
 
       const { data: allStudentsData } = await stQuery;
       const allStudents = allStudentsData || [];
 
-      // Create enrollment map by student_id
+      // Create enrollment map by student_id (valid non-cancelled enrollments only)
       const enrollmentByStudent = new Map<string, { class_id: string; status?: string }>();
       (enrollData || []).forEach((e: any) => {
-        if (e.student_id) {
+        const st = String(e.status || '').toUpperCase();
+        if (e.student_id && !['ANNULE', 'ANNULÉ', 'CANCELLED', 'REJECTED', 'REJETE', 'REJETÉ'].includes(st)) {
           enrollmentByStudent.set(e.student_id, { class_id: e.class_id, status: e.status });
         }
       });
@@ -299,16 +300,19 @@ const DisciplinaryView: React.FC<{ user: UserProfile }> = ({ user }) => {
       const seenStudentIds = new Set<string>();
 
       allStudents.forEach((stu: any) => {
-        // Skip deleted/archived students
-        const stuStatus = stu.status || '';
-        if (stuStatus === 'Archivé' || stuStatus === 'Supprimé' || stuStatus === 'ARCHIVED' || stuStatus === 'DELETED') {
+        // Skip deleted/archived/inactive students
+        const stuStatus = String(stu.status || '').toUpperCase();
+        if (['ARCHIVÉ', 'ARCHIVE', 'ARCHIVED', 'SUPPRIMÉ', 'SUPPRIME', 'DELETED', 'INACTIF', 'RADIÉ', 'RADIE'].includes(stuStatus)) {
           return;
         }
 
         const enrollment = enrollmentByStudent.get(stu.id);
+        // When scoped to a target academic year, exclude students not enrolled in that session
+        if (yearId && !enrollment) {
+          return;
+        }
         const resolvedClassId = enrollment?.class_id || stu.class_id;
         
-        // If year is filtered and enrollments exist, prefer students enrolled in the year or belonging to school classes
         if (seenStudentIds.has(stu.id)) return;
         seenStudentIds.add(stu.id);
 

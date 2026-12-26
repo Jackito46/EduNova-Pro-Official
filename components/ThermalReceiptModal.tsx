@@ -4,7 +4,6 @@ import {
   Printer, 
   Copy, 
   Check, 
-  MessageSquare, 
   Download, 
   ShieldCheck, 
   QrCode, 
@@ -242,24 +241,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
     }
   };
 
-  // Partager via WhatsApp
-  const handleShareWhatsApp = () => {
-    const parentPhone = receiptData?.parentPhone || '';
-    const cleanPhone = parentPhone.replace(/[^0-9]/g, '');
-    const message = encodeURIComponent(
-      `🎓 *${schoolDetails.name}*\n` +
-      `Bonjour, voici le reçu officiel de versement pour *${receiptData?.studentName}* (${receiptData?.studentClass || 'Classe'}).\n\n` +
-      `📄 *Reçu N° :* #${transactionRef}\n` +
-      `💰 *Montant :* ${Number(receiptData?.amount || 0).toLocaleString('fr-FR')} ${receiptData?.currency}\n` +
-      `🏷️ *Motif :* ${receiptData?.feeTypeLabel || receiptData?.feeType}\n` +
-      `📅 *Date :* ${formattedDateTime.date}\n` +
-      (receiptData?.remainingAmount !== undefined ? `⚖️ *Reste motif :* ${Number(receiptData.remainingAmount).toLocaleString('fr-FR')} ${receiptData.currency}\n` : '') +
-      `🔒 *Vérification officielle :* ${qrVerificationUrl}\n\n` +
-      `_EduNova Pro • Économat certifié_`
-    );
-    const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${message}` : `https://wa.me/?text=${message}`;
-    window.open(waUrl, '_blank');
-  };
+  // Partage WhatsApp désactivé volontairement après encaissement
 
   if (!isOpen || !receiptData) return null;
 
@@ -599,19 +581,9 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
             </div>
           </div>
 
-          {/* FOOTER ACTIONS MODAL : IMPRIMER, WHATSAPP, COPIER, TÉLÉCHARGER */}
+          {/* FOOTER ACTIONS MODAL : IMPRIMER, COPIER, TÉLÉCHARGER */}
           <div className="bg-slate-50 px-4 sm:px-6 py-3.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              {/* Partager WhatsApp */}
-              <button
-                type="button"
-                onClick={handleShareWhatsApp}
-                className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                title="Partager le reçu directement au parent via WhatsApp"
-              >
-                <MessageSquare size={14} className="text-emerald-600" />
-                <span className="hidden sm:inline">WhatsApp</span>
-              </button>
 
               {/* Copier le texte */}
               <button

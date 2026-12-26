@@ -458,7 +458,7 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
             .eq('academic_year_id', selectedYear),
           supabase
             .from('payments')
-            .select('*')
+            .select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)')
             .eq('school_id', user.school_id),
           supabase
             .from('student_ad_hoc_fees')
@@ -567,9 +567,11 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
             const pStudentIdClean = String(p.student_id).trim().toLowerCase();
             if (pStudentIdClean !== studentIdClean) return false;
 
-            // Isolation stricte par année académique (aucune fuite des paiements non tagués sur une nouvelle année)
-            if (p.academic_year_id) {
-              if (p.academic_year_id !== selectedYear) return false;
+            // Isolation stricte par année académique (priorité à l'année de la campagne si le reçu y est rattaché)
+            const pCamp = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+            const effectivePayYrId = pCamp?.academic_year_id || p.academic_year_id || null;
+            if (effectivePayYrId) {
+              if (effectivePayYrId !== selectedYear) return false;
             } else if (!stmtYrScope.allowUntaggedLegacy) {
               return false;
             }
@@ -949,7 +951,7 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           .maybeSingle(),
         supabase
           .from('payments')
-          .select('*, campaign:ad_hoc_campaigns(id, name, currency, amount)')
+          .select('*, campaign:ad_hoc_campaigns(id, name, currency, amount, academic_year_id)')
           .eq('school_id', user.school_id)
           .eq('student_id', student.id)
           .order('created_at', { ascending: false }),
@@ -984,7 +986,11 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         plan = planData;
       }
 
-      let payments = [...(rawPayments?.filter(p => !p.academic_year_id || p.academic_year_id === activeYearId) || [])];
+      let payments = [...(rawPayments?.filter((p: any) => {
+        const pCamp = Array.isArray(p?.campaign) ? p.campaign[0] : p?.campaign;
+        const effYr = pCamp?.academic_year_id || p?.academic_year_id || null;
+        return !effYr || effYr === activeYearId;
+      }) || [])];
 
       // Synchronisation en direct des dépôts mobiles Tranzak (MonCash & NatCash) pour l'audit et le relevé
       try {
@@ -1106,10 +1112,13 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       // Categorize payments accurately by nature/type/campaign
       const isCampaignPayment = (p: any) => {
+        if (isWalletDeposit(p)) return false;
         const ft = String(p.fee_type || '').toUpperCase();
+        if (ft === 'CREDIT_PORTEFEUILLE' || String(p.type || '').toUpperCase() === 'CREDIT_PORTEFEUILLE') return false;
+        const text = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
+        if (text.includes('portefeuille')) return false;
         if (p.ad_hoc_campaign_id || p.campaign_id) return true;
         if (ft === 'AD_HOC' || ft === 'CAMPAGNE' || ft === 'CAMPAIGN') return true;
-        const text = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
         if (text.includes('campagne') || text.includes('adhoc') || text.includes('ad-hoc')) return true;
         return activeCampaigns.some((camp: any) => {
           const cName = String(camp.name || '').trim().toLowerCase();
@@ -1212,6 +1221,7 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       campaignsExpected = 0;
       let campaignsPaid = 0;
       let campaignsRemaining = 0;
+      const matchedCampaignPaymentIds = new Set<string>();
 
       activeCampaigns.forEach((camp: any) => {
         const cAmt = Number(camp.custom_amount !== null && camp.custom_amount !== undefined ? camp.custom_amount : camp.amount || 0);
@@ -1224,11 +1234,28 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           const text = `${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
           return Boolean(cName && (text.includes(cName) || (cName.includes('assurance') && text.includes('assurance'))));
         });
+        cPayments.forEach((p: any) => {
+          if (p.id) matchedCampaignPaymentIds.add(String(p.id));
+        });
         const cBreakdown = computeFeeCategoryBalance(pHTG, pUSD, cPayments, exchangeRate);
         campaignsExpected += cBreakdown.effectiveDueHTG;
         campaignsPaid += cBreakdown.paidHTGEquiv;
         campaignsRemaining += cBreakdown.remainingHTGEquiv;
       });
+
+      const orphanCampaignPayments = campaignPayments.filter((p: any) => !p.id || !matchedCampaignPaymentIds.has(String(p.id)));
+      const orphanCampaignPaid = orphanCampaignPayments.reduce((sum: number, p: any) => {
+        const eq = Number(p.amount_htg_equivalent);
+        if (eq > 0 && !isNaN(eq)) return sum + eq;
+        const raw = Number(p.amount || 0);
+        return sum + (String(p.currency || 'HTG').toUpperCase() === 'USD' ? raw * exchangeRate : raw);
+      }, 0);
+      const hasOrphanCampaignPayments = orphanCampaignPayments.length > 0 && orphanCampaignPaid > 0;
+      if (hasOrphanCampaignPayments) {
+        campaignsPaid += orphanCampaignPaid;
+        campaignsExpected += orphanCampaignPaid;
+        campaignsNativeHTG += orphanCampaignPaid;
+      }
 
       const originalDue = admissionExpected + tuitionFee + planMiscFee + tuitionAddition + campaignsExpected;
       const paid = admissionPaid + tuitionPaid + miscPaid + campaignsPaid;
@@ -1269,6 +1296,8 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         miscPayments,
         campaignPayments,
         hasCampaigns: activeCampaigns.length > 0,
+        hasOrphanCampaignPayments,
+        orphanCampaignPaid,
         exchangeRate,
         tuitionAddition,
         tuitionDiscount: totalDiscount,
@@ -2850,10 +2879,17 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                         );
                         return (
                           <div className="bg-slate-50/70 rounded-2xl p-5 border border-slate-200/70 space-y-3">
-                            <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
+                            <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 pb-2">
                               <span className="text-xs font-black uppercase text-slate-700 tracking-wider">Campagnes & Activités</span>
-                              <span className="text-[10px] bg-amber-100 text-amber-700 px-2 py-0.5 rounded-lg font-black">SPÉCIAL</span>
+                              <span className={`text-[10px] px-2 py-0.5 rounded-lg font-black ${selectedGenStudent.hasOrphanCampaignPayments ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-amber-100 text-amber-700'}`}>
+                                {selectedGenStudent.hasOrphanCampaignPayments ? 'HORS SESSION' : 'SPÉCIAL'}
+                              </span>
                             </div>
+                            {selectedGenStudent.hasOrphanCampaignPayments && (
+                              <p className="text-[10.5px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5 font-medium leading-snug">
+                                Versement non rattaché à une campagne active sur cette session (campagne supprimée ou d’une autre année).
+                              </p>
+                            )}
                             <div className="space-y-2 text-xs">
                               <div className="flex justify-between items-start text-slate-500 font-medium">
                                 <span>Frais Exigés :</span>
@@ -3604,16 +3640,17 @@ const AccountStatementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                             const appliedRate = Number(p.exchange_rate_applied || schoolDetails?.exchange_rate || 140);
                             const baseHTG = Number(p.amount_htg_equivalent || (isUSD ? paidAmount * appliedRate : paidAmount));
 
-                            const isCamp = Boolean(
+                            const isWallet = isWalletDeposit(p);
+                            const isCamp = !isWallet && Boolean(
                               p.ad_hoc_campaign_id || 
                               p.fee_type === 'AD_HOC' || 
                               p.campaign?.id || 
                               (p.nature && (p.nature.toLowerCase().includes('campagne') || p.nature.toLowerCase().includes('assurance'))) ||
                               (p.type && (p.type.toLowerCase().includes('campagne') || p.type.toLowerCase().includes('assurance')))
                             );
-                            const isTuitionFee = !isCamp && (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE' || p.nature === 'Scolarité')));
-                            const isAdmissionFee = !isCamp && (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription");
-                            const isMiscFee = !isCamp && (p.fee_type === 'DIVERS' || p.nature?.toLowerCase().includes('divers'));
+                            const isTuitionFee = !isWallet && !isCamp && (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE' || p.nature === 'Scolarité')));
+                            const isAdmissionFee = !isWallet && !isCamp && (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription");
+                            const isMiscFee = !isWallet && !isCamp && (p.fee_type === 'DIVERS' || p.nature?.toLowerCase().includes('divers'));
                             const isTuitionPlannedInUSD = Boolean(isTuitionFee && ((selectedGenStudent?.scolariteUSD || 0) > 0 || (selectedGenStudent?.plan?.tuition_fee_usd || 0) > 0));
                             const isAdmissionPlannedInUSD = Boolean(isAdmissionFee && ((selectedGenStudent?.inscriptionUSD || 0) > 0 || (selectedGenStudent?.plan?.inscription_fee_usd || 0) > 0));
                             const isMiscPlannedInUSD = Boolean(isMiscFee && (selectedGenStudent?.miscNativeUSD || 0) > 0);

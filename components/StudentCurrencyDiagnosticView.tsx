@@ -99,13 +99,18 @@ type AuditFilter = 'ALL' | 'VARIANCE' | 'SETTLED' | 'OUTSTANDING';
 const roundMoney = (val: number) => Math.round(Number.isFinite(val) ? val : 0);
 
 const isCampaignPayment = (p: any, activeCampaigns: any[]): boolean => {
+  const ft = String(p.fee_type || '').toUpperCase();
+  const tp = String(p.type || '').toUpperCase();
   const nat = String(p.nature || p.type || p.fee_type || p.description || '').toLowerCase();
+  if (ft === 'CREDIT_PORTEFEUILLE' || tp === 'CREDIT_PORTEFEUILLE' || nat.includes('portefeuille')) {
+    return false;
+  }
   return Boolean(
     p.ad_hoc_campaign_id ||
       p.campaign_id ||
-      String(p.fee_type || '').toUpperCase() === 'AD_HOC' ||
-      String(p.fee_type || '').toUpperCase() === 'CAMPAGNE' ||
-      String(p.fee_type || '').toUpperCase() === 'CAMPAIGN' ||
+      ft === 'AD_HOC' ||
+      ft === 'CAMPAGNE' ||
+      ft === 'CAMPAIGN' ||
       String(p.rubrique || '').toLowerCase().includes('campagne') ||
       nat.includes('campagne') ||
       nat.includes('parascolaire') ||

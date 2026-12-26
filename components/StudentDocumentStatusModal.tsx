@@ -13,6 +13,7 @@ import {
 } from '../utils/documentRequirements';
 import { supabase } from '../supabase';
 import { AuditLogger } from '../utils/auditLogger';
+import { syncStudentBaseClassIfActiveYear } from '../utils/studentClassSync';
 import { toast } from 'sonner';
 
 import { useSchool } from '../contexts/SchoolContext';
@@ -166,6 +167,14 @@ export const StudentDocumentStatusModal: React.FC<StudentDocumentStatusModalProp
           .from('enrollments')
           .update({ status: targetEnrollmentStatus })
           .eq('student_id', student.id);
+
+        if (targetEnrollmentStatus === 'ACTIVE') {
+          await syncStudentBaseClassIfActiveYear({
+            studentId: student.id,
+            schoolId: currentUser.school_id,
+            academicYearId: student.solvency?.targetYearId || null,
+          });
+        }
       }
 
       // Log to Audit trail
@@ -200,173 +209,143 @@ export const StudentDocumentStatusModal: React.FC<StudentDocumentStatusModalProp
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 animate-in fade-in duration-200">
       <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-xs" onClick={onClose} />
       
-      <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 border border-slate-200">
+      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 border border-slate-200">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 sm:p-6 border-b border-slate-100 bg-slate-50/80">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100 shadow-xs shrink-0">
-              <FileCheck2 size={22} />
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100 shrink-0">
+              <FileCheck2 size={18} />
             </div>
-            <div>
-              <h2 className="text-lg sm:text-xl font-black text-slate-900 leading-tight">
-                Gestion des Pièces Justificatives
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-black text-slate-900 leading-tight truncate">
+                Pièces Justificatives
               </h2>
-              <p className="text-xs text-slate-500 font-medium mt-0.5">
-                Élève : <span className="font-bold text-slate-800">{student?.first_name} {student?.last_name}</span> • Matricule : <span className="font-mono">{student?.id?.substring(0, 8)}</span>
+              <p className="text-[11px] text-slate-500 font-medium truncate">
+                <span className="font-bold text-slate-700">{student?.first_name} {student?.last_name}</span> • <span className="font-mono">{student?.id?.substring(0, 8)}</span>
               </p>
             </div>
           </div>
           <button 
             type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/50 rounded-xl transition-colors cursor-pointer"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/50 rounded-lg transition-colors cursor-pointer"
           >
-            <XCircle size={22} />
+            <XCircle size={20} />
           </button>
         </div>
 
-        {/* Action Bar / Batch Controls */}
-        <div className="px-5 sm:px-6 py-3 bg-indigo-50/40 border-b border-indigo-100/60 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-600">Actions groupées :</span>
+        {/* Action Bar */}
+        <div className="px-5 py-2.5 bg-indigo-50/35 border-b border-indigo-100/60 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => handleSetAll('VALIDE')}
-              className="px-2.5 py-1 text-xs font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1 text-[11px] font-bold bg-emerald-100/80 text-emerald-800 hover:bg-emerald-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
             >
-              <CheckCircle2 size={13} /> Tout Valider
+              <CheckCircle2 size={12} /> Tout valider
             </button>
             <button
               type="button"
               onClick={() => handleSetAll('EN_ATTENTE')}
-              className="px-2.5 py-1 text-xs font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1 text-[11px] font-bold bg-amber-100/80 text-amber-800 hover:bg-amber-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
             >
-              <Clock size={13} /> Tout en Attente
+              <Clock size={12} /> Tout en attente
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-black border ${
-              completeness.isComplete ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-              completeness.hasRejection ? 'bg-rose-50 text-rose-700 border-rose-200' :
-              'bg-amber-50 text-amber-700 border-amber-200'
-            }`}>
-              {completeness.isComplete ? <CheckCircle2 size={14} className="text-emerald-600" /> :
-               completeness.hasRejection ? <XCircle size={14} className="text-rose-600" /> :
-               <Clock size={14} className="text-amber-600" />}
-              {completeness.validatedCount}/{completeness.total} Validée(s)
-              {completeness.rejectedCount > 0 && ` • ${completeness.rejectedCount} Rejetée(s)`}
-              {completeness.pendingCount > 0 && ` • ${completeness.pendingCount} En attente`}
-            </span>
-          </div>
+          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap ${
+            completeness.isComplete ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+            completeness.hasRejection ? 'bg-rose-50 text-rose-700 border-rose-200' :
+            'bg-amber-50 text-amber-700 border-amber-200'
+          }`}>
+            {completeness.isComplete ? <CheckCircle2 size={12} className="text-emerald-600" /> :
+             completeness.hasRejection ? <XCircle size={12} className="text-rose-600" /> :
+             <Clock size={12} className="text-amber-600" />}
+            {completeness.validatedCount}/{completeness.total} validée{completeness.validatedCount > 1 ? 's' : ''}
+            {completeness.rejectedCount > 0 && ` • ${completeness.rejectedCount} rejetée${completeness.rejectedCount > 1 ? 's' : ''}`}
+          </span>
         </div>
 
-        {/* Content / Documents List */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
-          <div className="space-y-4">
-            {definitions.map((def) => {
-              const current = docStates[def.id] || { status: 'EN_ATTENTE', notes: '' };
-              const isValide = current.status === 'VALIDE';
-              const isRejete = current.status === 'REJETE';
-              const isAttente = current.status === 'EN_ATTENTE';
+        {/* Documents List */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+          {definitions.map((def) => {
+            const current = docStates[def.id] || { status: 'EN_ATTENTE', notes: '' };
+            const isValide = current.status === 'VALIDE';
+            const isRejete = current.status === 'REJETE';
+            const isAttente = current.status === 'EN_ATTENTE';
 
-              return (
-                <div 
-                  key={def.id}
-                  className={`p-4 rounded-2xl border transition-all duration-200 space-y-3 ${
-                    isValide ? 'bg-emerald-50/40 border-emerald-200/80 shadow-xs' :
-                    isRejete ? 'bg-rose-50/40 border-rose-200/80 shadow-xs' :
-                    'bg-slate-50 border-slate-200/80'
-                  }`}
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1 max-w-md">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-black text-slate-900">{def.name}</span>
-                        {def.required && (
-                          <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
-                            Exigé
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 font-medium leading-relaxed">
-                        {def.description}
-                      </p>
-                    </div>
-
-                    {/* Segmented Status Selector */}
-                    <div className="flex items-center bg-white p-1 rounded-xl border border-slate-200 shadow-2xs self-start sm:self-center shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleStatusChange(def.id, 'VALIDE')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                          isValide 
-                            ? 'bg-emerald-600 text-white shadow-xs' 
-                            : 'text-slate-600 hover:text-emerald-700 hover:bg-emerald-50'
-                        }`}
-                      >
-                        <CheckCircle2 size={14} className={isValide ? 'text-white' : 'text-emerald-500'} />
-                        <span>Validé</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleStatusChange(def.id, 'EN_ATTENTE')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                          isAttente 
-                            ? 'bg-amber-500 text-white shadow-xs' 
-                            : 'text-slate-600 hover:text-amber-700 hover:bg-amber-50'
-                        }`}
-                      >
-                        <Clock size={14} className={isAttente ? 'text-white' : 'text-amber-500'} />
-                        <span>En attente</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleStatusChange(def.id, 'REJETE')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                          isRejete 
-                            ? 'bg-rose-600 text-white shadow-xs' 
-                            : 'text-slate-600 hover:text-rose-700 hover:bg-rose-50'
-                        }`}
-                      >
-                        <XCircle size={14} className={isRejete ? 'text-white' : 'text-rose-500'} />
-                        <span>Rejeté</span>
-                      </button>
-                    </div>
+            return (
+              <div 
+                key={def.id}
+                className={`p-3 rounded-xl border border-l-[3px] transition-all space-y-2 ${
+                  isValide ? 'bg-emerald-50/30 border-emerald-200/80 border-l-emerald-500' :
+                  isRejete ? 'bg-rose-50/30 border-rose-200/80 border-l-rose-500' :
+                  'bg-slate-50/70 border-slate-200/80 border-l-amber-400'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0" title={def.description || def.name}>
+                    <span className="text-xs sm:text-[13px] font-bold text-slate-900 truncate">{def.name}</span>
+                    {def.required && (
+                      <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-600 shrink-0">
+                        Exigé
+                      </span>
+                    )}
                   </div>
 
-                  {/* Notes / Observation field for rejected or pending */}
-                  <div className="pt-2 border-t border-slate-200/60 flex items-center gap-2">
-                    <MessageSquare size={14} className="text-slate-400 shrink-0" />
-                    <input
-                      type="text"
-                      value={current.notes}
-                      onChange={(e) => handleNotesChange(def.id, e.target.value)}
-                      placeholder={
-                        isRejete 
-                          ? "Préciser la raison du rejet (ex: document expiré, photo non conforme...)" 
-                          : isAttente 
-                          ? "Observation facultative (ex: copie promise pour le 20/09...)" 
-                          : "Note facultative sur cette pièce..."
-                      }
-                      className={`w-full px-3 py-1.5 text-xs rounded-xl border outline-none transition-all ${
-                        isRejete 
-                          ? 'bg-rose-50/50 border-rose-200 text-rose-900 placeholder:text-rose-400 focus:border-rose-400 focus:bg-white' 
-                          : 'bg-white border-slate-200 text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white'
+                  <div className="flex items-center bg-white p-0.5 rounded-lg border border-slate-200 self-start sm:self-center shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleStatusChange(def.id, 'VALIDE')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                        isValide ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
                       }`}
-                    />
+                    >
+                      <CheckCircle2 size={12} /> Validé
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStatusChange(def.id, 'EN_ATTENTE')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                        isAttente ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-amber-50 hover:text-amber-700'
+                      }`}
+                    >
+                      <Clock size={12} /> Attente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStatusChange(def.id, 'REJETE')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                        isRejete ? 'bg-rose-600 text-white' : 'text-slate-600 hover:bg-rose-50 hover:text-rose-700'
+                      }`}
+                    >
+                      <XCircle size={12} /> Rejeté
+                    </button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
 
-          {/* Student Status Sync Section */}
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 mt-4">
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2.5 cursor-pointer">
+                <div className="flex items-center gap-2">
+                  <MessageSquare size={12} className="text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={current.notes}
+                    onChange={(e) => handleNotesChange(def.id, e.target.value)}
+                    placeholder={isRejete ? "Motif du rejet..." : "Note (facultatif)..."}
+                    className={`w-full px-2.5 py-1 text-[11px] rounded-lg border outline-none transition-all ${
+                      isRejete 
+                        ? 'bg-rose-50/50 border-rose-200 text-rose-900 placeholder:text-rose-400 focus:border-rose-400 focus:bg-white' 
+                        : 'bg-white border-slate-200 text-slate-800 placeholder:text-slate-400 focus:border-indigo-400'
+                    }`}
+                  />
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Compact Student Status Sync */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 mt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 cursor-pointer">
                 <input 
                   type="checkbox"
                   checked={syncStudentStatus}
@@ -374,43 +353,40 @@ export const StudentDocumentStatusModal: React.FC<StudentDocumentStatusModalProp
                   className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer"
                 />
                 <span className="text-xs font-bold text-slate-800">
-                  Synchroniser le statut du dossier de l'élève
+                  Synchroniser le statut
                 </span>
               </label>
 
               {syncStudentStatus && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-500 font-medium">Nouveau statut :</span>
-                  <select
-                    value={targetStudentStatus}
-                    onChange={(e) => setTargetStudentStatus(e.target.value)}
-                    className="px-2.5 py-1 text-xs font-bold rounded-lg border border-slate-300 bg-white text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                  >
-                    <option value="Actif">Actif (Dossier validé)</option>
-                    <option value="PENDING_VALIDATION">En attente de validation</option>
-                    <option value="Rejeté">Rejeté</option>
-                    <option value="Inactif">Inactif</option>
-                  </select>
-                </div>
+                <select
+                  value={targetStudentStatus}
+                  onChange={(e) => setTargetStudentStatus(e.target.value)}
+                  className="px-2.5 py-1 text-xs font-bold rounded-lg border border-slate-300 bg-white text-slate-800 outline-none focus:border-indigo-500"
+                >
+                  <option value="Actif">Actif</option>
+                  <option value="PENDING_VALIDATION">En attente</option>
+                  <option value="Rejeté">Rejeté</option>
+                  <option value="Inactif">Inactif</option>
+                </select>
               )}
             </div>
 
             {syncStudentStatus && targetStudentStatus === 'Actif' && !completeness.isComplete && (
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium flex items-center gap-2">
-                <AlertTriangle size={15} className="text-amber-600 shrink-0" />
-                <span>Attention : Vous activez l'élève alors que certaines pièces justificatives sont encore en attente ou incomplètes.</span>
+              <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium flex items-center gap-1.5">
+                <AlertTriangle size={13} className="text-amber-600 shrink-0" />
+                <span>Certaines pièces restent incomplètes.</span>
               </div>
             )}
           </div>
         </div>
 
         {/* Footer */}
-        <div className="p-4 sm:p-5 bg-slate-50/90 border-t border-slate-100 flex items-center justify-end gap-3">
+        <div className="px-5 py-3 bg-slate-50/90 border-t border-slate-100 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
             disabled={isSaving}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-all cursor-pointer"
+            className="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-all cursor-pointer"
           >
             Annuler
           </button>
@@ -418,17 +394,17 @@ export const StudentDocumentStatusModal: React.FC<StudentDocumentStatusModalProp
             type="button"
             onClick={handleSave}
             disabled={isSaving}
-            className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider shadow-sm hover:shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-2xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {isSaving ? (
               <>
-                <RefreshCw size={14} className="animate-spin" />
+                <RefreshCw size={13} className="animate-spin" />
                 <span>Enregistrement...</span>
               </>
             ) : (
               <>
-                <Save size={14} />
-                <span>Enregistrer les pièces</span>
+                <Save size={13} />
+                <span>Enregistrer</span>
               </>
             )}
           </button>

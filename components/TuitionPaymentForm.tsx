@@ -32,7 +32,6 @@ import {
   Wallet,
   Building2,
   Calendar,
-  MessageSquare,
   Phone,
   Send,
   Smartphone,
@@ -72,11 +71,6 @@ import { loadEncryptedRefCache, saveEncryptedRefCache } from '../services/offlin
 import { MonCashSummaryModal } from './MonCashSummaryModal';
 import { PaymentConfirmationModal } from './PaymentConfirmationModal';
 import { MonCashTransactionCard, MonCashTransactionInfo } from './MonCashTransactionCard';
-import { 
-  PaymentWhatsAppShare, 
-  buildPaymentWhatsAppText, 
-  cleanPhoneForWhatsApp 
-} from './PaymentWhatsAppShare';
 import { generateReceiptQRCode } from '../utils/receiptVerification';
 import { tuitionPaymentSchema } from '../utils/validation';
 import { AcademicSessionPill } from './AcademicSessionPill';
@@ -96,6 +90,7 @@ import {
   tryRepairPaymentOrderTrigger,
 } from '../utils/paymentOrderRepair';
 import { emitFinanceDataUpdated } from '../utils/academicYearScope';
+import { syncStudentBaseClassIfActiveYear } from '../utils/studentClassSync';
 
 const getReceiptFeeText = (
   feeType: string,
@@ -177,7 +172,6 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [isLocked, setIsLocked] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
-  const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
   const [transactionRef, setTransactionRef] = useState('');
   const [sealedReceiptData, setSealedReceiptData] = useState<any | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -204,8 +198,6 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   // État récapitulatif officiel MonCash (ID unique, date exacte d'initiative, statut de validation côté serveur)
   const [moncashTransactionData, setMoncashTransactionData] = useState<MonCashTransactionInfo | null>(null);
   
-  // État pour le numéro de téléphone personnalisé du parent pour le partage WhatsApp
-  const [parentPhoneCustom, setParentPhoneCustom] = useState<string>('');
   // Numéro de téléphone spécifique pour le prélèvement Mobile Money (MonCash / NatCash)
   const [payerPhoneCustom, setPayerPhoneCustom] = useState<string>('');
   // Modal de confirmation pré-encaissement généralisé pour éviter les erreurs de saisie
@@ -234,14 +226,14 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   useEffect(() => {
     if (!showReceipt) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && !showWhatsAppModal) {
+      if (e.key === 'Enter') {
         e.preventDefault();
         window.print();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showReceipt, showWhatsAppModal]);
+  }, [showReceipt]);
 
   const [activeYear, setActiveYear] = useState<any>(null);
   const [academicYears, setAcademicYears] = useState<any[]>([]);
@@ -1019,10 +1011,29 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         return s.includes('divers') || s.includes('misc');
       };
 
+      const isPaymentInYrWin = (p: any, yr?: any) => {
+        const startStr = yr?.start_date ? String(yr.start_date).substring(0, 10) : null;
+        const endStr = yr?.end_date ? String(yr.end_date).substring(0, 10) : null;
+        if (!startStr && !endStr) return false;
+        const rawDate = p.created_at || p.payment_date || p.date || p.created_date;
+        if (!rawDate) return false;
+        const d = rawDate instanceof Date ? rawDate : new Date(rawDate);
+        if (isNaN(d.getTime())) return false;
+        const pDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (startStr && pDate < startStr) return false;
+        if (endStr && pDate > endStr) return false;
+        return true;
+      };
+      const getEffectivePayYearId = (p: any) => {
+        const pCamp = Array.isArray(p?.campaign) ? p.campaign[0] : p?.campaign;
+        return pCamp?.academic_year_id || p?.academic_year_id || null;
+      };
+
       const curPayments = (allPayments || []).filter((p: any) => {
-        if (p.academic_year_id === targetYearId) return true;
-        if (!p.academic_year_id && !hasPrior) return true;
-        return false;
+        const effYr = getEffectivePayYearId(p);
+        if (effYr) return effYr === targetYearId;
+        if (!hasPrior) return true;
+        return isPaymentInYrWin(p, targetYearObjForPrior);
       }).filter((p: any) => {
         const ft = String(p.fee_type || '').toUpperCase();
         return isPaymentCompleted(p) && !isWalletDeposit(p) && ft !== 'FOURNITURE' && ft !== 'SUPPLIES';
@@ -1030,9 +1041,11 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       const isCampPay = (p: any, campaignsList: any[] = currentCampaigns || []) => {
         const ft = String(p.fee_type || '').toUpperCase();
+        const tp = String(p.type || '').toUpperCase();
+        const text = `${p.rubrique || ''} ${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
+        if (ft === 'CREDIT_PORTEFEUILLE' || tp === 'CREDIT_PORTEFEUILLE' || text.includes('portefeuille')) return false;
         if (p.ad_hoc_campaign_id || p.campaign_id || p.campaign?.id) return true;
         if (ft === 'AD_HOC' || ft === 'CAMPAGNE' || ft === 'CAMPAIGN') return true;
-        const text = `${p.rubrique || ''} ${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
         if (text.includes('campagne') || text.includes('parascolaire') || text.includes('adhoc') || text.includes('ad-hoc')) return true;
         return (campaignsList || []).some((c: any) => {
           const camp = c.campaign ? (Array.isArray(c.campaign) ? c.campaign[0] : c.campaign) : c;
@@ -1190,9 +1203,10 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         const pastPlan: any = allPriorPlans.find((p: any) => p.class_id === enr.class_id && p.academic_year_id === enr.academic_year_id) ||
                              allPriorPlans.find((p: any) => p.class_id === enr.class_id) || null;
 
-        // Paiements passés pour cette session
+        // Paiements passés pour cette session (priorité à l'année de la campagne si le reçu est lié à une campagne)
         const pastPayments = (allPayments || []).filter((p: any) => {
-          if (p.academic_year_id === enr.academic_year_id) return true;
+          const effYr = getEffectivePayYearId(p);
+          if (effYr) return effYr === enr.academic_year_id;
           return false;
         }).filter((p: any) => {
           const ft = String(p.fee_type || '').toUpperCase();
@@ -1376,7 +1390,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             .eq('student_id', studentId),
           supabase
             .from('payments')
-            .select('*, campaign:ad_hoc_campaigns(id, name)')
+            .select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)')
             .eq('student_id', studentId)
             .order('created_at', { ascending: false }),
           supabase
@@ -1560,19 +1574,21 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         // Mise à jour immédiate des transactions pour afficher la liste sans délai
         setAllStudentTransactions(allStudentPayments);
 
-        const isCampaignPayment = (p: any) => Boolean(
-          p.ad_hoc_campaign_id || 
-          p.campaign_id || 
-          p.campaign?.id ||
-          (p.fee_type || '').toUpperCase() === 'AD_HOC' ||
-          (p.fee_type || '').toUpperCase() === 'CAMPAGNE' ||
-          (p.fee_type || '').toUpperCase() === 'CAMPAIGN' ||
-          (p.rubrique || '').toLowerCase().includes('campagne') ||
-          (p.nature || '').toLowerCase().includes('campagne') ||
-          (p.nature || '').toLowerCase().includes('parascolaire') ||
-          (p.type || '').toLowerCase().includes('campagne') ||
-          (p.description || '').toLowerCase().includes('campagne')
-        );
+        const isCampaignPayment = (p: any) => {
+          if (isWalletDeposit(p)) return false;
+          const ft = String(p.fee_type || '').toUpperCase();
+          const tp = String(p.type || '').toUpperCase();
+          const text = `${p.rubrique || ''} ${p.nature || ''} ${p.label || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
+          if (ft === 'CREDIT_PORTEFEUILLE' || tp === 'CREDIT_PORTEFEUILLE' || text.includes('portefeuille')) return false;
+          const pCamp = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+          if (p.ad_hoc_campaign_id || p.campaign_id || pCamp?.id) return true;
+          if (ft === 'AD_HOC' || ft === 'CAMPAGNE' || ft === 'CAMPAIGN') return true;
+          if (text.includes('campagne') || text.includes('parascolaire') || text.includes('adhoc') || text.includes('ad-hoc')) return true;
+          return (campaignsData || []).some((c: any) => {
+            const cName = String(c.name || '').trim().toLowerCase();
+            return Boolean(cName && (text.includes(cName) || (cName.includes('assurance') && text.includes('assurance'))));
+          });
+        };
         const isAdmissionPayment = (p: any) => {
           const feeTypeStr = (p.fee_type || '').toLowerCase();
           const natureStr = (p.nature || '').toLowerCase();
@@ -1652,23 +1668,43 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           return false;
         };
 
+        const getPayEffYearId = (p: any) => {
+          const pCamp = Array.isArray(p?.campaign) ? p.campaign[0] : p?.campaign;
+          return pCamp?.academic_year_id || p?.academic_year_id || null;
+        };
+
         const currentPayments = allStudentPayments.filter((p: any) => {
-          if (p.academic_year_id === yearId) return true;
-          if (belongsToKnownOtherYear(p.academic_year_id)) return false;
+          const effYr = getPayEffYearId(p);
+          if (effYr === yearId) return true;
+          if (belongsToKnownOtherYear(effYr)) return false;
 
           if (isAdmissionPayment(p)) {
-            if (!p.academic_year_id) return strictlyPriorEnrollments.length === 0 || !!enrollment;
+            if (!effYr) return strictlyPriorEnrollments.length === 0 || !!enrollment;
             return Boolean(enrollment);
           }
 
-          if (!p.academic_year_id) {
-            return strictlyPriorEnrollments.length === 0;
+          if (!effYr) {
+            if (strictlyPriorEnrollments.length === 0) return true;
+            const startStr = targetYearObjForReturning?.start_date ? String(targetYearObjForReturning.start_date).substring(0, 10) : null;
+            const endStr = targetYearObjForReturning?.end_date ? String(targetYearObjForReturning.end_date).substring(0, 10) : null;
+            if (startStr || endStr) {
+              const rawDate = p.created_at || p.payment_date || p.date || p.created_date;
+              const d = rawDate ? new Date(rawDate) : null;
+              if (d && !isNaN(d.getTime())) {
+                const pDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                if ((!startStr || pDate >= startStr) && (!endStr || pDate <= endStr)) return true;
+              }
+            }
+            return false;
           }
 
           return Boolean(enrollment);
         });
         
-        const validPayments = currentPayments?.filter(isPaymentCompleted) || [];
+        const validPayments = (currentPayments || []).filter((p: any) => {
+          const ft = String(p.fee_type || '').toUpperCase();
+          return isPaymentCompleted(p) && !isWalletDeposit(p) && ft !== 'FOURNITURE' && ft !== 'SUPPLIES';
+        });
 
         const admissionPayments = validPayments.filter(p => !isCampaignPayment(p) && isAdmissionPayment(p));
         const campaignPayments = validPayments.filter(p => isCampaignPayment(p));
@@ -1817,8 +1853,19 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           
           expectedAmount = c.currency === 'USD' ? expectedAmountHTG / currentExchangeRate : expectedAmountHTG;
 
+          const cNameLower = String(c.name || '').trim().toLowerCase();
           const paidForThis = validPayments
-            .filter((p: any) => p.ad_hoc_campaign_id === c.id)
+            .filter((p: any) => {
+              if (isWalletDeposit(p)) return false;
+              const pCamp = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+              if (p.ad_hoc_campaign_id === c.id || p.campaign_id === c.id || pCamp?.id === c.id) return true;
+              if (p.ad_hoc_campaign_id && p.ad_hoc_campaign_id !== c.id) return false;
+              if (p.campaign_id && p.campaign_id !== c.id) return false;
+              if (pCamp?.id && pCamp.id !== c.id) return false;
+              const pText = `${p.label || ''} ${p.nature || ''} ${p.type || ''} ${p.description || ''} ${p.notes || ''}`.toLowerCase();
+              if (pText.includes('portefeuille')) return false;
+              return Boolean(cNameLower && (pText.includes(cNameLower) || (cNameLower.includes('assurance') && pText.includes('assurance'))));
+            })
             .reduce((acc: number, p: any) => {
               const paymentCurrency = p.currency || 'HTG';
               let rate = (p.exchange_rate_applied && Number(p.exchange_rate_applied) > 1) 
@@ -1961,7 +2008,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           hasPreviousEnrollment: isReturning,
           isReturning: isReturning
         });
-        setParentPhoneCustom(data.parent_phone || data.phone || '');
+        // Phone state handled per Mobile Money flow if needed
         setPayerPhoneCustom(data.parent_phone || data.phone || '');
         setIsLocked(true);
         await auditStudentDossierInDepth(data, yearId, enrollment, otherEnrollments, allStudentPayments, plan, campaignsList, currentSeq);
@@ -2320,7 +2367,6 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
     setIsLocked(false);
     setIsSubmitting(false);
     setShowReceipt(false);
-    setShowWhatsAppModal(false);
     setTransactionRef('');
     setSealedReceiptData(null);
     setGlobalDebt(0);
@@ -2330,7 +2376,6 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
     setCurrency('HTG');
     setFeeType('SCOLARITE');
     setPaymentMethod('Cash');
-    setParentPhoneCustom('');
     setPayerPhoneCustom('');
     setShowConfirmationModal(false);
     setMoncashTransactionData(null);
@@ -2446,6 +2491,30 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           return;
         }
         
+        // Validation chronologique stricte : Solder tout arriéré d'une session ANTÉRIEURE avant d'encaisser la session cible
+        if (feeType !== 'CREDIT_PORTEFEUILLE' && targetYearId && dossierAuditSessions.length > 0) {
+          const targetYearObj = academicYears.find((y: any) => y.id === targetYearId) || activeYear;
+          const targetMatch = String(targetYearObj?.label || targetYearObj?.name || '').match(/(\d{4})/);
+          const targetStartYr = targetMatch ? parseInt(targetMatch[1], 10) : 0;
+
+          const olderDebtSession = dossierAuditSessions.find((s) => {
+            if (s.isCurrentSession || s.isFutureSession || s.academicYearId === targetYearId) return false;
+            if (Number(s.remainingDebt || 0) <= 50) return false;
+            const sMatch = String(s.academicYearLabel || '').match(/(\d{4})/);
+            const sStartYr = sMatch ? parseInt(sMatch[1], 10) : 0;
+            return targetStartYr > 0 && sStartYr > 0 ? sStartYr < targetStartYr : true;
+          });
+
+          if (olderDebtSession) {
+            toast.error(
+              `Règle stricte : Soldez d'abord l'arriéré de ${olderDebtSession.academicYearLabel} (${Math.round(olderDebtSession.remainingDebt).toLocaleString('fr-FR')} HTG) avant tout encaissement sur ${targetYearObj?.label || 'la session en cours'}.`
+            );
+            setShowConfirmationModal(false);
+            setIsSubmitting(false);
+            return;
+          }
+        }
+
         // Validation de priorité réglementaire côté client avant toute soumission DB
         if (
           feeType !== 'INSCRIPTION' &&
@@ -2856,6 +2925,12 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                 const { academic_year_id, ...fallback } = enrollPayload;
                 await supabase.from('enrollments').insert(fallback);
               }
+              await syncStudentBaseClassIfActiveYear({
+                studentId: selectedStudent.id,
+                schoolId: user.school_id,
+                academicYearId: targetYearId || null,
+                classId: enrollPayload.class_id || null,
+              });
               console.log(`${terminology.student} auto-inscrit avec succès suite au paiement.`);
             } catch (enrollErr) {
               console.error("Erreur lors de l'auto-inscription:", enrollErr);
@@ -2933,6 +3008,12 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                   .update({ status: 'ACTIVE' })
                   .eq('student_id', selectedStudent.id)
                   .eq('academic_year_id', targetYearId);
+                await syncStudentBaseClassIfActiveYear({
+                  studentId: selectedStudent.id,
+                  schoolId: user.school_id,
+                  academicYearId: targetYearId || null,
+                  classId: selectedStudent.class_id || selectedStudent.class?.id || null,
+                });
                 console.log("Dossier d'inscription activé car l'élève est à jour.");
               }
               
@@ -3026,138 +3107,106 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   if (showReceipt) {
     return (
       <div className="w-full max-w-5xl mx-auto space-y-5 sm:space-y-6 animate-in fade-in duration-300 pb-16 px-2 sm:px-4">
-        {/* BANDEAU CONFIRMATION ULTRA-MODERNE FIXE EN DÉFILEMENT (STICKY) & HUB D'IMPRESSION DIRECTE RESPONSIVE */}
-        <div className="sticky top-0 sm:top-2 z-30 bg-white/95 backdrop-blur-md p-3 sm:p-3.5 lg:p-4 rounded-2xl shadow-xl shadow-slate-900/10 border border-slate-200/90 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 lg:gap-4 print:hidden transition-all">
-          {/* Identité de la transaction scellée & Élève sur 2 lignes nettes et ergonomiques */}
-          <div className="flex items-center gap-3 sm:gap-3.5 text-left min-w-0 flex-1">
-            {/* Badge de confirmation animé avec ping */}
-            <div className="relative flex items-center justify-center shrink-0">
-              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center shadow-lg shadow-emerald-600/30 ring-2 ring-white">
-                <CheckCircle2 size={22} className="stroke-[2.5]" />
-              </div>
-              <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-600 border-2 border-white"></span>
-              </span>
+        {/* BARRE DE REÇU & IMPRESSION FLUIDE (ZERO COUPURE, SANS WHATSAPP) */}
+        <div className="sticky top-0 sm:top-2 z-30 bg-white/95 backdrop-blur-md p-3 sm:p-3.5 rounded-2xl shadow-lg shadow-slate-900/5 border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3 print:hidden">
+          {/* Identité de la transaction scellée */}
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
+              <CheckCircle2 size={20} className="stroke-[2.5]" />
             </div>
 
-            <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-1">
-              {/* LIGNE 1 : Statut, Certification & Référence scellée (strictly single row) */}
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-nowrap overflow-x-auto no-scrollbar py-0.5">
-                <h2 className="text-sm sm:text-base font-black text-slate-900 tracking-tight whitespace-nowrap shrink-0">
-                  Transaction Scellée
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm sm:text-base font-black text-slate-900 tracking-tight whitespace-nowrap">
+                  Transaction scellée
                 </h2>
-                <span className="bg-emerald-50 text-emerald-700 text-[9.5px] sm:text-[10px] font-black px-2 py-0.5 rounded-full border border-emerald-200/90 inline-flex items-center gap-1 shrink-0 whitespace-nowrap shadow-2xs">
-                  <ShieldCheck size={11} className="text-emerald-600 shrink-0" />
-                  <span>Certifié Officiel</span>
-                </span>
                 <button
                   type="button"
                   onClick={() => {
                     if (transactionRef) {
                       navigator.clipboard.writeText(transactionRef);
                       setCopiedRef(true);
-                      toast.success("Référence du reçu copiée !");
+                      toast.success("Référence copiée !");
                       setTimeout(() => setCopiedRef(false), 2000);
                     }
                   }}
-                  className="bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-mono text-[9.5px] sm:text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-200 inline-flex items-center gap-1 transition-all cursor-pointer shrink-0 whitespace-nowrap shadow-2xs"
-                  title="Copier la référence du reçu"
+                  className="bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-mono text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-200 inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
+                  title="Copier la référence"
                 >
                   {copiedRef ? <Check size={10} className="text-emerald-600" /> : <Copy size={10} />}
                   <span>#{transactionRef}</span>
                 </button>
               </div>
 
-              {/* LIGNE 2 : Élève, Classe & Montant versé (strictly second row, clean badges) */}
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-nowrap overflow-x-auto no-scrollbar text-xs text-slate-600 font-medium py-0.5">
-                <span className="font-extrabold text-slate-900 tracking-tight text-xs sm:text-[13px] whitespace-nowrap shrink-0">
+              <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-600 mt-0.5">
+                <span className="font-bold text-slate-900 whitespace-nowrap">
                   {selectedStudent.fullName}
                 </span>
-                <span className="text-slate-300 font-bold select-none shrink-0">•</span>
-                <span className="bg-slate-100/90 text-slate-700 text-[10px] sm:text-[11px] font-bold px-1.5 py-0.5 rounded border border-slate-200/80 shrink-0 whitespace-nowrap">
-                  {selectedStudent.classe || 'N/A'}
+                <span className="text-slate-300">•</span>
+                <span className="font-semibold text-indigo-700 whitespace-nowrap">
+                  {sealedReceiptData?.studentClass ||
+                    selectedStudent?.allEnrollments?.find((e: any) => e.academic_year_id === targetYearId)?.class?.name ||
+                    selectedStudent.classe ||
+                    'N/A'}
                 </span>
-                <span className="text-slate-300 font-bold select-none shrink-0">•</span>
-                <span className="bg-emerald-50 text-emerald-800 font-mono font-black text-[11px] sm:text-xs px-2.5 py-0.5 rounded border border-emerald-200/90 shrink-0 whitespace-nowrap shadow-2xs">
+                <span className="text-slate-300">•</span>
+                <span className="font-mono font-black text-emerald-700 whitespace-nowrap">
                   {(sealedReceiptData?.amount ?? parseFloat(montantReel || '0')).toLocaleString()} {sealedReceiptData?.currency || currency}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* HUB D'ACTIONS : ADAPTATION RESPONSIVE MOBILE, TABLETTE, ÉCRAN 14" & DESKTOP */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5 w-full lg:w-auto shrink-0 justify-end">
-            {/* Actions secondaires WhatsApp & Nouveau (grille 2 colonnes sur mobile, flex inline sur tablette/PC 14"/desktop) */}
-            <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-              {/* Partager WhatsApp */}
-              <button
-                type="button"
-                onClick={() => setShowWhatsAppModal(true)}
-                className="px-3 sm:px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 hover:text-emerald-800 border border-emerald-200/90 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer shadow-2xs whitespace-nowrap"
-                title="Partager le reçu certifié via WhatsApp"
-              >
-                <MessageSquare size={14} className="text-emerald-600 shrink-0" />
-                <span>WhatsApp</span>
-              </button>
-
-              {/* Nouveau Paiement */}
-              <button
-                type="button"
-                onClick={resetAllFields}
-                className="px-3 sm:px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200/80 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer shadow-2xs whitespace-nowrap"
-                title="Réinitialiser pour un nouvel encaissement"
-              >
-                <PlusCircle size={14} className="text-slate-500 shrink-0" />
-                <span>Nouveau</span>
-              </button>
-            </div>
-
-            {/* SÉLECTEUR DE FORMAT THERMIQUE (80MM STANDARD VS 58MM MOBILE) */}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-inner">
+          {/* Hub d'impression épuré */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
               <button
                 type="button"
                 onClick={() => handlePosFormatChange('80mm')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1 ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   posFormat === '80mm'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
-                title="Format Standard POS (Epson TM-T20, Star Micronics, Bixolon, 80mm)"
+                title="Format Standard POS 80mm"
               >
-                <span>80 mm</span>
-                <span className="text-[9px] opacity-75 font-normal hidden sm:inline">(Standard)</span>
+                80 mm
               </button>
-
               <button
                 type="button"
                 onClick={() => handlePosFormatChange('58mm')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1 ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   posFormat === '58mm'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
-                title="Format Compact Mobile POS (Imprimantes Bluetooth de poche, Sunmi, Xprinter 58mm)"
+                title="Format Compact POS 58mm"
               >
-                <span>58 mm</span>
-                <span className="text-[9px] opacity-75 font-normal hidden sm:inline">(Compact)</span>
+                58 mm
               </button>
             </div>
 
-            {/* BOUTON HÉROS PRINCIPAL : IMPRIMER LE REÇU */}
             <button
               type="button"
               onClick={() => window.print()}
-              className="w-full sm:w-auto px-4 sm:px-5 lg:px-5.5 py-2.5 sm:py-2.5 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 hover:from-slate-900 hover:to-indigo-900 text-white rounded-xl font-black text-xs sm:text-sm shadow-xl shadow-slate-950/25 hover:shadow-indigo-950/35 transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer ring-2 ring-indigo-500/50 hover:ring-indigo-400 whitespace-nowrap shrink-0"
-              title={`Lancer l'impression directe au format ${posFormat} (Raccourci: Touche Entrée)`}
+              className="flex-1 sm:flex-none px-4 sm:px-5 py-2 bg-slate-900 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-2 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+              title={`Imprimer le ticket ${posFormat} (Entrée)`}
             >
-              <div className="w-5 h-5 rounded-md bg-white/15 flex items-center justify-center shrink-0">
-                <Printer size={13} className="text-white" />
-              </div>
-              <span className="tracking-wide uppercase">Imprimer ({posFormat})</span>
-              <kbd className="hidden sm:inline-flex items-center text-[9px] font-mono font-black bg-white/20 text-white px-1.5 py-0.5 rounded border border-white/25 ml-1">
-                Entrée ↵
+              <Printer size={15} className="shrink-0" />
+              <span>Imprimer</span>
+              <kbd className="hidden sm:inline-flex items-center text-[9.5px] font-mono bg-white/15 px-1.5 py-0.5 rounded border border-white/20">
+                ↵
               </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={resetAllFields}
+              className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+              title="Nouvel encaissement"
+            >
+              <PlusCircle size={14} className="text-slate-500 shrink-0" />
+              <span>Nouveau</span>
             </button>
           </div>
         </div>
@@ -3235,33 +3284,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
         )}
 
-        {/* MODAL DE CONFIRMATION ET VÉRIFICATION DU NUMÉRO WHATSAPP */}
-        {showWhatsAppModal && (
-          <PaymentWhatsAppShare
-            isOpen={showWhatsAppModal}
-            onClose={() => setShowWhatsAppModal(false)}
-            schoolName={schoolDetails?.name || school?.name || 'Établissement'}
-            studentName={selectedStudent?.fullName || `${selectedStudent?.first_name || ''} ${selectedStudent?.last_name || ''}`.trim()}
-            studentClass={selectedStudent?.classe || selectedStudent?.class?.name}
-            parentName={selectedStudent?.parent_name}
-            defaultPhone={parentPhoneCustom || selectedStudent?.parent_phone || selectedStudent?.phone || ''}
-            amount={parseFloat(montantReel || '0')}
-            currency={currency}
-            feeTypeLabel={feeTypeOptions.find(o => o.value === feeType)?.label || feeType}
-            transactionRef={transactionRef}
-            remainingAmount={
-              feeType === 'CREDIT_PORTEFEUILLE'
-                ? undefined
-                : typeof selectedStudent?.totalRemaining === 'number'
-                  ? selectedStudent.totalRemaining
-                  : undefined
-            }
-            paymentMethod={paymentMethod}
-            exchangeRateApplied={currentExchangeRate}
-            convertedAmountHTG={currency === 'USD' ? Math.round((parseFloat(montantReel || '0') * currentExchangeRate) * 100) / 100 : undefined}
-            isInline={false}
-          />
-        )}
+        {/* Partage WhatsApp désactivé volontairement après encaissement */}
 
         {/* CARD RÉCAPITULATIVE TRANSACTION MONCASH (ID UNIQUE, DATE INITIATIVE, STATUT VALIDATION SERVEUR) */}
         {(moncashTransactionData || paymentMethod === 'MonCash') && (
@@ -5108,8 +5131,13 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             fullName: selectedStudent.fullName,
             code: selectedStudent.code,
             reference_number: selectedStudent.reference_number,
-            class_name: selectedStudent.class?.name,
-            classe: selectedStudent.classe,
+            class_name:
+              selectedStudent?.allEnrollments?.find((e: any) => e.academic_year_id === targetYearId)?.class?.name ||
+              selectedStudent.classe ||
+              selectedStudent.class?.name,
+            classe:
+              selectedStudent?.allEnrollments?.find((e: any) => e.academic_year_id === targetYearId)?.class?.name ||
+              selectedStudent.classe,
             photo_url: selectedStudent.photo_url,
             parent_name: selectedStudent.parent_name,
             parent_phone: selectedStudent.parent_phone,

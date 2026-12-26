@@ -536,21 +536,21 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4 md:space-y-4.5 animate-in fade-in duration-300 pb-12">
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-5 rounded-2xl shadow-2xs border border-slate-200/80 relative">
+    <div className="max-w-7xl mx-auto space-y-3 sm:space-y-3.5 animate-in fade-in duration-300 pb-10">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-white p-3.5 sm:p-4 rounded-2xl shadow-2xs border border-slate-200/80 relative">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-indigo-600 font-black text-[11px] uppercase tracking-wider mb-1">
-            <Rocket size={14} className="shrink-0" /> Campagnes & Événements Scolaires
+          <div className="flex items-center gap-1.5 text-indigo-600 font-black text-[10px] uppercase tracking-wider mb-0.5">
+            <Rocket size={13} className="shrink-0" /> Campagnes & Événements
           </div>
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight truncate">
+          <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight leading-tight truncate">
             Frais Occasionnels & Activités
           </h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Excursions, stages, cérémonies, uniformes, examens et cotisations à facturation ponctuelle.
+          <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+            Cotisations, sorties et activités ponctuelles.
           </p>
         </div>
         
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
           <AcademicSessionPill
             academicYears={academicYears}
             selectedYearId={selectedYearId}
@@ -561,88 +561,81 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
           <button 
             disabled={isYearArchived}
             onClick={() => { setFormData({ id: '', name: '', description: '', amount: '', currency: 'HTG', due_date: '', type: 'AUTRE', duration_days: '', start_date: '', end_date: '', campus_id: user.campus_id || currentCampusId || '', class_id: '', status: 'DRAFT' }); setShowForm(true); }} 
-            className="flex justify-center items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs rounded-xl transition-all shadow-xs hover:shadow-sm disabled:opacity-40 disabled:hover:bg-indigo-600 active:scale-95 cursor-pointer shrink-0"
-            title={isYearArchived ? "Cette année académique est archivée" : "Créer une nouvelle campagne"}
+            className="flex justify-center items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs rounded-xl transition-all shadow-xs disabled:opacity-40 disabled:hover:bg-indigo-600 active:scale-95 cursor-pointer shrink-0"
+            title={isYearArchived ? "Session archivée" : "Nouvelle campagne"}
           >
-            <Plus size={16} /> <span>Nouvelle Campagne</span>
+            <Plus size={15} /> <span>Nouvelle</span>
           </button>
         </div>
       </header>
 
       {/* KPI METRICS BANNER */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all flex items-center gap-3">
-          <div className="p-2 sm:p-2.5 bg-indigo-50 text-indigo-600 rounded-lg sm:rounded-xl shrink-0">
-            <Rocket size={18} />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-2.5">
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
+          <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg shrink-0">
+            <Rocket size={16} />
           </div>
           <div className="min-w-0">
-            <p className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 truncate">Total Campagnes</p>
-            <p className="text-lg sm:text-xl font-black text-slate-900 leading-tight mt-0.5">{totalCampaignsCount}</p>
+            <p className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 truncate">Total</p>
+            <p className="text-lg font-black text-slate-900 leading-tight">{totalCampaignsCount}</p>
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all flex items-center gap-3">
-          <div className="p-2 sm:p-2.5 bg-blue-50 text-blue-600 rounded-lg sm:rounded-xl shrink-0">
-            <RefreshCw size={18} />
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
+          <div className="p-2 bg-blue-50 text-blue-600 rounded-lg shrink-0">
+            <RefreshCw size={16} />
           </div>
           <div className="min-w-0">
-            <p className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 truncate">En Cours / Actives</p>
-            <p className="text-lg sm:text-xl font-black text-blue-700 leading-tight mt-0.5">{inProgressCampaignsCount}</p>
+            <p className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 truncate">Actives</p>
+            <p className="text-lg font-black text-blue-700 leading-tight">{inProgressCampaignsCount}</p>
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all flex items-center gap-3">
-          <div className="p-2 sm:p-2.5 bg-emerald-50 text-emerald-600 rounded-lg sm:rounded-xl shrink-0">
-            <Users size={18} />
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
+          <div className="p-2 bg-emerald-50 text-emerald-600 rounded-lg shrink-0">
+            <Users size={16} />
           </div>
           <div className="min-w-0">
-            <p className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 truncate">Total Inscrits</p>
-            <p className="text-lg sm:text-xl font-black text-emerald-700 leading-tight mt-0.5">{totalParticipantsAssigned}</p>
+            <p className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 truncate">Inscrits</p>
+            <p className="text-lg font-black text-emerald-700 leading-tight">{totalParticipantsAssigned}</p>
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all flex items-center gap-3">
-          <div className="p-2 sm:p-2.5 bg-purple-50 text-purple-600 rounded-lg sm:rounded-xl shrink-0">
-            <CheckCircle size={18} />
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/80 shadow-2xs flex items-center gap-2.5">
+          <div className="p-2 bg-purple-50 text-purple-600 rounded-lg shrink-0">
+            <CheckCircle size={16} />
           </div>
           <div className="min-w-0">
             <p className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 truncate">Terminées</p>
-            <p className="text-lg sm:text-xl font-black text-purple-700 leading-tight mt-0.5">{completedCampaignsCount}</p>
+            <p className="text-lg font-black text-purple-700 leading-tight">{completedCampaignsCount}</p>
           </div>
         </div>
       </div>
 
       {(selectedYear?.status === 'PREPARATION' || selectedYear?.status === 'FUTURE') && (
-        <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-xl sm:rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 animate-in fade-in duration-300">
-          <div className="p-2 bg-emerald-100 text-emerald-700 rounded-lg shrink-0">
-            <Rocket size={18} className="animate-pulse" />
-          </div>
-          <div className="space-y-0.5 min-w-0">
-            <h4 className="font-extrabold text-emerald-900 text-xs sm:text-sm">Session Future ou en Préparation ({selectedYear?.label})</h4>
-            <p className="text-xs text-emerald-700 font-medium leading-relaxed">
-              Planification anticipée active : Vous pouvez créer, configurer et préparer les campagnes de frais occasionnels à l'avance pour cette session. Elles seront prêtes à être lancées dès l'activation officielle de cette année académique.
-            </p>
-          </div>
+        <div className="bg-emerald-50/90 border border-emerald-200/80 rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs text-emerald-800">
+          <Rocket size={15} className="text-emerald-600 shrink-0" />
+          <p className="font-medium truncate">
+            <strong className="font-black">Session future ({selectedYear?.label})</strong> — Planification anticipée activée.
+          </p>
         </div>
       )}
 
       {isYearArchived && (
-        <div className="bg-amber-50/80 border border-amber-200/80 rounded-xl sm:rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 animate-in fade-in duration-300">
-          <div className="p-2 bg-amber-100 text-amber-700 rounded-lg shrink-0">
-            <Info size={18} />
-          </div>
-          <div className="space-y-0.5 min-w-0">
-            <h4 className="font-extrabold text-amber-900 text-xs sm:text-sm">Année Académique Archivée ({selectedYear?.label})</h4>
-            <p className="text-xs text-amber-700 font-medium leading-relaxed">
-              Cette session est archivée. Il n'est pas possible de créer de nouvelles campagnes, d'en modifier d'existantes, ou d'effectuer des suppressions de campagnes dans cette période de référence historique.
-            </p>
-          </div>
+        <div className="bg-amber-50/90 border border-amber-200/80 rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs text-amber-900">
+          <Info size={15} className="text-amber-600 shrink-0" />
+          <p className="font-medium leading-snug">
+            <strong className="font-black">Session {selectedYear?.label} archivée</strong> —{' '}
+            {inProgressCampaignsCount > 0
+              ? 'Clôture uniquement (admin) ; soldes impayés exigibles à la caisse.'
+              : 'Lecture seule ; soldes impayés exigibles à la caisse.'}
+          </p>
         </div>
       )}
 
       {/* FILTER & SEARCH TOOLBAR */}
-      <div className="bg-white p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-2xs space-y-2.5">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+      <div className="bg-white p-2.5 sm:p-3 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-2xs space-y-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
           {/* Search Bar - Fluid and never squished */}
           <div className="relative flex-1 min-w-0">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
@@ -650,7 +643,7 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Rechercher une activité par nom, type, description, annexe..."
+              placeholder="Rechercher une campagne..."
               className="w-full h-9 pl-9.5 pr-8 bg-slate-50/90 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all shadow-2xs"
             />
             {searchQuery && (
@@ -855,20 +848,22 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* Title */}
-              <h3 className="font-black text-sm sm:text-base text-slate-900 group-hover:text-indigo-600 transition-colors line-clamp-1 leading-snug mb-1">
+              <h3 className="font-black text-sm sm:text-base text-slate-900 group-hover:text-indigo-600 transition-colors line-clamp-1 leading-snug mb-1.5">
                 {c.name}
               </h3>
 
-              {/* Description */}
-              <p className="text-[11px] text-slate-500 mb-2.5 line-clamp-2 min-h-[28px] font-medium leading-relaxed">
-                {c.description || "Aucune description renseignée pour cette campagne."}
-              </p>
+              {/* Description (only when present) */}
+              {c.description?.trim() && (
+                <p className="text-[11px] text-slate-500 mb-2 line-clamp-2 font-medium leading-relaxed">
+                  {c.description}
+                </p>
+              )}
               
               {/* Period Pill */}
               {c.duration_days && (
-                <div className="mb-2.5 text-[10.5px] font-bold text-slate-700 flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200/60 w-max max-w-full truncate">
-                  <CalendarDays size={13} className="text-indigo-500 shrink-0" /> 
-                  <span>{c.duration_days} jours d'activité</span>
+                <div className="mb-2 text-[10.5px] font-bold text-slate-700 flex items-center gap-1.5 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200/60 w-max max-w-full truncate">
+                  <CalendarDays size={12} className="text-indigo-500 shrink-0" /> 
+                  <span>{c.duration_days} jour{Number(c.duration_days) > 1 ? 's' : ''} d'activité</span>
                   {c.start_date && c.end_date && (
                     <span className="text-slate-400 font-medium ml-0.5 truncate">
                       ({new Date(c.start_date).toLocaleDateString('fr-FR')} - {new Date(c.end_date).toLocaleDateString('fr-FR')})
@@ -878,17 +873,17 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               )}
               
               {/* Financial Box */}
-              <div className="flex items-center justify-between mb-3 bg-slate-50/90 p-2.5 sm:p-3 rounded-xl border border-slate-100">
+              <div className="flex items-center justify-between mb-2.5 bg-slate-50/90 p-2.5 rounded-xl border border-slate-100">
                 <div>
-                  <p className="text-[8.5px] text-slate-400 uppercase tracking-wider font-black mb-0.5">Frais Exigé</p>
-                  <p className="font-black text-base sm:text-lg text-slate-900 font-mono tracking-tight">
+                  <p className="text-[8.5px] text-slate-400 uppercase tracking-wider font-black">Frais Exigé</p>
+                  <p className="font-black text-base text-slate-900 font-mono tracking-tight">
                     {c.amount.toLocaleString('fr-FR')} <span className="text-xs font-black text-indigo-600">{c.currency}</span>
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[8.5px] text-slate-400 uppercase tracking-wider font-black mb-0.5">Échéance</p>
+                  <p className="text-[8.5px] text-slate-400 uppercase tracking-wider font-black">Échéance</p>
                   <p className="font-bold text-xs text-slate-700">
-                    {c.due_date ? new Date(c.due_date).toLocaleDateString('fr-FR') : 'Indéfinie'}
+                    {c.due_date ? new Date(c.due_date).toLocaleDateString('fr-FR') : '—'}
                   </p>
                 </div>
               </div>
@@ -897,9 +892,12 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
             {/* Manage CTA */}
             <button 
               onClick={() => setManagingCampaign(c)} 
-              className="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs tracking-wide rounded-xl transition-all shadow-2xs hover:shadow-xs flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer"
+              className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs rounded-xl transition-all shadow-2xs flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer"
             >
-              <Users size={15} /> Gérer Participants ({c.assigned_count || 0}) & Caisse
+              <Users size={14} />{' '}
+              {isYearArchived || c.status === 'COMPLETED'
+                ? `Participants (${c.assigned_count || 0})`
+                : `Gérer (${c.assigned_count || 0}) & Caisse`}
             </button>
           </div>
         ))}
@@ -927,7 +925,7 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
                     </span>
                   </div>
                   <p className="text-[10.5px] text-slate-500 font-medium leading-none mt-0.5">
-                    Paramétrage de tarification, échéancier et ciblage d'élèves
+                    Tarification, échéance et ciblage
                   </p>
                 </div>
               </div>
@@ -983,23 +981,11 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
             {/* Modal Form Body with Compact Spacing */}
             <form onSubmit={handleSave} className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 sm:gap-3.5 p-3 sm:p-4 md:p-5 overflow-y-auto flex-1 bg-slate-50/40">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 sm:gap-3 p-3 sm:p-4 overflow-y-auto flex-1 bg-slate-50/40">
                 
-                {/* Profile & Multi-Tenant Context Banner (Streamlined) */}
-                <div className="md:col-span-12 bg-white/90 px-3 py-2 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1 bg-slate-100 text-slate-600 rounded-md shrink-0">
-                      <ShieldCheck size={14} />
-                    </div>
-                    <div>
-                      <span className="text-[8.5px] font-black uppercase text-slate-400 tracking-wider block">Contexte Établissement</span>
-                      <p className="text-[11px] font-bold text-slate-800 leading-tight">
-                        Calibrage : <span className="text-indigo-600 font-black">{isUniv ? 'Enseignement Supérieur & Professionnel' : 'Enseignement Général / Classique'}</span>
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                {/* Compact context pills */}
+                <div className="md:col-span-12 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-black tracking-wider uppercase ${isUniv ? 'bg-indigo-50 text-indigo-700 border border-indigo-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'}`}>
                       {isUniv ? '🎓 SUPÉRIEUR' : '🎒 CLASSIQUE'}
                     </span>
@@ -1451,6 +1437,9 @@ const AdHocCampaignsView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
 const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBack: () => void, school: any, isYearArchived?: boolean }> = ({ user, campaign, onBack, school, isYearArchived = false }) => {
   const { terminology } = useSchool();
+  const canCloseArchivedCampaign = Boolean(
+    isYearArchived && (user.role === UserRole.SUPER_ADMIN || user.role === UserRole.SCHOOL_ADMIN || user.is_super_admin)
+  );
   const [loading, setLoading] = useState(true);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [campuses, setCampuses] = useState<any[]>([]);
@@ -1556,7 +1545,10 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
             const campName = (campaign.name || '').toLowerCase();
             const isAssurance = campName.includes('assurance');
             studentNamedPayments.forEach((p: any) => {
+              const ftUpper = String(p.fee_type || '').toUpperCase();
+              const typeUpper = String(p.type || '').toUpperCase();
               const nat = (p.nature || p.label || p.type || p.description || '').toLowerCase();
+              if (ftUpper === 'CREDIT_PORTEFEUILLE' || typeUpper === 'CREDIT_PORTEFEUILLE' || nat.includes('portefeuille')) return;
               if (nat && ((campName && nat.includes(campName)) || (isAssurance && nat.includes('assurance')))) {
                 if (!allMatchedPayments.some(cp => cp.id === p.id)) {
                   allMatchedPayments.push(p);
@@ -1706,8 +1698,12 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
   };
 
   const handleUpdateStatus = async (newStatus: 'DRAFT' | 'PROGRESS' | 'COMPLETED') => {
-    if (isYearArchived) {
-      toast.error("Cette année académique est archivée. Aucune modification de statut n'est permise.");
+    if (isYearArchived && !(newStatus === 'COMPLETED' && canCloseArchivedCampaign && currentCampaignStatus === 'PROGRESS')) {
+      toast.error(
+        newStatus === 'COMPLETED'
+          ? "Seuls les administrateurs peuvent clôturer une campagne sur une année archivée."
+          : "Cette année académique est archivée. Seule la clôture d'une campagne en cours est autorisée."
+      );
       return;
     }
     try {
@@ -1735,8 +1731,12 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
   };
 
   const executeStatusUpdate = async (newStatus: 'DRAFT' | 'PROGRESS' | 'COMPLETED') => {
-    if (isYearArchived) {
-      toast.error("Cette année académique est archivée. Aucune modification de statut n'est permise.");
+    if (isYearArchived && !(newStatus === 'COMPLETED' && canCloseArchivedCampaign && currentCampaignStatus === 'PROGRESS')) {
+      toast.error(
+        newStatus === 'COMPLETED'
+          ? "Seuls les administrateurs peuvent clôturer une campagne sur une année archivée."
+          : "Cette année académique est archivée. Seule la clôture d'une campagne en cours est autorisée."
+      );
       return;
     }
     setIsUpdatingStatus(true);
@@ -1744,13 +1744,14 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
       const { error } = await supabase
         .from('ad_hoc_campaigns')
         .update({ status: newStatus })
-        .eq('id', campaign.id);
+        .eq('id', campaign.id)
+        .eq('school_id', user.school_id);
 
       if (error) throw error;
       
       setCurrentCampaignStatus(newStatus);
       toast.success(
-        newStatus === 'COMPLETED' ? "Félicitations ! La campagne s'est achevée avec succès et a été clôturée." :
+        newStatus === 'COMPLETED' ? "Campagne clôturée avec succès. Les soldes impayés restent exigibles à la caisse." :
         newStatus === 'PROGRESS' ? "La campagne est maintenant en cours d'exécution." :
         "La campagne a été remise en statut de brouillon."
       );
@@ -2059,8 +2060,8 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-stretch md:self-auto justify-end">
-          {currentCampaignStatus === 'DRAFT' && (
+        <div className="flex flex-wrap items-center gap-2 self-stretch md:self-auto justify-end">
+          {currentCampaignStatus === 'DRAFT' && !isYearArchived && (
             <button
               onClick={() => handleUpdateStatus('PROGRESS')}
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5 shadow-2xs active:scale-[0.98] cursor-pointer"
@@ -2070,33 +2071,44 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
             </button>
           )}
 
-          {currentCampaignStatus === 'PROGRESS' && (
+          {currentCampaignStatus === 'PROGRESS' && (!isYearArchived || canCloseArchivedCampaign) && (
             <>
               <button
                 onClick={() => handleUpdateStatus('COMPLETED')}
                 className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5 shadow-2xs active:scale-[0.98] cursor-pointer"
-                title="Clôturer la campagne avec succès"
+                title="Clôturer la campagne (les soldes impayés restent dus à la caisse)"
               >
-                <CheckCircle2 size={14} /> Terminer avec Succès
+                <CheckCircle2 size={14} /> {isYearArchived ? 'Clôturer (Terminé)' : 'Terminer avec Succès'}
               </button>
-              <button
-                onClick={() => handleUpdateStatus('DRAFT')}
-                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-medium text-xs transition-colors active:scale-[0.98] cursor-pointer"
-                title="Repasser la campagne en brouillon"
-              >
-                Retour en Brouillon
-              </button>
+              {!isYearArchived && (
+                <button
+                  onClick={() => handleUpdateStatus('DRAFT')}
+                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-medium text-xs transition-colors active:scale-[0.98] cursor-pointer"
+                  title="Repasser la campagne en brouillon"
+                >
+                  Retour en Brouillon
+                </button>
+              )}
             </>
           )}
 
           {currentCampaignStatus === 'COMPLETED' && (
             <div className="flex items-center gap-2 text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-2 rounded-xl text-xs font-bold leading-none">
-              <span className="shrink-0 w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Campagne Verrouillée (Terminée)
+              <span className="shrink-0 w-2 h-2 rounded-full bg-emerald-500" />
+              Campagne Clôturée (Terminée)
             </div>
           )}
         </div>
       </div>
+
+      {currentCampaignStatus === 'COMPLETED' && totalRemaining > 0 && (
+        <div className="bg-amber-50/90 border border-amber-200/80 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-amber-900">
+          <Info size={16} className="text-amber-600 shrink-0" />
+          <p className="font-medium leading-relaxed">
+            Cette campagne est clôturée (nouvelles affectations et modifications verrouillées), mais les <strong className="font-black font-mono">{totalRemaining.toLocaleString('fr-FR')} {campaign.currency}</strong> impayés restent dus par les élèves assignés et demeurent réglables comme arriérés à la caisse.
+          </p>
+        </div>
+      )}
       
       <div className="bg-white p-3.5 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs border border-slate-200/80 space-y-3.5">
         {/* Financial Summary Dashboard */}
@@ -2191,17 +2203,17 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
             <div className="grid grid-cols-3 gap-1.5 sm:flex sm:justify-end">
               <button 
                 onClick={assignAllVisible} 
-                disabled={currentCampaignStatus === 'COMPLETED'}
+                disabled={currentCampaignStatus === 'COMPLETED' || isYearArchived}
                 className="bg-emerald-600 text-white font-black text-[10.5px] px-3 py-1.5 rounded-xl hover:bg-emerald-700 transition-all flex items-center justify-center gap-1 active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-2xs"
-                title={`Assigner tous les ${terminology.students?.toLowerCase() || 'élèves'} affichés ci-dessous`}
+                title={isYearArchived ? "Année académique archivée" : `Assigner tous les ${terminology.students?.toLowerCase() || 'élèves'} affichés ci-dessous`}
               >
                 <CheckCircle2 size={13} className="shrink-0" /> Tout Assigner
               </button>
               <button 
                 onClick={unassignAllVisible} 
-                disabled={currentCampaignStatus === 'COMPLETED'}
+                disabled={currentCampaignStatus === 'COMPLETED' || isYearArchived}
                 className="bg-rose-600 text-white font-black text-[10.5px] px-3 py-1.5 rounded-xl hover:bg-rose-700 transition-all flex items-center justify-center gap-1 active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-2xs"
-                title={`Retirer tous les ${terminology.students?.toLowerCase() || 'élèves'} d'un seul coup (Sauf s'ils ont payé)`}
+                title={isYearArchived ? "Année académique archivée" : `Retirer tous les ${terminology.students?.toLowerCase() || 'élèves'} d'un seul coup (Sauf s'ils ont payé)`}
               >
                 <X size={13} className="shrink-0" /> Tout Retirer
               </button>
@@ -2378,6 +2390,13 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
                                return <span className="inline-flex items-center gap-1 font-extrabold text-[10px] text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-100">⚠️ Non payé</span>;
                              } else if (paid < expectedAmt) {
                                return <span className="inline-flex items-center gap-1 font-extrabold text-[10px] text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-100">⏳ Partiel ({paid.toLocaleString()}/{expectedAmt.toLocaleString()})</span>;
+                             } else if (paid > expectedAmt + 0.01) {
+                               const surplus = paid - expectedAmt;
+                               return (
+                                 <span className="inline-flex items-center gap-1 font-extrabold text-[10px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                                   ⚠️ Surplus +{Math.round(surplus).toLocaleString('fr-FR')} {campaign.currency}
+                                 </span>
+                               );
                              } else {
                                return <span className="inline-flex items-center gap-1 font-extrabold text-[10px] text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">✅ Reçu total</span>;
                              }
@@ -2481,8 +2500,8 @@ const AssignCampaignView: React.FC<{ user: UserProfile, campaign: Campaign, onBa
                 <p className="text-xs text-slate-500 font-medium leading-relaxed font-sans">
                   Attention : <span className="font-black text-rose-600">{showStatusConfirm.unpaidCount} participant(s)</span> n'ont pas encore réglé la totalité de leurs frais pour cette campagne.
                 </p>
-                <p className="text-xs text-slate-400 leading-normal font-sans">
-                  Voulez-vous quand même clore cette campagne avec succès ? Une fois clôturée, elle sera verrouillée.
+                <p className="text-xs text-slate-500 leading-normal font-sans">
+                  La clôture verrouille la liste et les paramètres de la campagne, mais <strong>les soldes impayés restent dus</strong> et recouvrables comme arriérés à la caisse.
                 </p>
               </div>
             </div>
