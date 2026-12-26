@@ -494,6 +494,10 @@ export interface CrossSessionTransactionItem {
   sourceYearId: string | null;
   sourceYearLabel?: string;
   feeLabel?: string;
+  receiptRef?: string;
+  itemCount?: number;
+  supplyIds?: string[];
+  isEnrolledInTargetYear?: boolean;
   isSupply?: boolean;
 }
 
@@ -504,6 +508,7 @@ export interface OtherSessionNotice {
   primaryYearLabel: string;
   primaryYearStatus?: string | null;
   isPastArrearsSettlement?: boolean;
+  isViewingOlderThanSource?: boolean;
   currentYearId: string;
   currentYearLabel: string;
   transactions: CrossSessionTransactionItem[];
@@ -513,20 +518,237 @@ export function isAcademicYearBefore(
   sourceYear?: { status?: string | null; label?: string | null; name?: string | null; start_date?: string | null } | null,
   currentYear?: { status?: string | null; label?: string | null; name?: string | null; start_date?: string | null } | null
 ): boolean {
-  if (!sourceYear) return false;
-  if (String(sourceYear.status || '').toUpperCase() === 'PAST') return true;
-  if (String(sourceYear.status || '').toUpperCase() === 'FUTURE') return false;
+  if (!sourceYear || !currentYear) return false;
+
   const sMatch = String(sourceYear.label || sourceYear.name || '').match(/(\d{4})/);
-  const cMatch = String(currentYear?.label || currentYear?.name || '').match(/(\d{4})/);
+  const cMatch = String(currentYear.label || currentYear.name || '').match(/(\d{4})/);
   if (sMatch && cMatch) {
     const sNum = parseInt(sMatch[1], 10);
     const cNum = parseInt(cMatch[1], 10);
     if (sNum !== cNum) return sNum < cNum;
   }
-  if (sourceYear.start_date && currentYear?.start_date) {
-    return new Date(sourceYear.start_date).getTime() < new Date(currentYear.start_date).getTime();
+
+  if (sourceYear.start_date && currentYear.start_date) {
+    const sTime = new Date(sourceYear.start_date).getTime();
+    const cTime = new Date(currentYear.start_date).getTime();
+    if (!Number.isNaN(sTime) && !Number.isNaN(cTime) && sTime !== cTime) {
+      return sTime < cTime;
+    }
   }
+
+  const rank = (status?: string | null) => {
+    const st = String(status || '').toUpperCase();
+    if (st === 'PAST') return 0;
+    if (st === 'ACTIVE') return 1;
+    if (st === 'FUTURE') return 2;
+    return 1;
+  };
+  const sRank = rank(sourceYear.status);
+  const cRank = rank(currentYear.status);
+  if (sRank !== cRank) return sRank < cRank;
   return false;
+}
+
+export function buildOtherSessionNotice(params: {
+  otherPayments: any[];
+  otherSupplies: any[];
+  activeYear: any;
+  allYears: any[];
+  earliestYearId?: string | null;
+  students: any[];
+  enrollments?: any[];
+  exchangeRate: number;
+  tuitionLabel: string;
+  studentFallbackLabel: string;
+  formatFullName: (lastName?: string | null, firstName?: string | null) => string;
+}): OtherSessionNotice | null {
+  const {
+    otherPayments,
+    otherSupplies,
+    activeYear,
+    allYears,
+    earliestYearId,
+    students,
+    enrollments = [],
+    exchangeRate,
+    tuitionLabel,
+    studentFallbackLabel,
+    formatFullName
+  } = params;
+
+  if (!activeYear) return null;
+
+  const studentsById = new Map<string, any>(students.map((st: any) => [st.id, st]));
+  const yearsLabelById = new Map<string, string>(
+    (allYears || []).map((y: any) => [y.id, y.label || y.name || 'Session précédente'])
+  );
+
+  const enrolledInTarget = new Set<string>();
+  enrollments.forEach((e: any) => {
+    if (e?.academic_year_id === activeYear.id && e?.student_id) {
+      enrolledInTarget.add(e.student_id);
+    }
+  });
+  const hasTargetEnrollments = enrolledInTarget.size > 0;
+
+  const transactions: CrossSessionTransactionItem[] = [];
+  const byYear: Record<string, { count: number; totalHTG: number; latestTs: number }> = {};
+
+  otherPayments.forEach((p: any) => {
+    const pCampObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+    const yId = pCampObj?.academic_year_id || p.academic_year_id || earliestYearId || '';
+    if (!yId || yId === activeYear.id) return;
+
+    const amtHtg = Number(
+      p.amount_htg_equivalent ||
+      (p.currency === 'USD' ? Number(p.amount || 0) * exchangeRate : Number(p.amount || 0))
+    );
+    const ts = new Date(p.created_at).getTime() || 0;
+    if (!byYear[yId]) byYear[yId] = { count: 0, totalHTG: 0, latestTs: 0 };
+    byYear[yId].count += 1;
+    byYear[yId].totalHTG += amtHtg;
+    byYear[yId].latestTs = Math.max(byYear[yId].latestTs, ts);
+
+    const st = p.student_id ? studentsById.get(p.student_id) : null;
+    const feeLabel = pCampObj?.name
+      ? `Campagne : ${pCampObj.name}`
+      : (p.fee_type || p.nature || tuitionLabel);
+    const receiptRef = p.receipt_number || `RCP-${String(p.id).slice(0, 8).toUpperCase()}`;
+
+    transactions.push({
+      id: p.id,
+      student_id: p.student_id || null,
+      studentName: st ? formatFullName(st.last_name, st.first_name) : studentFallbackLabel,
+      amountHTG: amtHtg,
+      originalAmount: Number(p.amount || 0),
+      currency: p.currency || 'HTG',
+      created_at: p.created_at,
+      sourceYearId: yId,
+      sourceYearLabel: yearsLabelById.get(yId) || 'Session précédente',
+      feeLabel,
+      receiptRef,
+      isEnrolledInTargetYear: p.student_id && hasTargetEnrollments ? enrolledInTarget.has(p.student_id) : undefined,
+      isSupply: false
+    });
+  });
+
+  // Group supply lines by receipt/transaction_id so banner count === modal count
+  // and transferring a boutique order never splits a receipt across two academic years.
+  const supplyGroups = new Map<string, {
+    key: string;
+    primaryId: string;
+    yId: string;
+    student_id: string | null;
+    created_at: string;
+    latestTs: number;
+    amountHTG: number;
+    originalAmount: number;
+    currency: string;
+    mixedCurrency: boolean;
+    receiptRef: string;
+    supplyIds: string[];
+  }>();
+
+  otherSupplies.forEach((s: any) => {
+    const yId = s.academic_year_id || earliestYearId || '';
+    if (!yId || yId === activeYear.id) return;
+
+    const groupId = s.transaction_id || s.id;
+    const mapKey = `${yId}::${groupId}`;
+    const paidHtg = s.payments && s.payments.length > 0
+      ? s.payments.reduce((acc: number, sp: any) => acc + Number(sp.amount_htg_equivalent || sp.amount || 0), 0)
+      : Number(s.amount_htg_equivalent || (s.currency === 'USD' ? Number(s.total_amount || 0) * exchangeRate : Number(s.total_amount || 0)));
+    const origAmt = Number(s.total_amount || paidHtg);
+    const cur = s.currency || 'HTG';
+    const ts = new Date(s.created_at).getTime() || 0;
+
+    const existing = supplyGroups.get(mapKey);
+    if (existing) {
+      existing.amountHTG += paidHtg;
+      if (existing.currency === cur) {
+        existing.originalAmount += origAmt;
+      } else {
+        existing.mixedCurrency = true;
+      }
+      if (!existing.supplyIds.includes(s.id)) existing.supplyIds.push(s.id);
+      if (ts > existing.latestTs) {
+        existing.latestTs = ts;
+        existing.created_at = s.created_at;
+      }
+      if (!existing.student_id && s.student_id) existing.student_id = s.student_id;
+    } else {
+      const receiptRef = s.receipt_number || (s.transaction_id
+        ? `ORD-${String(s.transaction_id).slice(0, 8).toUpperCase()}`
+        : `SUP-${String(s.id).slice(0, 8).toUpperCase()}`);
+      supplyGroups.set(mapKey, {
+        key: mapKey,
+        primaryId: groupId,
+        yId,
+        student_id: s.student_id || null,
+        created_at: s.created_at,
+        latestTs: ts,
+        amountHTG: paidHtg,
+        originalAmount: origAmt,
+        currency: cur,
+        mixedCurrency: false,
+        receiptRef,
+        supplyIds: [s.id]
+      });
+    }
+  });
+
+  supplyGroups.forEach((grp) => {
+    if (!byYear[grp.yId]) byYear[grp.yId] = { count: 0, totalHTG: 0, latestTs: 0 };
+    byYear[grp.yId].count += 1;
+    byYear[grp.yId].totalHTG += grp.amountHTG;
+    byYear[grp.yId].latestTs = Math.max(byYear[grp.yId].latestTs, grp.latestTs);
+
+    const st = grp.student_id ? studentsById.get(grp.student_id) : null;
+    const itemCount = grp.supplyIds.length;
+    transactions.push({
+      id: grp.primaryId,
+      student_id: grp.student_id,
+      studentName: st ? formatFullName(st.last_name, st.first_name) : studentFallbackLabel,
+      amountHTG: grp.amountHTG,
+      originalAmount: grp.mixedCurrency ? grp.amountHTG : grp.originalAmount,
+      currency: grp.mixedCurrency ? 'HTG' : grp.currency,
+      created_at: grp.created_at,
+      sourceYearId: grp.yId,
+      sourceYearLabel: yearsLabelById.get(grp.yId) || 'Session précédente',
+      feeLabel: itemCount > 1 ? `Fournitures (${itemCount} articles)` : 'Fournitures',
+      receiptRef: grp.receiptRef,
+      itemCount,
+      supplyIds: grp.supplyIds,
+      isEnrolledInTargetYear: grp.student_id && hasTargetEnrollments ? enrolledInTarget.has(grp.student_id) : undefined,
+      isSupply: true
+    });
+  });
+
+  if (transactions.length === 0) return null;
+
+  transactions.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  const sortedOtherYears = Object.entries(byYear).sort((a, b) => b[1].latestTs - a[1].latestTs);
+  if (sortedOtherYears.length === 0) return null;
+
+  const [topYearId] = sortedOtherYears[0];
+  const topYearObj = allYears?.find((y: any) => y.id === topYearId);
+  const grandTotalHTG = transactions.reduce((sum, t) => sum + t.amountHTG, 0);
+  const isPastArrearsSettlement = isAcademicYearBefore(topYearObj, activeYear);
+  const isViewingOlderThanSource = isAcademicYearBefore(activeYear, topYearObj);
+
+  return {
+    count: transactions.length,
+    totalHTG: grandTotalHTG,
+    primaryYearId: topYearId,
+    primaryYearLabel: topYearObj?.label || topYearObj?.name || 'session précédente',
+    primaryYearStatus: topYearObj?.status || null,
+    isPastArrearsSettlement,
+    isViewingOlderThanSource,
+    currentYearId: activeYear.id,
+    currentYearLabel: activeYear.label || activeYear.name || 'session active',
+    transactions
+  };
 }
 
 export async function reassignRecentTransactionsToYear(
@@ -544,7 +766,14 @@ export async function reassignRecentTransactionsToYear(
   }
 
   const paymentIds = Array.from(new Set(transactions.filter(t => !t.isSupply).map(t => t.id).filter(Boolean)));
-  const supplyIds = Array.from(new Set(transactions.filter(t => t.isSupply).map(t => t.id).filter(Boolean)));
+  const supplyIds = Array.from(
+    new Set(
+      transactions
+        .filter(t => t.isSupply)
+        .flatMap(t => (t.supplyIds && t.supplyIds.length > 0 ? t.supplyIds : [t.id]))
+        .filter(Boolean)
+    )
+  );
   const studentIds = Array.from(new Set(transactions.map(t => t.student_id).filter(Boolean) as string[]));
 
   let updatedPayments = 0;
@@ -619,4 +848,279 @@ export async function reassignRecentTransactionsToYear(
 
   emitFinanceDataUpdated(schoolId);
   return { updatedPayments, updatedSupplies, createdEnrollments };
+}
+
+export interface DailyCashTransactionItem {
+  key: string;
+  id: string;
+  student_id: string | null;
+  studentName: string;
+  receiptRef: string;
+  feeLabel: string;
+  paymentMethod: string;
+  amountHTG: number;
+  originalAmount: number;
+  currency: string;
+  created_at: string;
+  academicYearId: string | null;
+  academicYearLabel: string;
+  isOtherSession: boolean;
+  isSupply: boolean;
+  itemCount?: number;
+}
+
+export interface DailyCashDrawerSummary {
+  dateKey: string;
+  count: number;
+  totalAmountHTGEquivalent: number;
+  totalHTG: number;
+  totalUSD: number;
+  otherSessionCount: number;
+  sessionBreakdown: { yearId: string; label: string; count: number; isOtherSession: boolean }[];
+  transactions: DailyCashTransactionItem[];
+}
+
+export function toLocalDateKey(value?: string | null): string {
+  if (!value) return '';
+  const trimmed = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-CA');
+}
+
+export function buildDailyCashDrawerSummary(params: {
+  allPayments: any[];
+  allSupplies: any[];
+  activeYear: any;
+  allYears: any[];
+  students: any[];
+  exchangeRate: number;
+  tuitionLabel: string;
+  studentFallbackLabel: string;
+  formatFullName: (lastName?: string | null, firstName?: string | null) => string;
+  todayKey?: string;
+}): DailyCashDrawerSummary {
+  const {
+    allPayments,
+    allSupplies,
+    activeYear,
+    allYears,
+    students,
+    exchangeRate,
+    tuitionLabel,
+    studentFallbackLabel,
+    formatFullName,
+    todayKey
+  } = params;
+
+  const dateKey = todayKey || new Date().toLocaleDateString('en-CA');
+  const studentsById = new Map<string, any>((students || []).map((st: any) => [st.id, st]));
+  const yearsLabelById = new Map<string, string>(
+    (allYears || []).map((y: any) => [y.id, y.label || y.name || 'Session'])
+  );
+
+  // Deduplicate payments across active + cross-session queries
+  const paymentsById = new Map<string, any>();
+  (allPayments || []).forEach((p: any) => {
+    if (!p?.id || paymentsById.has(p.id)) return;
+    paymentsById.set(p.id, p);
+  });
+
+  const transactions: DailyCashTransactionItem[] = [];
+  let totalAmountHTGEquivalent = 0;
+  let totalHTG = 0;
+  let totalUSD = 0;
+
+  paymentsById.forEach((p: any) => {
+    const pDateKey = toLocalDateKey(p.created_at) || toLocalDateKey(p.payment_date);
+    if (pDateKey !== dateKey) return;
+
+    const pCampObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+    const yrId: string | null = pCampObj?.academic_year_id || p.academic_year_id || null;
+    const yrLabel = yrId ? (yearsLabelById.get(yrId) || 'Autre session') : 'Non définie';
+    const isOtherSession = Boolean(activeYear?.id && yrId && yrId !== activeYear.id);
+
+    const cur = p.currency || 'HTG';
+    const origAmt = Number(p.amount || 0);
+    let amtHtg = Number(p.amount_htg_equivalent);
+    if (!amtHtg || Number.isNaN(amtHtg)) {
+      amtHtg = cur === 'USD' ? origAmt * exchangeRate : origAmt;
+    }
+
+    totalAmountHTGEquivalent += amtHtg;
+    if (cur === 'USD') totalUSD += origAmt;
+    else totalHTG += origAmt;
+
+    const st = p.student_id ? studentsById.get(p.student_id) : null;
+    const feeLabel = pCampObj?.name
+      ? `Campagne : ${pCampObj.name}`
+      : (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE')))
+        ? tuitionLabel
+        : (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription")
+          ? 'Inscription'
+          : (p.fee_type || p.nature || 'Frais Divers');
+
+    transactions.push({
+      key: `pay-${p.id}`,
+      id: p.id,
+      student_id: p.student_id || null,
+      studentName: st ? formatFullName(st.last_name, st.first_name) : studentFallbackLabel,
+      receiptRef: p.receipt_number || `RCP-${String(p.id).slice(0, 8).toUpperCase()}`,
+      feeLabel,
+      paymentMethod: p.payment_method || 'Cash',
+      amountHTG: amtHtg,
+      originalAmount: origAmt,
+      currency: cur,
+      created_at: p.created_at || p.payment_date || new Date().toISOString(),
+      academicYearId: yrId,
+      academicYearLabel: yrLabel,
+      isOtherSession,
+      isSupply: false
+    });
+  });
+
+  // Deduplicate supplies by row id, then group by receipt/transaction_id so a cart = 1 tx
+  const suppliesById = new Map<string, any>();
+  (allSupplies || []).forEach((s: any) => {
+    if (!s?.id || suppliesById.has(s.id)) return;
+    suppliesById.set(s.id, s);
+  });
+
+  const supplyGroups = new Map<string, {
+    primaryId: string;
+    yrId: string | null;
+    student_id: string | null;
+    created_at: string;
+    latestTs: number;
+    amountHTG: number;
+    originalAmount: number;
+    currency: string;
+    mixedCurrency: boolean;
+    receiptRef: string;
+    paymentMethod: string;
+    itemCount: number;
+  }>();
+
+  suppliesById.forEach((s: any) => {
+    const sDateKey = toLocalDateKey(s.created_at);
+    if (sDateKey !== dateKey) return;
+
+    const yrId: string | null = s.academic_year_id || null;
+    const groupId = s.transaction_id || s.id;
+    const mapKey = `${yrId || 'none'}::${groupId}`;
+    const cur = s.currency || 'HTG';
+
+    const hasPayments = Array.isArray(s.payments) && s.payments.length > 0;
+    const rowHTG = hasPayments
+      ? s.payments.filter((sp: any) => !sp.currency || sp.currency === 'HTG').reduce((acc: number, sp: any) => acc + Number(sp.amount || 0), 0)
+      : (cur === 'HTG' ? Number(s.total_amount || 0) : 0);
+    const rowUSD = hasPayments
+      ? s.payments.filter((sp: any) => sp.currency === 'USD').reduce((acc: number, sp: any) => acc + Number(sp.amount || 0), 0)
+      : (cur === 'USD' ? Number(s.total_amount || 0) : 0);
+    let rowAmtHtgEq = hasPayments
+      ? s.payments.reduce((acc: number, sp: any) => acc + Number(sp.amount_htg_equivalent || (sp.currency === 'USD' ? Number(sp.amount || 0) * exchangeRate : Number(sp.amount || 0))), 0)
+      : Number(s.amount_htg_equivalent);
+    if (!rowAmtHtgEq || Number.isNaN(rowAmtHtgEq)) {
+      rowAmtHtgEq = cur === 'USD' ? Number(s.total_amount || 0) * exchangeRate : Number(s.total_amount || 0);
+    }
+
+    totalAmountHTGEquivalent += rowAmtHtgEq;
+    totalHTG += rowHTG;
+    totalUSD += rowUSD;
+
+    const origAmt = Number(s.total_amount || rowAmtHtgEq);
+    const ts = new Date(s.created_at).getTime() || 0;
+    const existing = supplyGroups.get(mapKey);
+    if (existing) {
+      existing.amountHTG += rowAmtHtgEq;
+      existing.itemCount += 1;
+      if (existing.currency === cur) {
+        existing.originalAmount += origAmt;
+      } else {
+        existing.mixedCurrency = true;
+      }
+      if (ts > existing.latestTs) {
+        existing.latestTs = ts;
+        existing.created_at = s.created_at;
+      }
+      if (!existing.student_id && s.student_id) existing.student_id = s.student_id;
+    } else {
+      const receiptRef = s.receipt_number || (s.transaction_id
+        ? `ORD-${String(s.transaction_id).slice(0, 8).toUpperCase()}`
+        : `SUP-${String(s.id).slice(0, 8).toUpperCase()}`);
+      supplyGroups.set(mapKey, {
+        primaryId: groupId,
+        yrId,
+        student_id: s.student_id || null,
+        created_at: s.created_at,
+        latestTs: ts,
+        amountHTG: rowAmtHtgEq,
+        originalAmount: origAmt,
+        currency: cur,
+        mixedCurrency: false,
+        receiptRef,
+        paymentMethod: s.payment_method || 'Cash',
+        itemCount: 1
+      });
+    }
+  });
+
+  supplyGroups.forEach((grp) => {
+    const st = grp.student_id ? studentsById.get(grp.student_id) : null;
+    const yrLabel = grp.yrId ? (yearsLabelById.get(grp.yrId) || 'Autre session') : 'Non définie';
+    const isOtherSession = Boolean(activeYear?.id && grp.yrId && grp.yrId !== activeYear.id);
+    transactions.push({
+      key: `sup-${grp.primaryId}`,
+      id: grp.primaryId,
+      student_id: grp.student_id,
+      studentName: st ? formatFullName(st.last_name, st.first_name) : studentFallbackLabel,
+      receiptRef: grp.receiptRef,
+      feeLabel: grp.itemCount > 1 ? `Fournitures (${grp.itemCount} articles)` : 'Fournitures',
+      paymentMethod: grp.paymentMethod,
+      amountHTG: grp.amountHTG,
+      originalAmount: grp.mixedCurrency ? grp.amountHTG : grp.originalAmount,
+      currency: grp.mixedCurrency ? 'HTG' : grp.currency,
+      created_at: grp.created_at,
+      academicYearId: grp.yrId,
+      academicYearLabel: yrLabel,
+      isOtherSession,
+      isSupply: true,
+      itemCount: grp.itemCount
+    });
+  });
+
+  transactions.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  const sessionMap = new Map<string, { yearId: string; label: string; count: number; isOtherSession: boolean }>();
+  transactions.forEach((tx) => {
+    const key = tx.academicYearId || 'untagged';
+    const existing = sessionMap.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      sessionMap.set(key, {
+        yearId: key,
+        label: tx.academicYearLabel,
+        count: 1,
+        isOtherSession: tx.isOtherSession
+      });
+    }
+  });
+
+  const sessionBreakdown = Array.from(sessionMap.values()).sort((a, b) => {
+    if (a.isOtherSession !== b.isOtherSession) return a.isOtherSession ? 1 : -1;
+    return b.label.localeCompare(a.label);
+  });
+
+  return {
+    dateKey,
+    count: transactions.length,
+    totalAmountHTGEquivalent,
+    totalHTG,
+    totalUSD,
+    otherSessionCount: transactions.filter(t => t.isOtherSession).length,
+    sessionBreakdown,
+    transactions
+  };
 }

@@ -36,7 +36,8 @@ import {
   Activity
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { formatStudentName } from '../utils/formatters';
+import { formatStudentName, formatLocalDate } from '../utils/formatters';
+import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { useSecurity } from './SecurityGuard';
@@ -1380,20 +1381,20 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
           <div className="lg:col-span-8 space-y-6">
             {/* Banner: Inscription Détectée dans une Autre Session */}
             {selectedStudent.isNotEnrolledInTargetYear && selectedStudent.otherEnrollments && selectedStudent.otherEnrollments.length > 0 && (
-              <div className="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border-2 border-amber-300/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm animate-in fade-in">
-                <div className="flex items-start gap-3.5">
-                  <div className="p-2.5 bg-amber-100 text-amber-700 rounded-xl shrink-0 mt-0.5">
-                    <Sparkles size={20} />
+              <div className="bg-amber-50/90 border border-amber-300/80 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2 bg-amber-100 text-amber-700 rounded-xl shrink-0">
+                    <Sparkles size={18} />
                   </div>
-                  <div>
-                    <h4 className="text-sm font-black text-amber-950 flex items-center gap-2">
-                      Inscription Détectée dans une Autre Session
-                      <span className="text-[10px] bg-amber-200 text-amber-900 font-bold px-2 py-0.5 rounded-full uppercase">
-                        {selectedStudent.otherEnrollments[0].academic_year?.label}
+                  <div className="min-w-0">
+                    <h4 className="text-xs sm:text-sm font-bold text-amber-950 flex items-center gap-2 flex-wrap">
+                      <span>Inscrit en {selectedStudent.otherEnrollments[0].academic_year?.label}</span>
+                      <span className="text-[10px] bg-amber-200/80 text-amber-900 font-semibold px-2 py-0.5 rounded-full">
+                        {selectedStudent.otherEnrollments[0].class?.name || terminology.class}
                       </span>
                     </h4>
-                    <p className="text-xs text-amber-900/80 mt-1 leading-relaxed">
-                      Ce(tte) {terminology.student.toLowerCase()} est enregistré(e) pour l'année académique <strong>{selectedStudent.otherEnrollments[0].academic_year?.label}</strong> ({selectedStudent.otherEnrollments[0].class?.name || 'Classe'}). Actuellement, vous visualisez la session <strong>{academicYears.find(y => y.id === selectedYearId)?.label}</strong>.
+                    <p className="text-[11px] text-amber-900/80 mt-0.5">
+                      Session affichée : <strong>{academicYears.find(y => y.id === selectedYearId)?.label}</strong>
                     </p>
                   </div>
                 </div>
@@ -1404,289 +1405,234 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                     setSelectedYearId(targetId);
                     loadDetails(selectedStudent, targetId);
                   }}
-                  className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white text-xs font-black rounded-xl transition-all shadow-md shadow-amber-600/20 shrink-0 self-end sm:self-center flex items-center gap-2 cursor-pointer"
+                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition-colors shadow-xs shrink-0 whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
                 >
-                  <Sparkles size={15} />
-                  Basculer sur {selectedStudent.otherEnrollments[0].academic_year?.label}
+                  <Sparkles size={14} />
+                  <span>Voir {selectedStudent.otherEnrollments[0].academic_year?.label}</span>
                 </button>
               </div>
             )}
 
-            {/* Portefeuille / Balance Globale Banner */}
-            <div className="bg-white border-2 border-slate-200 rounded-2xl overflow-hidden shadow-sm space-y-6 p-6">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl">
-                    <Wallet size={22} />
+            {/* Portefeuille / Balance Globale */}
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm p-4 sm:p-5 lg:p-6 space-y-4 sm:space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center border border-indigo-100 shrink-0">
+                    <Wallet size={20} />
                   </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-base">Portefeuille de l'{terminology.student}</h3>
-                    <p className="text-xs text-slate-500 mt-0.5">Situation économique globale (Session courante & Campagnes)</p>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-slate-900 text-sm sm:text-base truncate">
+                      Portefeuille • {terminology.student}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-medium truncate">
+                      Session {selectedStudent.academicYear}
+                    </p>
                   </div>
                 </div>
-                <div className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${!selectedStudent.isFullySettled ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-600'}`}>
-                  <span className="h-2 w-2 rounded-full bg-current"></span>
-                  {selectedStudent.isFullySettled ? 'Compte Soldé' : (
-                    selectedStudent.remainingUSD > 0 && selectedStudent.remainingHTG > 0
-                      ? `Solde Débiteur: ${selectedStudent.remainingHTG.toLocaleString()} G + $${selectedStudent.remainingUSD.toFixed(2)} USD`
-                      : selectedStudent.remainingUSD > 0
-                      ? `Solde Débiteur: $${selectedStudent.remainingUSD.toFixed(2)} USD (≈ ${selectedStudent.remainingHTGEquiv.toLocaleString()} G)`
-                      : `Solde Débiteur: ${selectedStudent.remainingHTG.toLocaleString()} G`
-                  )}
+
+                <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
+                  <div className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums border ${
+                    !selectedStudent.isFullySettled
+                      ? 'bg-rose-50 text-rose-700 border-rose-200/80'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                  }`}>
+                    <span className="h-2 w-2 rounded-full bg-current shrink-0" />
+                    <span>
+                      {selectedStudent.isFullySettled ? 'Soldé' : (
+                        selectedStudent.remainingUSD > 0 && selectedStudent.remainingHTG > 0
+                          ? `Dû : ${selectedStudent.remainingHTG.toLocaleString()}\u00A0G + $${selectedStudent.remainingUSD.toFixed(2)}`
+                          : selectedStudent.remainingUSD > 0
+                          ? `Dû : $${selectedStudent.remainingUSD.toFixed(2)}\u00A0USD`
+                          : `Dû : ${selectedStudent.remainingHTG.toLocaleString()}\u00A0G`
+                      )}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* Detailed Portefeuille breakdown */}
+              {/* Grille 2 colonnes spacieuse (aucun débordement ni texte coupé) */}
               {(() => {
                 const showCamp = Boolean(
-                  selectedStudent.hasCampaigns || 
-                  (selectedStudent.campaignsPaid || 0) > 0 || 
-                  (selectedStudent.campaignsFee || 0) > 0 || 
-                  (selectedStudent.campaignsNativeHTG || 0) > 0 || 
+                  selectedStudent.hasCampaigns ||
+                  (selectedStudent.campaignsPaid || 0) > 0 ||
+                  (selectedStudent.campaignsFee || 0) > 0 ||
+                  (selectedStudent.campaignsNativeHTG || 0) > 0 ||
                   (selectedStudent.campaignsNativeUSD || 0) > 0 ||
                   (selectedStudent.campaignPayments && selectedStudent.campaignPayments.length > 0)
                 );
                 const showMisc = Boolean(
-                  (selectedStudent.miscFee || 0) > 0 || 
-                  (selectedStudent.miscPaid || 0) > 0 || 
-                  (selectedStudent.miscNativeHTG || 0) > 0 || 
+                  (selectedStudent.miscFee || 0) > 0 ||
+                  (selectedStudent.miscPaid || 0) > 0 ||
+                  (selectedStudent.miscNativeHTG || 0) > 0 ||
                   (selectedStudent.miscNativeUSD || 0) > 0 ||
                   (selectedStudent.miscPayments && selectedStudent.miscPayments.length > 0)
                 );
-                let colsClass = 'md:grid-cols-2';
-                if (showCamp && showMisc) {
-                  colsClass = 'md:grid-cols-4';
-                } else if (showCamp || showMisc) {
-                  colsClass = 'md:grid-cols-3';
-                }
+                const discountToDisplay = selectedStudent.tuitionDiscountApplied !== undefined
+                  ? selectedStudent.tuitionDiscountApplied
+                  : Math.min(
+                      (selectedStudent.tuitionNativeHTG || 0) + ((selectedStudent.tuitionNativeUSD || 0) * (selectedStudent.exchangeRate || 135)) + Number(selectedStudent.tuitionAddition || 0),
+                      selectedStudent.totalDiscount || 0
+                    );
+
+                const feeCards = [
+                  {
+                    key: 'admission',
+                    title: terminology.enrollment || 'Inscription',
+                    badge: 'FIXE',
+                    badgeCls: 'bg-slate-200/70 text-slate-700',
+                    plannedLabel: 'Exigé',
+                    details: getFeeRowDetails(
+                      selectedStudent.admissionNativeHTG || 0,
+                      selectedStudent.admissionNativeUSD || 0,
+                      selectedStudent.admissionPaid || 0,
+                      selectedStudent.exchangeRate || 135,
+                      0,
+                      selectedStudent.admissionPayments
+                    )
+                  },
+                  {
+                    key: 'tuition',
+                    title: terminology.tuition || 'Scolarité',
+                    badge: 'CONTRAT',
+                    badgeCls: 'bg-indigo-50 text-indigo-700 border border-indigo-200/70',
+                    plannedLabel: 'Ajusté',
+                    details: getFeeRowDetails(
+                      selectedStudent.tuitionNativeHTG || 0,
+                      selectedStudent.tuitionNativeUSD || 0,
+                      selectedStudent.tuitionPaid || 0,
+                      selectedStudent.exchangeRate || 135,
+                      discountToDisplay,
+                      selectedStudent.tuitionPayments
+                    )
+                  },
+                  ...(showCamp ? [{
+                    key: 'campaigns',
+                    title: 'Campagnes & Activités',
+                    badge: 'SPÉCIAL',
+                    badgeCls: 'bg-amber-50 text-amber-700 border border-amber-200/70',
+                    plannedLabel: 'Exigé',
+                    details: getFeeRowDetails(
+                      selectedStudent.campaignsNativeHTG || 0,
+                      selectedStudent.campaignsNativeUSD || 0,
+                      selectedStudent.campaignsPaid || 0,
+                      selectedStudent.exchangeRate || 135,
+                      0,
+                      selectedStudent.campaignPayments
+                    )
+                  }] : []),
+                  ...(showMisc ? [{
+                    key: 'misc',
+                    title: 'Frais Divers Obligatoires',
+                    badge: 'ANNUEL',
+                    badgeCls: 'bg-emerald-50 text-emerald-700 border border-emerald-200/70',
+                    plannedLabel: 'Planifié',
+                    showDiagnosticLink: true,
+                    details: getFeeRowDetails(
+                      selectedStudent.miscNativeHTG || 0,
+                      selectedStudent.miscNativeUSD || 0,
+                      selectedStudent.miscPaid || 0,
+                      selectedStudent.exchangeRate || 135,
+                      0,
+                      selectedStudent.miscPayments
+                    )
+                  }] : [])
+                ];
+
                 return (
-                  <div className={`grid grid-cols-1 ${colsClass} gap-5`}>
-                    {/* 1. Admission / Inscription */}
-                    {(() => {
-                      const details = getFeeRowDetails(
-                        selectedStudent.admissionNativeHTG || 0,
-                        selectedStudent.admissionNativeUSD || 0,
-                        selectedStudent.admissionPaid || 0,
-                        selectedStudent.exchangeRate || 135,
-                        0,
-                        selectedStudent.admissionPayments
-                      );
-                      return (
-                        <div className="bg-slate-50/60 rounded-xl p-5 border border-slate-100 space-y-4">
-                          <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                            <span className="text-xs font-bold uppercase text-slate-600 tracking-wider">Admission / Inscription</span>
-                            <span className="text-[10px] bg-slate-200/60 text-slate-600 px-1.5 py-0.5 rounded font-black">FIXE</span>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Frais Exigés :</span>
-                              <div className="text-right">
-                                <span className="font-semibold text-slate-800 block">{details.plannedNative}</span>
-                                <span className="text-[10px] text-slate-400 font-mono block">{details.plannedEquiv}</span>
-                              </div>
-                            </div>
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Montant Versé :</span>
-                              <div className="text-right">
-                                <span className="font-bold text-emerald-600 block">{details.paidNative}</span>
-                                {details.paidEquiv && <span className="text-[10px] text-emerald-500 font-mono block">{details.paidEquiv}</span>}
-                              </div>
-                            </div>
-                            <div className="border-t border-slate-200/50 pt-2 flex justify-between items-start text-xs">
-                              <span className="font-bold text-slate-600">Reste à payer :</span>
-                              <div className="text-right">
-                                <span className={`font-black ${details.isPaid ? 'text-emerald-600' : 'text-rose-500'} block`}>
-                                  {details.remainingNative}
-                                </span>
-                                {!details.isPaid && (
-                                  <span className="text-[10px] font-semibold text-rose-400 font-mono block">{details.remainingEquiv}</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
+                    {feeCards.map((card) => (
+                      <div
+                        key={card.key}
+                        className="bg-slate-50/70 hover:bg-slate-50 rounded-xl p-4 border border-slate-200/70 flex flex-col justify-between gap-3 transition-colors min-w-0"
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 pb-2.5 min-w-0">
+                          <span className="text-[11px] font-black uppercase text-slate-700 tracking-wider truncate">
+                            {card.title}
+                          </span>
+                          <span className={`text-[9.5px] px-2 py-0.5 rounded-md font-black tracking-wide shrink-0 whitespace-nowrap ${card.badgeCls}`}>
+                            {card.badge}
+                          </span>
                         </div>
-                      );
-                    })()}
 
-                    {/* 2. Écolage / Scolarité */}
-                    {(() => {
-                      const discountToDisplay = selectedStudent.tuitionDiscountApplied !== undefined 
-                        ? selectedStudent.tuitionDiscountApplied 
-                        : Math.min(
-                            (selectedStudent.tuitionNativeHTG || 0) + ((selectedStudent.tuitionNativeUSD || 0) * (selectedStudent.exchangeRate || 135)) + Number(selectedStudent.tuitionAddition || 0),
-                            selectedStudent.totalDiscount || 0
-                          );
-                      const details = getFeeRowDetails(
-                        selectedStudent.tuitionNativeHTG || 0,
-                        selectedStudent.tuitionNativeUSD || 0,
-                        selectedStudent.tuitionPaid || 0,
-                        selectedStudent.exchangeRate || 135,
-                        discountToDisplay,
-                        selectedStudent.tuitionPayments
-                      );
-                      return (
-                        <div className="bg-slate-50/60 rounded-xl p-5 border border-slate-100 space-y-4">
-                          <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                            <span className="text-xs font-bold uppercase text-slate-600 tracking-wider">Frais {terminology.tuition}</span>
-                            <span className="text-[10px] bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded font-black">CONTRAT</span>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Frais Ajustés :</span>
-                              <div className="text-right">
-                                <span className="font-semibold text-slate-800 block">{details.plannedNative}</span>
-                                <span className="text-[10px] text-slate-400 font-mono block">{details.plannedEquiv}</span>
-                              </div>
-                            </div>
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Montant Versé :</span>
-                              <div className="text-right">
-                                <span className="font-bold text-emerald-600 block">{details.paidNative}</span>
-                                {details.paidEquiv && <span className="text-[10px] text-emerald-500 font-mono block">{details.paidEquiv}</span>}
-                              </div>
-                            </div>
-                            <div className="border-t border-slate-200/50 pt-2 flex justify-between items-start text-xs">
-                              <span className="font-bold text-slate-600">Reste à payer :</span>
-                              <div className="text-right">
-                                <span className={`font-black ${details.isPaid ? 'text-emerald-600' : 'text-rose-500'} block`}>
-                                  {details.remainingNative}
+                        <div className="space-y-2 text-xs">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-slate-500 font-medium whitespace-nowrap shrink-0">{card.plannedLabel}</span>
+                            <div className="text-right min-w-0">
+                              <span className="font-mono font-bold text-slate-800 whitespace-nowrap tabular-nums">
+                                {card.details.plannedNative}
+                              </span>
+                              {card.details.plannedEquiv && (
+                                <span className="block text-[10px] text-slate-400 font-mono whitespace-nowrap tabular-nums">
+                                  {card.details.plannedEquiv}
                                 </span>
-                                {!details.isPaid && (
-                                  <span className="text-[10px] font-semibold text-rose-400 font-mono block">{details.remainingEquiv}</span>
-                                )}
-                              </div>
+                              )}
                             </div>
                           </div>
-                        </div>
-                      );
-                    })()}
 
-                    {/* 3. Campagnes Ad-hoc */}
-                    {showCamp && (() => {
-                      const details = getFeeRowDetails(
-                        selectedStudent.campaignsNativeHTG || 0,
-                        selectedStudent.campaignsNativeUSD || 0,
-                        selectedStudent.campaignsPaid || 0,
-                        selectedStudent.exchangeRate || 135,
-                        0,
-                        selectedStudent.campaignPayments
-                      );
-                      return (
-                        <div className="bg-slate-50/60 rounded-xl p-5 border border-slate-100 space-y-4">
-                          <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                            <span className="text-xs font-bold uppercase text-slate-600 tracking-wider">Campagnes & Activités</span>
-                            <span className="text-[10px] bg-amber-50 text-amber-600 px-1.5 py-0.5 rounded font-black">SPÉCIAL</span>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Frais Exigés :</span>
-                              <div className="text-right">
-                                <span className="font-semibold text-slate-800 block">{details.plannedNative}</span>
-                                <span className="text-[10px] text-slate-400 font-mono block">{details.plannedEquiv}</span>
-                              </div>
-                            </div>
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Montant Versé :</span>
-                              <div className="text-right">
-                                <span className="font-bold text-emerald-600 block">{details.paidNative}</span>
-                                {details.paidEquiv && <span className="text-[10px] text-emerald-500 font-mono block">{details.paidEquiv}</span>}
-                              </div>
-                            </div>
-                            <div className="border-t border-slate-200/50 pt-2 flex justify-between items-start text-xs">
-                              <span className="font-bold text-slate-600">Reste à payer :</span>
-                              <div className="text-right">
-                                <span className={`font-black ${details.isPaid ? 'text-emerald-600' : 'text-rose-500'} block`}>
-                                  {details.remainingNative}
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-slate-500 font-medium whitespace-nowrap shrink-0">Versé</span>
+                            <div className="text-right min-w-0">
+                              <span className="font-mono font-bold text-emerald-600 whitespace-nowrap tabular-nums">
+                                {card.details.paidNative}
+                              </span>
+                              {card.details.paidEquiv && (
+                                <span className="block text-[10px] text-emerald-500 font-mono whitespace-nowrap tabular-nums">
+                                  {card.details.paidEquiv}
                                 </span>
-                                {!details.isPaid && (
-                                  <span className="text-[10px] font-semibold text-rose-400 font-mono block">{details.remainingEquiv}</span>
-                                )}
-                              </div>
+                              )}
                             </div>
                           </div>
-                        </div>
-                      );
-                    })()}
 
-                    {/* 4. Frais Divers Obligatoires */}
-                    {showMisc && (() => {
-                      const details = getFeeRowDetails(
-                        selectedStudent.miscNativeHTG || 0,
-                        selectedStudent.miscNativeUSD || 0,
-                        selectedStudent.miscPaid || 0,
-                        selectedStudent.exchangeRate || 135,
-                        0,
-                        selectedStudent.miscPayments
-                      );
-                      return (
-                        <div className="bg-slate-50/60 rounded-xl p-5 border border-slate-100 space-y-4">
-                          <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                            <span className="text-xs font-bold uppercase text-slate-600 tracking-wider">Frais Divers Obligatoires</span>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded font-black">ANNUEL</span>
-                              <button
-                                type="button"
-                                onClick={() => setShowDiagnosticModal(true)}
-                                className="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded font-black flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                                title="Diagnostic Barème & Devises vs Engagement Réel"
-                              >
-                                <Activity size={10} className="text-indigo-600" /> Barème & Devises
-                              </button>
-                            </div>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Frais Planifiés :</span>
-                              <div className="text-right">
-                                <span className="font-semibold text-slate-800 block">{details.plannedNative}</span>
-                                <span className="text-[10px] text-slate-400 font-mono block">{details.plannedEquiv}</span>
-                              </div>
-                            </div>
-                            <div className="flex justify-between items-start text-xs text-slate-500 font-medium">
-                              <span>Montant Versé :</span>
-                              <div className="text-right">
-                                <span className="font-bold text-emerald-600 block">{details.paidNative}</span>
-                                {details.paidEquiv && <span className="text-[10px] text-emerald-500 font-mono block">{details.paidEquiv}</span>}
-                              </div>
-                            </div>
-                            <div className="border-t border-slate-200/50 pt-2 flex justify-between items-start text-xs">
-                              <span className="font-bold text-slate-600">Reste à payer :</span>
-                              <div className="text-right">
-                                <span className={`font-black ${details.isPaid ? 'text-emerald-600' : 'text-rose-500'} block`}>
-                                  {details.remainingNative}
+                          <div className="border-t border-slate-200/70 pt-2 flex items-baseline justify-between gap-2">
+                            <span className="font-bold text-slate-700 whitespace-nowrap shrink-0">Reste</span>
+                            <div className="text-right min-w-0">
+                              <span className={`font-mono font-black whitespace-nowrap tabular-nums ${card.details.isPaid ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                {card.details.remainingNative}
+                              </span>
+                              {!card.details.isPaid && card.details.remainingEquiv && (
+                                <span className="block text-[10px] font-semibold text-rose-400 font-mono whitespace-nowrap tabular-nums">
+                                  {card.details.remainingEquiv}
                                 </span>
-                                {!details.isPaid && (
-                                  <span className="text-[10px] font-semibold text-rose-400 font-mono block">{details.remainingEquiv}</span>
-                                )}
-                              </div>
+                              )}
                             </div>
                           </div>
                         </div>
-                      );
-                    })()}
+
+                        {card.showDiagnosticLink && (
+                          <button
+                            type="button"
+                            onClick={() => setShowDiagnosticModal(true)}
+                            className="w-full py-1.5 px-2.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-[10.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Activity size={12} className="shrink-0" />
+                            <span>Barème & Devises</span>
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 );
               })()}
 
-              {/* Bilan financier global banner */}
-              <div className="bg-indigo-900 text-white rounded-xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="space-y-0.5 text-center sm:text-left">
-                  <span className="text-[10px] font-black uppercase text-indigo-200 tracking-wider">Bilan Financier Global</span>
-                  <p className="text-sm font-semibold text-indigo-100">Total Recueilli pour l'{terminology.student.toLowerCase()}</p>
+              {/* Bilan financier global */}
+              <div className="bg-indigo-950 text-white rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+                <div className="text-center sm:text-left shrink-0">
+                  <span className="text-[10px] font-black uppercase text-indigo-300 tracking-wider block">Bilan Global</span>
+                  <p className="text-xs sm:text-sm font-semibold text-white">{selectedStudent.academicYear}</p>
                 </div>
-                <div className="grid grid-cols-3 gap-4 text-center w-full sm:w-auto">
-                  <div className="bg-indigo-950/40 px-3 py-1.5 rounded-lg border border-indigo-700/50">
-                    <span className="block text-[9px] font-bold text-indigo-300 uppercase tracking-widest">Total Dû</span>
-                    <span className="text-xs font-bold font-mono">{(selectedStudent.totalDue || 0).toLocaleString()} G</span>
+                <div className="grid grid-cols-3 gap-2 sm:gap-3 text-center w-full sm:w-auto">
+                  <div className="bg-white/10 px-2.5 sm:px-3.5 py-2 rounded-lg border border-white/15">
+                    <span className="block text-[9px] font-bold text-indigo-200 uppercase tracking-wider whitespace-nowrap">Total Dû</span>
+                    <span className="text-[11px] sm:text-xs font-bold font-mono whitespace-nowrap tabular-nums">{(selectedStudent.totalDue || 0).toLocaleString()}&nbsp;G</span>
                   </div>
-                  <div className="bg-indigo-950/40 px-3 py-1.5 rounded-lg border border-emerald-500/50">
-                    <span className="block text-[9px] font-bold text-emerald-300 uppercase tracking-widest">Recueilli</span>
-                    <span className="text-xs font-bold font-mono text-emerald-300">+{((selectedStudent.paid || 0)).toLocaleString()} G</span>
+                  <div className="bg-emerald-500/15 px-2.5 sm:px-3.5 py-2 rounded-lg border border-emerald-400/40">
+                    <span className="block text-[9px] font-bold text-emerald-300 uppercase tracking-wider whitespace-nowrap">Recueilli</span>
+                    <span className="text-[11px] sm:text-xs font-bold font-mono text-emerald-300 whitespace-nowrap tabular-nums">+{((selectedStudent.paid || 0)).toLocaleString()}&nbsp;G</span>
                   </div>
-                  <div className={`px-3 py-1.5 rounded-lg border ${(selectedStudent.totalDue - selectedStudent.paid) <= 0 ? 'bg-indigo-950/40 border-emerald-500/50' : 'bg-rose-950/40 border-rose-500/50'}`}>
-                    <span className="block text-[9px] font-bold text-slate-300 uppercase tracking-widest">Reste</span>
-                    <span className={`text-xs font-bold font-mono ${(selectedStudent.totalDue - selectedStudent.paid) <= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-                      {(selectedStudent.totalDue - selectedStudent.paid) <= 0 ? 'À Jour' : `${Math.max(0, selectedStudent.totalDue - selectedStudent.paid).toLocaleString()} G`}
+                  <div className={`px-2.5 sm:px-3.5 py-2 rounded-lg border ${(selectedStudent.totalDue - selectedStudent.paid) <= 0 ? 'bg-emerald-500/15 border-emerald-400/40' : 'bg-rose-500/15 border-rose-400/40'}`}>
+                    <span className="block text-[9px] font-bold text-slate-200 uppercase tracking-wider whitespace-nowrap">Reste</span>
+                    <span className={`text-[11px] sm:text-xs font-bold font-mono whitespace-nowrap tabular-nums ${(selectedStudent.totalDue - selectedStudent.paid) <= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {(selectedStudent.totalDue - selectedStudent.paid) <= 0 ? 'Soldé' : `${Math.max(0, selectedStudent.totalDue - selectedStudent.paid).toLocaleString()}\u00A0G`}
                     </span>
                   </div>
                 </div>
@@ -1738,7 +1684,7 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                               )}
                             </div>
                             <p className={`text-lg font-black font-mono ${isPaid ? 'text-emerald-800' : 'text-gray-900'}`}>{step.amount.toLocaleString()} G</p>
-                            {step.due_date && <p className="text-[10px] font-bold text-gray-400 mt-1 italic">Échéance: {new Date(step.due_date).toLocaleDateString()}</p>}
+                            {step.due_date && <p className="text-[10px] font-bold text-gray-400 mt-1 italic">Échéance : {formatLocalDate(step.due_date)}</p>}
                           </div>
                         );
                       });
@@ -1748,17 +1694,14 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
             )}
 
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-              <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-blue-100 text-blue-600 rounded-lg shrink-0"><Receipt size={20} /></div>
-                  <div>
-                    <h3 className="font-semibold text-gray-900 text-sm">Journal des Versements</h3>
-                    <p className="text-xs text-gray-500 mt-0.5">Certification Officielle {schoolDetails?.name ? `${schoolDetails.name} Finance` : 'Finance'}</p>
-                  </div>
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div className="px-4 sm:px-5 py-3.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 bg-blue-100 text-blue-600 rounded-lg flex items-center justify-center shrink-0"><Receipt size={16} /></div>
+                  <h3 className="font-bold text-slate-900 text-sm truncate">Journal des Versements</h3>
                 </div>
                 {studentHistory.length > 0 && (
-                  <span className="text-xs font-semibold px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg border border-slate-200 whitespace-nowrap">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 bg-white text-slate-700 rounded-full border border-slate-200 whitespace-nowrap shrink-0">
                     {studentHistory.length} versement{studentHistory.length > 1 ? 's' : ''}
                   </span>
                 )}
@@ -1816,13 +1759,13 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                           RCP-{t.id.substring(0, 8).toUpperCase()}
                         </span>
                         <span className="text-xs font-medium text-gray-500 whitespace-nowrap">
-                          {new Date(t.created_at).toLocaleDateString('fr-FR')}
+                          {formatLocalDate(t.payment_date || t.created_at)}
                         </span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-medium text-gray-700 bg-gray-100 px-2.5 py-0.5 rounded-md whitespace-nowrap">
-                          {t.campaign?.name ? `Campagne: ${t.campaign.name}` : t.ad_hoc_campaign_id ? 'Frais de Campagne' : (t.fee_type === 'SCOLARITE' || (!t.fee_type && (!t.nature || t.nature === 'SCOLARITE' || t.nature === 'Scolarité'))) ? 'Frais Académiques' : ((t.fee_type === 'INSCRIPTION' || t.nature === 'INSCRIPTION' || t.nature === "Frais d'inscription") ? 'Inscription' : ((t.fee_type === 'DIVERS' || (t.nature || '').toLowerCase().includes('divers')) ? 'Frais Divers Obligatoires' : (t.nature || t.type || t.fee_type || 'Frais Divers Obligatoires')))}
+                          {t.campaign?.name ? `Campagne : ${t.campaign.name}` : t.ad_hoc_campaign_id ? 'Campagne' : (t.fee_type === 'SCOLARITE' || (!t.fee_type && (!t.nature || t.nature === 'SCOLARITE' || t.nature === 'Scolarité'))) ? (terminology.tuition || 'Scolarité') : ((t.fee_type === 'INSCRIPTION' || t.nature === 'INSCRIPTION' || t.nature === "Frais d'inscription") ? (terminology.enrollment || 'Inscription') : ((t.fee_type === 'DIVERS' || (t.nature || '').toLowerCase().includes('divers')) ? 'Frais Divers' : (t.nature || t.type || t.fee_type || 'Frais Divers')))}
                         </span>
                         {(() => {
                           const cancelInfo = parseCancellationInfo(t);
@@ -1877,10 +1820,9 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                               <span>1 USD = {appliedRate} HTG (≈ ${(paidAmount / (appliedRate || 1)).toFixed(2)} USD amortis)</span>
                             </div>
                           ) : (
-                            <div className="text-[10px] text-emerald-800 font-medium mt-1 flex items-center gap-1 bg-emerald-50/80 border border-emerald-200/80 px-1.5 py-0.5 rounded w-fit" title="Paiement direct en monnaie locale (Gourdes) sans opération de change.">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-                              <span className="font-bold">Paiement Direct HTG</span>
-                              <span className="text-emerald-600 text-[9px]">(Sans conversion)</span>
+                            <div className="text-[10px] text-emerald-700 font-bold mt-1 inline-flex items-center gap-1 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 rounded whitespace-nowrap">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                              <span>Direct HTG</span>
                             </div>
                           )}
                         </div>
@@ -1975,22 +1917,22 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                 )}
               </div>
 
-              {/* Version Grand Écran / Tablette (Tableau optimisé anti-wrapping) */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full min-w-[780px] text-left border-collapse">
+              {/* Version Grand Écran / Tablette (ascenseurs adaptatifs automatiques) */}
+              <ResponsiveTableWrapper minWidth="min-w-[580px]" className="hidden md:block border-0 rounded-none">
+                <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="bg-gray-50 text-gray-600 text-xs font-bold border-b border-gray-200 uppercase tracking-wider">
-                      <th className="px-4 py-3.5 whitespace-nowrap">Référence</th>
-                      <th className="px-4 py-3.5 whitespace-nowrap">Date</th>
-                      <th className="px-4 py-3.5 whitespace-nowrap">Nature</th>
-                      <th className="px-4 py-3.5 whitespace-nowrap">Méthode</th>
-                      <th className="px-4 py-3.5 text-right whitespace-nowrap">Montant Payé</th>
-                      <th className="px-4 py-3.5 text-center whitespace-nowrap">Taux Appliqué</th>
-                      <th className="px-4 py-3.5 text-right whitespace-nowrap">Valeur de Base (HTG)</th>
-                      <th className="px-4 py-3.5 text-center whitespace-nowrap">Action</th>
+                    <tr className="bg-slate-50/90 text-slate-500 text-[10px] font-black border-b border-slate-200 uppercase tracking-wider">
+                      <th className="px-3 py-2.5 whitespace-nowrap">Réf.</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Date</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Nature</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Mode</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Encaissé</th>
+                      <th className="px-3 py-2.5 text-center whitespace-nowrap">Change</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">HTG</th>
+                      <th className="px-3 py-2.5 text-center whitespace-nowrap">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100">
+                  <tbody className="divide-y divide-slate-100">
                     {studentHistory.map((t, idx) => {
                       const isUSD = t.currency === 'USD';
                       const paidAmount = Number(t.amount || 0);
@@ -2035,21 +1977,21 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                       const isFeePlannedInUSD = isTuitionPlannedInUSD || isAdmissionPlannedInUSD || isMiscPlannedInUSD || isCampaignPlannedInUSD;
 
                       return (
-                        <tr key={t.id} className="hover:bg-gray-50 transition-colors">
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <span className="font-mono text-xs font-bold text-gray-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 whitespace-nowrap inline-block">
-                              RCP-{t.id.substring(0,8).toUpperCase()}
+                        <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 whitespace-nowrap inline-block">
+                              RCP-{t.id.substring(0, 8).toUpperCase()}
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 text-xs text-gray-600 whitespace-nowrap">
-                            {new Date(t.created_at).toLocaleDateString('fr-FR')}
+                          <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">
+                            {formatLocalDate(t.payment_date || t.created_at)}
                           </td>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <span className="text-xs font-medium text-gray-700 bg-gray-100 px-2.5 py-1 rounded-md whitespace-nowrap inline-block">
-                              {t.campaign?.name ? `Campagne: ${t.campaign.name}` : t.ad_hoc_campaign_id ? 'Frais de Campagne' : (t.fee_type === 'SCOLARITE' || (!t.fee_type && (!t.nature || t.nature === 'SCOLARITE' || t.nature === 'Scolarité'))) ? 'Frais Académiques' : ((t.fee_type === 'INSCRIPTION' || t.nature === 'INSCRIPTION' || t.nature === "Frais d'inscription") ? 'Inscription' : ((t.fee_type === 'DIVERS' || (t.nature || '').toLowerCase().includes('divers')) ? 'Frais Divers Obligatoires' : (t.nature || t.type || t.fee_type || 'Frais Divers Obligatoires')))}
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md whitespace-nowrap inline-block">
+                              {t.campaign?.name ? `Campagne : ${t.campaign.name}` : t.ad_hoc_campaign_id ? 'Campagne' : (t.fee_type === 'SCOLARITE' || (!t.fee_type && (!t.nature || t.nature === 'SCOLARITE' || t.nature === 'Scolarité'))) ? (terminology.tuition || 'Scolarité') : ((t.fee_type === 'INSCRIPTION' || t.nature === 'INSCRIPTION' || t.nature === "Frais d'inscription") ? (terminology.enrollment || 'Inscription') : ((t.fee_type === 'DIVERS' || (t.nature || '').toLowerCase().includes('divers')) ? 'Frais Divers' : (t.nature || t.type || t.fee_type || 'Frais Divers')))}
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
                             {(() => {
                               const cancelInfo = parseCancellationInfo(t);
                               if (cancelInfo.isPending) {
@@ -2119,21 +2061,16 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                                 </span>
                               </div>
                             ) : (
-                              <div 
-                                className="inline-flex flex-col items-center gap-0.5"
-                                title="Frais planifié en Gourdes et réglé directement en monnaie locale (Gourdes). Aucune opération de change appliquée (parité 1:1)."
+                              <span
+                                className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-2 py-0.5 rounded-md text-[10.5px] font-bold whitespace-nowrap"
+                                title="Paiement direct en Gourdes (sans conversion)"
                               >
-                                <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-900 border border-emerald-200 px-2.5 py-1 rounded-md text-[11px] font-bold whitespace-nowrap shadow-2xs">
-                                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                                  <span className="font-mono">Paiement Direct HTG</span>
-                                </span>
-                                <span className="text-[9px] font-semibold text-emerald-700 tracking-tight">
-                                  Sans conversion (Monnaie locale)
-                                </span>
-                              </div>
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                <span>Direct HTG</span>
+                              </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right font-semibold font-mono text-gray-900 whitespace-nowrap">
+                          <td className="px-3 py-2.5 text-right font-semibold font-mono text-slate-900 whitespace-nowrap">
                             <div className="flex items-center justify-end gap-2 whitespace-nowrap">
                               <div className="text-right">
                                 <span className="text-sm font-black text-slate-900 whitespace-nowrap">
@@ -2229,10 +2166,10 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                         </tr>
                       );
                     })}
-                    {studentHistory.length === 0 && <tr><td colSpan={8} className="px-6 py-16 text-center text-gray-500 text-sm">Aucune opération financière répertoriée.</td></tr>}
+                    {studentHistory.length === 0 && <tr><td colSpan={8} className="px-6 py-12 text-center text-gray-500 text-sm">Aucune opération répertoriée.</td></tr>}
                   </tbody>
                 </table>
-              </div>
+              </ResponsiveTableWrapper>
             </div>
           </div>
 

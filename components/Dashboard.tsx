@@ -65,7 +65,7 @@ import { supabase, isValidUuid, isNetworkOrTimeoutError, withTimeout, isBrowserS
 import { geminiService } from '../services/geminiService';
 import { ConnectionRetryFallback as RetryableError } from './ConnectionRetryFallback';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { formatStudentName, formatFullName } from '../utils/formatters';
+import { formatStudentName, formatFullName, formatLocalDate } from '../utils/formatters';
 import { displayIdentifier, normalizeIdentifier } from '../utils/authHelpers';
 import { resolveAuthenticatedStudent } from '../utils/studentResolver';
 import { canCurrentUserAccessOfflineVault } from './RoleGuard';
@@ -83,9 +83,13 @@ import {
   getStudentYearDiscount,
   sortAcademicYearsChronologically,
   OtherSessionNotice,
-  CrossSessionTransactionItem,
+  DailyCashDrawerSummary,
+  buildOtherSessionNotice,
+  buildDailyCashDrawerSummary,
+  toLocalDateKey,
   reassignRecentTransactionsToYear
 } from '../utils/academicYearScope';
+import { DailyTransactionsModal } from './DailyTransactionsModal';
 import {
   fetchStaffYearRenewalState,
   evaluateStaffForAcademicYear,
@@ -247,7 +251,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   });
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
   const [selectedReassignKeys, setSelectedReassignKeys] = useState<string[]>([]);
+  const [reassignSearchQuery, setReassignSearchQuery] = useState('');
   const [isReassigning, setIsReassigning] = useState(false);
+  const [dailyCashSummary, setDailyCashSummary] = useState<DailyCashDrawerSummary | null>(null);
+  const [isDailyCashModalOpen, setIsDailyCashModalOpen] = useState(false);
 
   const [teacherStats, setTeacherStats] = useState({
     classesCount: 0,
@@ -550,6 +557,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         setOtherSessionNotice(parsed.otherSessionNotice || null);
       } else {
         setOtherSessionNotice(null);
+      }
+      if (parsed.dailyCashSummary && parsed.dailyCashSummary.dateKey === toLocalDateKey(new Date().toISOString())) {
+        setDailyCashSummary(parsed.dailyCashSummary);
+      } else {
+        setDailyCashSummary(null);
       }
       if (parsed.directorStats) {
         setDirectorStats(parsed.directorStats);
@@ -1250,9 +1262,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       ].includes(user.role) || Boolean(user.is_super_admin);
 
       const checkOtherSessions = canCheckPayrollMeta && (allYears?.length || 0) > 1;
+      const checkCrossYearRecent = (canCheckPayrollMeta || user.role === UserRole.SECRETARY) && (allYears?.length || 0) > 1;
       const recentWindowIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
 
-      let recentOtherPaymentsQuery = checkOtherSessions
+      let recentOtherPaymentsQuery = checkCrossYearRecent
         ? supabase
             .from('payments')
             .select('*, campaign:ad_hoc_campaigns(id, name, academic_year_id)')
@@ -1263,7 +1276,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         recentOtherPaymentsQuery = recentOtherPaymentsQuery.eq('campus_id', activeCampusId);
       }
 
-      let recentOtherSuppliesQuery = checkOtherSessions
+      let recentOtherSuppliesQuery = checkCrossYearRecent
         ? supabase
             .from('school_supplies')
             .select('*, payments:supply_payments(amount, amount_htg_equivalent, currency)')
@@ -1570,104 +1583,19 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           return !inActive;
         });
 
-        const uniqueOtherSupplyCount = new Set(otherSupplies.map((s: any) => s.transaction_id || s.id)).size;
-        const totalOtherCount = otherPayments.length + uniqueOtherSupplyCount;
-
-        if (totalOtherCount > 0) {
-          const studentsById = new Map<string, any>((studentsRes.data || []).map((st: any) => [st.id, st]));
-          const yearsLabelById = new Map<string, string>(
-            (allYears || []).map((y: any) => [y.id, y.label || y.name || 'Session précédente'])
-          );
-          const transactions: CrossSessionTransactionItem[] = [];
-          const byYear: Record<string, { count: number; totalHTG: number; latestTs: number }> = {};
-
-          otherPayments.forEach((p: any) => {
-            const pCampObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
-            const yId = pCampObj?.academic_year_id || p.academic_year_id || yearScope.earliestYearId || '';
-            if (!yId || yId === activeYear.id) return;
-            if (!byYear[yId]) byYear[yId] = { count: 0, totalHTG: 0, latestTs: 0 };
-            const amtHtg = Number(
-              p.amount_htg_equivalent ||
-              (p.currency === 'USD' ? Number(p.amount || 0) * currentExchangeRate : Number(p.amount || 0))
-            );
-            byYear[yId].count += 1;
-            byYear[yId].totalHTG += amtHtg;
-            byYear[yId].latestTs = Math.max(byYear[yId].latestTs, new Date(p.created_at).getTime() || 0);
-
-            const st = p.student_id ? studentsById.get(p.student_id) : null;
-            const campaignObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
-            const feeLabel = campaignObj?.name
-              ? `Campagne : ${campaignObj.name}`
-              : (p.fee_type || p.nature || terminology.tuition);
-
-            transactions.push({
-              id: p.id,
-              student_id: p.student_id || null,
-              studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève',
-              amountHTG: amtHtg,
-              originalAmount: Number(p.amount || 0),
-              currency: p.currency || 'HTG',
-              created_at: p.created_at,
-              sourceYearId: yId,
-              sourceYearLabel: yearsLabelById.get(yId) || 'Session précédente',
-              feeLabel,
-              isSupply: false
-            });
-          });
-
-          otherSupplies.forEach((s: any) => {
-            const yId = s.academic_year_id || yearScope.earliestYearId || '';
-            if (!yId || yId === activeYear.id) return;
-            if (!byYear[yId]) byYear[yId] = { count: 0, totalHTG: 0, latestTs: 0 };
-            byYear[yId].count += 1;
-            const paidHtg = s.payments && s.payments.length > 0
-              ? s.payments.reduce((acc: number, sp: any) => acc + Number(sp.amount_htg_equivalent || sp.amount || 0), 0)
-              : Number(s.amount_htg_equivalent || (s.currency === 'USD' ? Number(s.total_amount || 0) * currentExchangeRate : Number(s.total_amount || 0)));
-            byYear[yId].totalHTG += paidHtg;
-            byYear[yId].latestTs = Math.max(byYear[yId].latestTs, new Date(s.created_at).getTime() || 0);
-
-            const st = s.student_id ? studentsById.get(s.student_id) : null;
-            transactions.push({
-              id: s.id,
-              student_id: s.student_id || null,
-              studentName: st ? formatStudentName(st.last_name, st.first_name).fullName : 'Élève',
-              amountHTG: paidHtg,
-              originalAmount: Number(s.total_amount || paidHtg),
-              currency: s.currency || 'HTG',
-              created_at: s.created_at,
-              sourceYearId: yId,
-              sourceYearLabel: yearsLabelById.get(yId) || 'Session précédente',
-              feeLabel: 'Fournitures',
-              isSupply: true
-            });
-          });
-
-          transactions.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-
-          const sortedOtherYears = Object.entries(byYear).sort((a, b) => b[1].latestTs - a[1].latestTs);
-          if (sortedOtherYears.length > 0) {
-            const [topYearId] = sortedOtherYears[0];
-            const topYearObj = allYears?.find((y: any) => y.id === topYearId);
-            const grandTotalHTG = transactions.reduce((sum, t) => sum + t.amountHTG, 0);
-            const srcStatus = String(topYearObj?.status || '').toUpperCase();
-            const srcStart = String(topYearObj?.label || topYearObj?.name || '').match(/(\d{4})/);
-            const curStart = String(activeYear.label || activeYear.name || '').match(/(\d{4})/);
-            const isPastArrearsSettlement =
-              srcStatus === 'PAST' ||
-              (srcStatus !== 'FUTURE' && Boolean(srcStart && curStart && parseInt(srcStart[1], 10) < parseInt(curStart[1], 10)));
-            computedOtherSessionNotice = {
-              count: totalOtherCount,
-              totalHTG: grandTotalHTG,
-              primaryYearId: topYearId,
-              primaryYearLabel: topYearObj?.label || topYearObj?.name || 'session précédente',
-              primaryYearStatus: topYearObj?.status || null,
-              isPastArrearsSettlement,
-              currentYearId: activeYear.id,
-              currentYearLabel: activeYear.label || activeYear.name || 'session active',
-              transactions
-            };
-          }
-        }
+        computedOtherSessionNotice = buildOtherSessionNotice({
+          otherPayments,
+          otherSupplies,
+          activeYear,
+          allYears: allYears || [],
+          earliestYearId: yearScope.earliestYearId,
+          students: studentsRes.data || [],
+          enrollments: enrollmentsRes.data || [],
+          exchangeRate: currentExchangeRate,
+          tuitionLabel: terminology.tuition,
+          studentFallbackLabel: terminology.student,
+          formatFullName: (lastName, firstName) => formatStudentName(lastName, firstName).fullName
+        });
       }
       if (reqSeq !== fetchSeqRef.current) return;
       setOtherSessionNotice(computedOtherSessionNotice);
@@ -1999,36 +1927,45 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             const studentObj = studentsRes.data?.find(s => s.id === e.student_id);
             const dateStr = e.created_at || (yearScope.isInitialOrSoleYear ? studentObj?.created_at : null);
             if (!dateStr) return false;
-            return dateStr.startsWith(todayStr) || new Date(dateStr).toLocaleDateString('en-CA') === todayStr;
+            return toLocalDateKey(dateStr) === todayStr;
           }).length
-        : (studentsRes.data?.filter(s => s.created_at?.startsWith(todayStr) || new Date(s.created_at).toLocaleDateString('en-CA') === todayStr).length || 0);
-      
-      const todayPayments = validPayments.filter(p => p.created_at?.startsWith(todayStr) || new Date(p.created_at).toLocaleDateString('en-CA') === todayStr);
-      const todaySupplies = validSupplies.filter(s => s.created_at?.startsWith(todayStr) || new Date(s.created_at).toLocaleDateString('en-CA') === todayStr);
-      
-      const uniqueSupplyTransactionsToday = new Set(todaySupplies.map(s => s.transaction_id || s.id));
-      const todayPaymentsCount = todayPayments.length + uniqueSupplyTransactionsToday.size;
-      
-      const todayTotalAmount = todayPayments.reduce((acc, p) => {
-                                 let amt = Number(p.amount_htg_equivalent);
-                                 if (!amt || isNaN(amt)) {
-                                   amt = Number(p.amount || 0);
-                                   if (p.currency === 'USD') amt *= currentExchangeRate;
-                                 }
-                                 return acc + amt;
-                               }, 0) +
-                               todaySupplies.reduce((acc, s) => {
-                                 let amt = Number(s.amount_htg_equivalent);
-                                 if (!amt || isNaN(amt)) {
-                                   amt = Number(s.total_amount || 0);
-                                   if (s.currency === 'USD') amt *= currentExchangeRate;
-                                 }
-                                 return acc + amt;
-                               }, 0);
-      const todayTotalAmountHTG = todayPayments.filter(p => !p.currency || p.currency === 'HTG').reduce((acc, p) => acc + Number(p.amount || 0), 0) +
-                                  todaySupplies.filter(s => !s.currency || s.currency === 'HTG').reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
-      const todayTotalAmountUSD = todayPayments.filter(p => p.currency === 'USD').reduce((acc, p) => acc + Number(p.amount || 0), 0) +
-                                  todaySupplies.filter(s => s.currency === 'USD').reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
+        : (studentsRes.data?.filter(s => toLocalDateKey(s.created_at) === todayStr).length || 0);
+
+      // Caisse du Jour: ALL completed non-wallet payments & valid supplies emitted TODAY across ALL academic sessions
+      const allValidRecentPayments = [
+        ...fetchedPayments.filter(p => isPaymentCompleted(p) && !isWalletDeposit(p)),
+        ...(recentOtherPaymentsRes?.data || []).filter((p: any) => isPaymentCompleted(p) && !isWalletDeposit(p))
+      ];
+      const allValidRecentSupplies = [
+        ...validSupplies,
+        ...(recentOtherSuppliesRes?.data || []).filter((s: any) =>
+          s.status !== 'ANNULE' &&
+          !s.payment_method?.includes('EN ATTENTE') &&
+          !s.payment_method?.includes('REJETÉ') &&
+          s.moncash_status !== 'PENDING'
+        )
+      ];
+
+      const computedDailyCashSummary = buildDailyCashDrawerSummary({
+        allPayments: allValidRecentPayments,
+        allSupplies: allValidRecentSupplies,
+        activeYear,
+        allYears: allYears || [],
+        students: studentsRes.data || [],
+        exchangeRate: currentExchangeRate,
+        tuitionLabel: terminology.tuition,
+        studentFallbackLabel: terminology.student,
+        formatFullName: (lastName, firstName) => formatStudentName(lastName, firstName).fullName,
+        todayKey: todayStr
+      });
+      if (reqSeq === fetchSeqRef.current) {
+        setDailyCashSummary(computedDailyCashSummary);
+      }
+
+      const todayPaymentsCount = computedDailyCashSummary.count;
+      const todayTotalAmount = computedDailyCashSummary.totalAmountHTGEquivalent;
+      const todayTotalAmountHTG = computedDailyCashSummary.totalHTG;
+      const todayTotalAmountUSD = computedDailyCashSummary.totalUSD;
 
       const uniqueBuyers = new Set(validSupplies.map(s => s.student_id).filter(Boolean));
       const economatPenetration = activeStudents.length > 0 ? (uniqueBuyers.size / activeStudents.length) * 100 : 0;
@@ -2471,11 +2408,21 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           }
         }
 
-        // Use already filtered validPayments and students for in-memory join
+        // Merge active + recent cross-year payments/supplies (deduped) so Derniers Paiements reflects real counter activity across all sessions
+        const yearsLabelMap = new Map<string, string>((allYears || []).map((y: any) => [y.id, y.label || y.name || 'Session']));
+        const dedupedRecentPayments = new Map<string, any>();
+        allValidRecentPayments.forEach((p: any) => {
+          if (p?.id && !dedupedRecentPayments.has(p.id)) dedupedRecentPayments.set(p.id, p);
+        });
+        const dedupedRecentSupplies = new Map<string, any>();
+        allValidRecentSupplies.forEach((s: any) => {
+          if (s?.id && !dedupedRecentSupplies.has(s.id)) dedupedRecentSupplies.set(s.id, s);
+        });
+
         // Group supplies by transaction for recent payments to avoid multiple listings for one cart checkout
         const groupedRecentSupplies = new Map<string, any>();
-        validSupplies.forEach(s => {
-          const txId = s.transaction_id || s.id;
+        dedupedRecentSupplies.forEach(s => {
+          const txId = `${s.academic_year_id || 'none'}::${s.transaction_id || s.id}`;
           if (groupedRecentSupplies.has(txId)) {
             const existing = groupedRecentSupplies.get(txId);
             existing.total_amount = Number(existing.total_amount || 0) + Number(s.total_amount || 0);
@@ -2486,14 +2433,19 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         });
         const groupedSuppliesList = Array.from(groupedRecentSupplies.values());
 
-        const recentPayments = [...validPayments, ...groupedSuppliesList]
+        const recentPayments = [...Array.from(dedupedRecentPayments.values()), ...groupedSuppliesList]
           .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
           .slice(0, 5)
           .map(p => {
             const student = studentsRes.data?.find(s => s.id === p.student_id);
+            const pCampObj: any = Array.isArray(p.campaign) ? p.campaign[0] : p.campaign;
+            const yrId = pCampObj?.academic_year_id || p.academic_year_id || null;
+            const isOtherSession = Boolean(activeYear?.id && yrId && yrId !== activeYear.id);
             return {
               ...p,
-              amount_to_display: Number(p.amount_htg_equivalent || p.amount || p.total_amount || 0),
+              amount_to_display: Number(p.amount_htg_equivalent || (p.currency === 'USD' ? Number(p.amount || p.total_amount || 0) * currentExchangeRate : Number(p.amount || p.total_amount || 0))),
+              academicYearLabel: yrId ? (yearsLabelMap.get(yrId) || 'Autre session') : '',
+              isOtherSession,
               students: student
             };
           });
@@ -2571,6 +2523,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         activeYearId: activeYear.id,
         activeYearLabel: activeYear.label,
         otherSessionNotice: computedOtherSessionNotice,
+        dailyCashSummary: computedDailyCashSummary,
         stats: computedStats,
         payrollBreakdown: breakdownDetails,
         pendingReconductionList: pendingReconduction,
@@ -3291,12 +3244,16 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         const noticeKey = `${otherSessionNotice.currentYearId}_${otherSessionNotice.primaryYearId}_${otherSessionNotice.count}_${Math.round(otherSessionNotice.totalHTG)}`;
         if (dismissedOtherNoticeKey === noticeKey) return null;
         const isPastArrears = Boolean(otherSessionNotice.isPastArrearsSettlement);
+        const isViewingOlder = Boolean(otherSessionNotice.isViewingOlderThanSource);
+        const isCalmNotice = isPastArrears || isViewingOlder;
         const verb = otherSessionNotice.count > 1 ? 'concernent' : 'concerne';
         return (
-          <div className={`${isPastArrears ? 'bg-slate-50/95 border-slate-200' : 'bg-amber-50/90 border-amber-200'} border rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs`}>
-            <div className={`flex items-start sm:items-center gap-2.5 text-xs ${isPastArrears ? 'text-slate-800' : 'text-amber-950'}`}>
+          <div className={`${isCalmNotice ? 'bg-slate-50/95 border-slate-200' : 'bg-amber-50/90 border-amber-200'} border rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs`}>
+            <div className={`flex items-start sm:items-center gap-2.5 text-xs ${isCalmNotice ? 'text-slate-800' : 'text-amber-950'}`}>
               {isPastArrears ? (
                 <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
+              ) : isViewingOlder ? (
+                <Info size={16} className="text-indigo-600 shrink-0 mt-0.5 sm:mt-0" />
               ) : (
                 <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
               )}
@@ -3307,6 +3264,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       {otherSessionNotice.count} règlement{otherSessionNotice.count > 1 ? 's' : ''} d'arriéré{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
                     </strong>{' '}
                     comptabilisé{otherSessionNotice.count > 1 ? 's' : ''} sur la session antérieure <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> (isolé{otherSessionNotice.count > 1 ? 's' : ''} de {otherSessionNotice.currentYearLabel}).
+                  </>
+                ) : isViewingOlder ? (
+                  <>
+                    <strong className="font-black">
+                      {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
+                    </strong>{' '}
+                    déjà rattaché{otherSessionNotice.count > 1 ? 's' : ''} à la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> (hors vue <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>).
                   </>
                 ) : (
                   <>
@@ -3327,18 +3291,23 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       ? [`${otherSessionNotice.transactions[0].isSupply ? 'sup' : 'pay'}-${otherSessionNotice.transactions[0].id}`]
                       : [];
                     setSelectedReassignKeys(initialKeys);
+                    setReassignSearchQuery('');
                     setIsReassignModalOpen(true);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
+                  className={
+                    isViewingOlder
+                      ? 'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl transition-colors cursor-pointer'
+                      : 'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs'
+                  }
                 >
                   <CheckCircle2 size={13} />
-                  <span>Rattacher à {otherSessionNotice.currentYearLabel}</span>
+                  <span>{isViewingOlder ? `Transférer (${otherSessionNotice.primaryYearLabel} → ${otherSessionNotice.currentYearLabel})` : `Rattacher à ${otherSessionNotice.currentYearLabel}`}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => handleSelectAcademicYear(otherSessionNotice.primaryYearId)}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs ${isPastArrears ? 'bg-slate-800 hover:bg-slate-900' : 'bg-amber-600 hover:bg-amber-700'}`}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs ${isCalmNotice ? 'bg-slate-800 hover:bg-slate-900' : 'bg-amber-600 hover:bg-amber-700'}`}
               >
                 <span>Voir {otherSessionNotice.primaryYearLabel}</span>
                 <ArrowRight size={13} />
@@ -4064,16 +4033,27 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             );
           })()}
 
-          {/* Card 4: Paiements & Activité du Jour */}
-          <div className="bg-white rounded-3xl p-4 sm:p-4.5 xl:p-4 2xl:p-5 min-[1920px]:p-6 shadow-sm border border-slate-100 hover:border-slate-200/80 hover:shadow-md transition-all duration-300 flex flex-col justify-between min-w-0">
+          {/* Card 4: Paiements & Activité du Jour (Toutes sessions confondues) */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setIsDailyCashModalOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setIsDailyCashModalOpen(true);
+              }
+            }}
+            className="bg-white rounded-3xl p-4 sm:p-4.5 xl:p-4 2xl:p-5 min-[1920px]:p-6 shadow-sm border border-slate-100 hover:border-amber-200 hover:shadow-md transition-all duration-300 flex flex-col justify-between min-w-0 cursor-pointer group focus:outline-none focus:ring-2 focus:ring-amber-400/40"
+          >
             <div className="flex items-center justify-between gap-2 mb-2.5 min-[1920px]:mb-4">
               <div className="flex items-center gap-2 sm:gap-2.5 min-[1920px]:gap-3 min-w-0 flex-1">
-                <div className="p-2 sm:p-2.5 min-[1920px]:p-3 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100/60 shadow-xs shrink-0">
+                <div className="p-2 sm:p-2.5 min-[1920px]:p-3 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100/60 shadow-xs shrink-0 group-hover:scale-105 transition-transform">
                   <Receipt size={18} className="stroke-[2.2] min-[1920px]:w-5 min-[1920px]:h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <h3 className="text-xs sm:text-sm 2xl:text-base font-black text-slate-800 tracking-tight leading-tight">Caisse du Jour</h3>
-                  <p className="text-[9px] sm:text-[10px] 2xl:text-xs font-semibold text-slate-400 uppercase tracking-wider">Reçus émis</p>
+                  <p className="text-[9px] sm:text-[10px] 2xl:text-xs font-semibold text-slate-400 uppercase tracking-wider">Toutes sessions</p>
                 </div>
               </div>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] 2xl:text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-100 shrink-0">
@@ -4089,7 +4069,13 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </p>
                 <span className="text-[10px] sm:text-[11px] min-[1920px]:text-xs font-semibold text-slate-400 whitespace-nowrap">tx{stats.todayPaymentsCount > 1 ? 's' : ''}</span>
               </div>
-              <p className="text-[9.5px] sm:text-[10px] min-[1920px]:text-xs font-medium text-slate-400 mb-2 min-[1920px]:mb-3.5">Aujourd'hui</p>
+              <div className="flex items-center justify-between gap-1 mb-2 min-[1920px]:mb-3">
+                <p className="text-[9.5px] sm:text-[10px] min-[1920px]:text-xs font-medium text-slate-400 truncate">
+                  {dailyCashSummary && dailyCashSummary.otherSessionCount > 0
+                    ? `dont ${dailyCashSummary.otherSessionCount} hors ${schoolInfo.activeYearName || activeAcademicYear?.label || 'session'}`
+                    : "Aujourd'hui"}
+                </p>
+              </div>
 
               <div className="pt-2 min-[1920px]:pt-2.5 border-t border-slate-100/80 flex flex-col gap-1 min-[1920px]:gap-1.5">
                 <div className="flex justify-between items-center text-xs min-[1920px]:text-sm">
@@ -4102,6 +4088,10 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <span className="font-black text-blue-600 truncate text-right text-[11px] sm:text-xs min-[1920px]:text-sm tabular-nums">${stats.todayTotalAmountUSD.toLocaleString()}</span>
                   </div>
                 )}
+                <div className="pt-1 flex items-center justify-between text-[10px] font-black text-amber-700 group-hover:text-amber-800">
+                  <span>Voir les transactions</span>
+                  <ChevronRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
+                </div>
               </div>
             </div>
           </div>
@@ -4183,9 +4173,16 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                             {p.students?.first_name?.[0] || 'E'}
                           </div>
                           <div className="flex flex-col min-w-0">
-                            <span className="font-bold text-xs text-slate-800 truncate leading-tight">
-                              {formatStudentName(p.students?.last_name, p.students?.first_name).fullName}
-                            </span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-bold text-xs text-slate-800 truncate leading-tight">
+                                {formatStudentName(p.students?.last_name, p.students?.first_name).fullName}
+                              </span>
+                              {p.isOtherSession && p.academicYearLabel && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/60 shrink-0 whitespace-nowrap">
+                                  {p.academicYearLabel}
+                                </span>
+                              )}
+                            </div>
                             <span className="text-[9.5px] text-slate-400 font-mono">
                               {new Date(p.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
                             </span>
@@ -4641,8 +4638,19 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
             </div>
 
-            {/* Card 3: Today's Payments */}
-            <div className="bg-white rounded-3xl p-6 shadow-xs border border-slate-100/90 flex flex-col justify-between hover:shadow-md hover:border-amber-100 transition-all duration-300">
+            {/* Card 3: Today's Payments (Toutes sessions) */}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setIsDailyCashModalOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsDailyCashModalOpen(true);
+                }
+              }}
+              className="bg-white rounded-3xl p-6 shadow-xs border border-slate-100/90 flex flex-col justify-between hover:shadow-md hover:border-amber-200 transition-all duration-300 cursor-pointer"
+            >
               <div className="flex items-center justify-between mb-4">
                 <span className="text-[11px] font-black uppercase tracking-widest text-slate-400">Paiements du Jour</span>
                 <div className="p-2.5 bg-amber-50 rounded-2xl text-amber-600 shadow-xs border border-amber-100/50">
@@ -4653,7 +4661,9 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <p className="text-3xl lg:text-4xl font-black text-slate-900 tracking-tight">
                   {stats.todayPaymentsCount}
                 </p>
-                <p className="mt-2 text-xs font-semibold text-slate-400">Reçus émis aujourd'hui</p>
+                <p className="mt-2 text-xs font-semibold text-slate-400">
+                  Toutes sessions • Voir le détail
+                </p>
               </div>
             </div>
 
@@ -5459,20 +5469,31 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       )}
       {otherSessionNotice && (() => {
         const txKey = (tx: typeof otherSessionNotice.transactions[number]) => `${tx.isSupply ? 'sup' : 'pay'}-${tx.id}`;
+        const normalizedQuery = reassignSearchQuery.trim().toLowerCase();
+        const filteredTransactions = normalizedQuery
+          ? otherSessionNotice.transactions.filter(tx =>
+              (tx.studentName || '').toLowerCase().includes(normalizedQuery) ||
+              (tx.feeLabel || '').toLowerCase().includes(normalizedQuery) ||
+              (tx.receiptRef || '').toLowerCase().includes(normalizedQuery) ||
+              (tx.sourceYearLabel || '').toLowerCase().includes(normalizedQuery)
+            )
+          : otherSessionNotice.transactions;
         const selectedTransactions = otherSessionNotice.transactions.filter(tx => selectedReassignKeys.includes(txKey(tx)));
         const selectedTotalHTG = selectedTransactions.reduce((sum, tx) => sum + tx.amountHTG, 0);
-        const allSelected = otherSessionNotice.transactions.length > 0 && selectedTransactions.length === otherSessionNotice.transactions.length;
+        const visibleKeys = filteredTransactions.map(txKey);
+        const allVisibleSelected = visibleKeys.length > 0 && visibleKeys.every(k => selectedReassignKeys.includes(k));
+        const isViewingOlder = Boolean(otherSessionNotice.isViewingOlderThanSource);
         return (
           <Modal
             isOpen={isReassignModalOpen}
             onClose={() => !isReassigning && setIsReassignModalOpen(false)}
-            title={`Rattacher des encaissements à ${otherSessionNotice.currentYearLabel}`}
-            type="info"
+            title={`Transférer vers ${otherSessionNotice.currentYearLabel}`}
+            type={isViewingOlder ? 'warning' : 'info'}
             confirmLabel={
               isReassigning
                 ? 'Transfert...'
                 : selectedTransactions.length > 0
-                  ? `Rattacher (${selectedTransactions.length} • ${Math.round(selectedTotalHTG).toLocaleString('fr-FR')} HTG)`
+                  ? `Transférer (${selectedTransactions.length} • ${Math.round(selectedTotalHTG).toLocaleString('fr-FR')} HTG)`
                   : 'Sélectionnez un encaissement'
             }
             confirmDisabled={selectedTransactions.length === 0}
@@ -5482,7 +5503,7 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               if (!user?.school_id || !otherSessionNotice || selectedTransactions.length === 0) return;
               setIsReassigning(true);
               try {
-                const res = await reassignRecentTransactionsToYear(supabase, {
+                await reassignRecentTransactionsToYear(supabase, {
                   schoolId: user.school_id,
                   targetYearId: otherSessionNotice.currentYearId,
                   transactions: selectedTransactions,
@@ -5490,44 +5511,75 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 });
                 setIsReassignModalOpen(false);
                 setSelectedReassignKeys([]);
+                setReassignSearchQuery('');
                 toast.success(
-                  `${res.updatedPayments + res.updatedSupplies} encaissement(s) rattaché(s) à ${otherSessionNotice.currentYearLabel}.`
+                  `${selectedTransactions.length} encaissement(s) transféré(s) vers ${otherSessionNotice.currentYearLabel}.`
                 );
                 await fetchDashboardStats(true);
               } catch (err: any) {
                 console.error('Erreur rattachement session:', err);
-                toast.error(err?.message || "Impossible de rattacher ces encaissements à la session sélectionnée.");
+                toast.error(err?.message || "Impossible de transférer ces encaissements vers la session sélectionnée.");
               } finally {
                 setIsReassigning(false);
               }
             }}
           >
             <div className="space-y-3 text-left">
+              {isViewingOlder && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-950 leading-relaxed flex items-start gap-2">
+                  <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Cette liste contient <strong>uniquement</strong> les encaissements enregistrés dans <strong>{otherSessionNotice.primaryYearLabel}</strong>. Les paiements déjà rattachés à <strong>{otherSessionNotice.currentYearLabel}</strong> n'apparaissent pas ici.
+                  </span>
+                </div>
+              )}
               <p className="text-xs text-slate-600 leading-relaxed">
-                Sélectionnez uniquement les encaissements à transférer de <strong className="text-slate-900">{otherSessionNotice.primaryYearLabel}</strong> vers <strong className="text-indigo-700">{otherSessionNotice.currentYearLabel}</strong>. Aucune inscription élève ne sera créée ni modifiée.
+                Cochez uniquement les encaissements mal classés à déplacer de <strong className="text-slate-900">{otherSessionNotice.primaryYearLabel}</strong> vers <strong className="text-indigo-700">{otherSessionNotice.currentYearLabel}</strong>. Aucune inscription {terminology.student.toLowerCase()} ne sera modifiée.
               </p>
+              {otherSessionNotice.transactions.length > 4 && (
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={reassignSearchQuery}
+                    onChange={(e) => setReassignSearchQuery(e.target.value)}
+                    placeholder={`Rechercher ${terminology.student.toLowerCase()}, reçu ou rubrique...`}
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+                  />
+                </div>
+              )}
               {otherSessionNotice.transactions.length > 1 && (
                 <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
                   <span>{selectedTransactions.length} / {otherSessionNotice.transactions.length} sélectionné{selectedTransactions.length > 1 ? 's' : ''}</span>
                   <button
                     type="button"
-                    onClick={() => setSelectedReassignKeys(allSelected ? [] : otherSessionNotice.transactions.map(txKey))}
+                    onClick={() => {
+                      if (allVisibleSelected) {
+                        setSelectedReassignKeys(prev => prev.filter(k => !visibleKeys.includes(k)));
+                      } else {
+                        setSelectedReassignKeys(prev => Array.from(new Set([...prev, ...visibleKeys])));
+                      }
+                    }}
                     className="font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
                   >
-                    {allSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+                    {allVisibleSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
                   </button>
                 </div>
               )}
-              <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70">
-                {otherSessionNotice.transactions.map((tx) => {
+              <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70">
+                {filteredTransactions.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-xs text-slate-500">
+                    Aucun encaissement ne correspond à « {reassignSearchQuery} ».
+                  </p>
+                ) : filteredTransactions.map((tx) => {
                   const key = txKey(tx);
                   const checked = selectedReassignKeys.includes(key);
                   return (
                     <label
                       key={key}
-                      className={`px-3 py-2 flex items-center justify-between gap-2.5 text-xs cursor-pointer transition-colors ${checked ? 'bg-indigo-50/80' : 'hover:bg-white'}`}
+                      className={`px-3 py-2.5 flex items-center justify-between gap-2.5 text-xs cursor-pointer transition-colors ${checked ? 'bg-indigo-50/80' : 'hover:bg-white'}`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-start gap-2.5 min-w-0">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -5536,18 +5588,32 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                               prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
                             );
                           }}
-                          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                          className="h-4 w-4 mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
                         />
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-800 truncate">{tx.studentName || 'Élève'}</p>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-bold text-slate-800 truncate">{tx.studentName || terminology.student}</p>
+                            {tx.isEnrolledInTargetYear === false && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                                Non inscrit en {otherSessionNotice.currentYearLabel}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-slate-500 truncate">
-                            {tx.feeLabel} • {new Date(tx.created_at).toLocaleDateString('fr-FR')} • {tx.sourceYearLabel}
+                            {tx.feeLabel}{tx.receiptRef ? ` • ${tx.receiptRef}` : ''} • {formatLocalDate(tx.created_at)} • {tx.sourceYearLabel}
                           </p>
                         </div>
                       </div>
-                      <span className="font-black font-mono text-emerald-700 shrink-0">
-                        {Math.round(tx.amountHTG).toLocaleString('fr-FR')} HTG
-                      </span>
+                      <div className="text-right shrink-0">
+                        <span className="block font-black font-mono text-emerald-700">
+                          {Math.round(tx.amountHTG).toLocaleString('fr-FR')} HTG
+                        </span>
+                        {tx.currency === 'USD' && tx.originalAmount > 0 && (
+                          <span className="block text-[10px] font-mono text-slate-500">
+                            ${tx.originalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+                          </span>
+                        )}
+                      </div>
                     </label>
                   );
                 })}
@@ -5556,6 +5622,14 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           </Modal>
         );
       })()}
+      <DailyTransactionsModal
+        isOpen={isDailyCashModalOpen}
+        onClose={() => setIsDailyCashModalOpen(false)}
+        summary={dailyCashSummary}
+        activeYearLabel={schoolInfo.activeYearName || activeAcademicYear?.label}
+        studentLabel={terminology.student}
+        onNavigateStudent={(studentId) => navigate(`/eleves/${studentId}`)}
+      />
       </div>
     </div>
   );
