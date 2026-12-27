@@ -1,52 +1,118 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '../supabase';
 import { UserProfile } from '../types';
-import { 
-  CheckCircle2, XCircle, Clock, AlertCircle, 
-  FileText, Check, ChevronRight, User, Building2, 
-  Calendar, FileCheck2, UserCheck, Search, Filter,
-  ShieldCheck, AlertTriangle, Info, MapPin, Phone, UserX,
-  ExternalLink, CheckSquare, Square, RefreshCw
+import {
+  CheckCircle2, XCircle, Clock, AlertCircle,
+  FileText, Check, ChevronRight, User, Building2,
+  FileCheck2, UserCheck, Search, ShieldCheck,
+  AlertTriangle, MapPin, Phone, UserX, ExternalLink,
+  CheckSquare, Square, RefreshCw, X, UserPlus, Users
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useSchool } from '../contexts/SchoolContext';
 import { AuditLogger } from '../utils/auditLogger';
-import { 
-  getDocumentDefinitionsForSchoolType, 
-  normalizeStudentDocuments 
+import {
+  getDocumentDefinitionsForSchoolType,
+  normalizeStudentDocuments
 } from '../utils/documentRequirements';
 import { syncStudentBaseClassIfActiveYear } from '../utils/studentClassSync';
+import {
+  formatLocalDate,
+  parseLocalDate,
+  formatStudentName
+} from '../utils/formatters';
+import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 
 interface ValidationListProps {
   user: UserProfile;
 }
+
+const PENDING_STUDENT_STATUSES = [
+  'PENDING_VALIDATION',
+  'En attente',
+  'EN_ATTENTE',
+  'PENDING',
+  'En Attente',
+  'En attente validation'
+];
+
+const PENDING_ENROLLMENT_STATUSES = [
+  'PENDING_VALIDATION',
+  'EN_ATTENTE',
+  'PENDING'
+];
+
+/**
+ * Construit un complément grammatical naturel ("de l'élève", "de l'étudiant", "du stagiaire", "de la candidate").
+ */
+const formatOfTerm = (term?: string): string => {
+  const clean = (term || 'élève').trim();
+  const lower = clean.toLowerCase();
+  if (/^[aeiouyéèêëàâîïôûùh]/i.test(lower)) {
+    return `de l'${lower}`;
+  }
+  return `du ${lower}`;
+};
+
+const getSchoolTypeBadge = (schoolType?: string): string => {
+  if (schoolType === 'UNIVERSITY') return 'Université';
+  if (schoolType === 'PROFESSIONAL') return 'Institut Pro';
+  return 'Scolaire';
+};
+
+const getStudentAgeLabel = (student: any): string => {
+  const rawDob = student?.dob || student?.date_of_birth;
+  const birth = parseLocalDate(rawDob);
+  if (!birth) return '—';
+  const now = new Date();
+  let age = now.getFullYear() - birth.getFullYear();
+  const monthDiff = now.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < birth.getDate())) {
+    age -= 1;
+  }
+  return age >= 0 ? `${age} ans` : '—';
+};
+
+const getDaysWaiting = (dateStr?: string): number => {
+  const created = parseLocalDate(dateStr);
+  if (!created) return 0;
+  const diffDays = Math.floor((Date.now() - created.getTime()) / (1000 * 3600 * 24));
+  return Math.max(0, diffDays);
+};
 
 const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
   const { campuses, currentCampusId, school, terminology, activeAcademicYear } = useSchool();
   const [students, setStudents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  
-  // Campus locking and active filter
-  const isCampusLocked = Boolean(user.campus_id);
-  const [selectedCampus, setSelectedCampus] = useState<string>(user.campus_id || currentCampusId || 'ALL');
+  const [urgencyFilter, setUrgencyFilter] = useState<'ALL' | 'URGENT'>('ALL');
 
-  // Sync selected campus with context
+  // Isolation multi-campus stricte
+  const isCampusLocked = Boolean(user.campus_id);
+  const hasMultipleCampuses = Boolean(campuses && campuses.length > 1);
+  const [selectedCampus, setSelectedCampus] = useState<string>(
+    user.campus_id || currentCampusId || 'ALL'
+  );
+
+  // Synchronise le filtre campus avec le contexte (et réinitialise à 'ALL' si dé-sélectionné)
   useEffect(() => {
     if (user.campus_id) {
       setSelectedCampus(user.campus_id);
-    } else if (currentCampusId) {
-      setSelectedCampus(currentCampusId);
+    } else {
+      setSelectedCampus(currentCampusId || 'ALL');
     }
   }, [user.campus_id, currentCampusId]);
 
-  // Modals state
+  // États modales & actions
   const [reviewingStudent, setReviewingStudent] = useState<any | null>(null);
+  const [confirmIncomplete, setConfirmIncomplete] = useState(false);
   const [rejectingStudent, setRejectingStudent] = useState<any | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [rejectionCustomNote, setRejectionCustomNote] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
-  // Dynamic Document Definitions for this school
+  // Définitions dynamiques des pièces justificatives selon le type d'école
   const docDefs = useMemo(() => {
     return getDocumentDefinitionsForSchoolType(school?.school_type, school?.global_settings);
   }, [school?.school_type, school?.global_settings]);
@@ -65,21 +131,16 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
     setChecklist(initialChecklist);
   }, [initialChecklist]);
 
-  useEffect(() => {
-    if (user?.school_id) {
-      fetchPendingStudents();
-    }
-  }, [user?.school_id]);
-
-  const fetchPendingStudents = async () => {
+  const fetchPendingStudents = useCallback(async () => {
     if (!user?.school_id) {
+      setStudents([]);
       setLoading(false);
       return;
     }
 
     setLoading(true);
     try {
-      // 1. Fetch students whose status is pending validation in students table (scoped by school_id)
+      // 1. Dossiers directement marqués en attente dans students (strictement scopé school_id)
       const { data: directPending, error: directErr } = await supabase
         .from('students')
         .select(`
@@ -87,29 +148,43 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
           class:classes(id, name, campus_id, level)
         `)
         .eq('school_id', user.school_id)
-        .in('status', ['PENDING_VALIDATION', 'En attente', 'EN_ATTENTE', 'PENDING', 'En Attente', 'En attente validation'])
+        .in('status', PENDING_STUDENT_STATUSES)
         .order('created_at', { ascending: false });
 
       if (directErr) {
-        console.warn("Direct query warning:", directErr);
+        console.warn('Direct pending query warning:', directErr);
       }
 
-      // 2. Cross-reference enrollments table for any students with enrollment status PENDING_VALIDATION (scoped by school_id)
+      // 2. Recoupement avec enrollments (strictement scopé school_id)
       const { data: pendingEnrollments } = await supabase
         .from('enrollments')
-        .select('student_id, academic_year_id, status, class_id')
+        .select('id, student_id, academic_year_id, status, class_id')
         .eq('school_id', user.school_id)
-        .in('status', ['PENDING_VALIDATION', 'EN_ATTENTE', 'PENDING']);
+        .in('status', PENDING_ENROLLMENT_STATUSES);
+
+      const pendingEnrollmentByStudent = new Map<string, any>();
+      (pendingEnrollments || []).forEach(enr => {
+        if (enr.student_id && !pendingEnrollmentByStudent.has(enr.student_id)) {
+          pendingEnrollmentByStudent.set(enr.student_id, enr);
+        }
+      });
 
       const combinedMap = new Map<string, any>();
       (directPending || []).forEach(st => {
-        combinedMap.set(st.id, st);
+        combinedMap.set(st.id, {
+          ...st,
+          _pendingEnrollment: pendingEnrollmentByStudent.get(st.id) || null
+        });
       });
 
       if (pendingEnrollments && pendingEnrollments.length > 0) {
-        const missingIds = pendingEnrollments
-          .map(e => e.student_id)
-          .filter(id => id && !combinedMap.has(id));
+        const missingIds = Array.from(
+          new Set(
+            pendingEnrollments
+              .map(e => e.student_id)
+              .filter(id => id && !combinedMap.has(id))
+          )
+        );
 
         if (missingIds.length > 0) {
           const { data: additionalStudents } = await supabase
@@ -122,15 +197,22 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
             .in('id', missingIds);
 
           (additionalStudents || []).forEach(st => {
-            // Only add if not already marked inactive/deleted
             if (st.status !== 'Inactif' && st.status !== 'REJETE' && st.status !== 'Rejeté') {
-              combinedMap.set(st.id, st);
+              combinedMap.set(st.id, {
+                ...st,
+                _pendingEnrollment: pendingEnrollmentByStudent.get(st.id) || null
+              });
             }
           });
         }
       }
 
-      const finalList = Array.from(combinedMap.values());
+      const finalList = Array.from(combinedMap.values()).sort((a, b) => {
+        const tA = parseLocalDate(a.created_at)?.getTime() || 0;
+        const tB = parseLocalDate(b.created_at)?.getTime() || 0;
+        return tB - tA;
+      });
+
       setStudents(finalList);
     } catch (error) {
       console.error('Erreur lors de la récupération des dossiers:', error);
@@ -138,76 +220,107 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [user?.school_id]);
 
-  const filteredStudents = useMemo(() => {
+  useEffect(() => {
+    fetchPendingStudents();
+  }, [fetchPendingStudents, user?.campus_id]);
+
+  // Comptage des pièces validées pour un dossier
+  const getStudentDocProgress = useCallback(
+    (student: any) => {
+      const total = docDefs.length;
+      if (total === 0) return { validated: 0, total: 0, pct: 100 };
+      const normalized = normalizeStudentDocuments(
+        student?.submitted_documents,
+        school?.school_type,
+        school?.global_settings
+      );
+      const validated = docDefs.reduce((acc, def) => {
+        return acc + (normalized[def.id]?.status === 'VALIDE' ? 1 : 0);
+      }, 0);
+      return {
+        validated,
+        total,
+        pct: Math.round((validated / total) * 100)
+      };
+    },
+    [docDefs, school?.school_type, school?.global_settings]
+  );
+
+  // Filtrage multi-campus & recherche
+  const campusScopedStudents = useMemo(() => {
+    const targetCampus = isCampusLocked ? user.campus_id : selectedCampus;
     return students.filter(student => {
-      // Campus filter (strict multi-campus isolation)
-      const targetCampus = isCampusLocked ? user.campus_id : selectedCampus;
       if (targetCampus && targetCampus !== 'ALL') {
         const studentCampus = student.campus_id || student.class?.campus_id;
         if (studentCampus && studentCampus !== targetCampus) return false;
-        // If student has no campus set and school has multiple campuses, allow only if user belongs to main campus
         if (!studentCampus && isCampusLocked && user.campus_id !== campuses?.[0]?.id) {
           return false;
         }
       }
-      
-      // Search filter
-      if (searchTerm) {
-        const searchLower = searchTerm.toLowerCase();
-        const fullName = `${student.first_name || ''} ${student.last_name || ''}`.toLowerCase();
-        const matricule = (student.matricule || '').toLowerCase();
-        const parentName = (student.parent_name || '').toLowerCase();
-        const phone = (student.parent_phone || student.phone || '').toLowerCase();
-        
-        if (
-          !fullName.includes(searchLower) && 
-          !matricule.includes(searchLower) &&
-          !parentName.includes(searchLower) &&
-          !phone.includes(searchLower)
-        ) {
-          return false;
-        }
-      }
-      
       return true;
     });
-  }, [students, selectedCampus, searchTerm, isCampusLocked, user.campus_id, campuses]);
+  }, [students, selectedCampus, isCampusLocked, user.campus_id, campuses]);
 
   const kpis = useMemo(() => {
-    const total = filteredStudents.length;
-    const urgent = filteredStudents.filter(s => {
-      const diffDays = Math.floor((new Date().getTime() - new Date(s.created_at).getTime()) / (1000 * 3600 * 24));
-      return diffDays >= 3;
-    }).length;
+    const total = campusScopedStudents.length;
+    const urgent = campusScopedStudents.filter(s => getDaysWaiting(s.created_at) >= 3).length;
+    return { total, urgent };
+  }, [campusScopedStudents]);
 
-    const byCampus = campuses?.reduce((acc: any, c) => {
-      acc[c.id] = students.filter(s => (s.campus_id || s.class?.campus_id) === c.id).length;
-      return acc;
-    }, {});
-
-    return { total, urgent, byCampus };
-  }, [filteredStudents, students, campuses]);
-
-  const getDaysWaiting = (dateStr: string) => {
-    const diffDays = Math.floor((new Date().getTime() - new Date(dateStr).getTime()) / (1000 * 3600 * 24));
-    return diffDays;
-  };
-
-  const handleValidate = async (student: any) => {
-    if (!Object.values(checklist).every(Boolean)) {
-      if (!window.confirm("Certaines pièces justificatives ne sont pas cochées. Voulez-vous tout de même valider ce dossier ?")) {
-        return;
+  const filteredStudents = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return campusScopedStudents.filter(student => {
+      if (urgencyFilter === 'URGENT' && getDaysWaiting(student.created_at) < 3) {
+        return false;
       }
+      if (!q) return true;
+      const fullName = `${student.first_name || ''} ${student.last_name || ''}`.toLowerCase();
+      const reverseName = `${student.last_name || ''} ${student.first_name || ''}`.toLowerCase();
+      const code = (student.matricule || student.reference_number || '').toLowerCase();
+      const parentName = (student.parent_name || '').toLowerCase();
+      const phone = (student.parent_phone || student.phone || '').toLowerCase();
+      const className = (student.class?.name || '').toLowerCase();
+      return (
+        fullName.includes(q) ||
+        reverseName.includes(q) ||
+        code.includes(q) ||
+        parentName.includes(q) ||
+        phone.includes(q) ||
+        className.includes(q)
+      );
+    });
+  }, [campusScopedStudents, searchTerm, urgencyFilter]);
+
+  // Progression live de la checklist dans la modale d'examen
+  const checklistStats = useMemo(() => {
+    const total = docDefs.length;
+    const checked = docDefs.reduce((acc, def) => acc + (checklist[def.id] ? 1 : 0), 0);
+    const mandatoryTotal = docDefs.filter(d => d.required).length;
+    const mandatoryChecked = docDefs.filter(d => d.required && checklist[d.id]).length;
+    return {
+      total,
+      checked,
+      unchecked: total - checked,
+      mandatoryTotal,
+      mandatoryChecked,
+      allChecked: total > 0 ? checked === total : true,
+      pct: total > 0 ? Math.round((checked / total) * 100) : 100
+    };
+  }, [docDefs, checklist]);
+
+  const handleValidate = async (student: any, force = false) => {
+    if (!checklistStats.allChecked && !force) {
+      setConfirmIncomplete(true);
+      return;
     }
 
     setActionLoading(true);
     try {
-      const docDefs = getDocumentDefinitionsForSchoolType(school?.school_type, school?.global_settings);
       const currentDocs = student.submitted_documents ? { ...student.submitted_documents } : {};
       const updatedDocs: Record<string, any> = {};
-      
+
       docDefs.forEach(def => {
         const isChecked = !!checklist[def.id];
         updatedDocs[def.id] = {
@@ -220,7 +333,7 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
         };
       });
 
-      // 1. Mise à jour de la table students avec vérification stricte du tenant (school_id)
+      // 1. Mise à jour du dossier élève/étudiant (strictement scopé school_id)
       const { error: studentError } = await supabase
         .from('students')
         .update({
@@ -232,7 +345,7 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
 
       if (studentError) throw studentError;
 
-      // 2. Synchronisation et activation de l'inscription (enrollments)
+      // 2. Activation de l'inscription ciblée (strictement scopé school_id)
       const { data: studentEnrollments } = await supabase
         .from('enrollments')
         .select('id, status, academic_year_id, class_id, created_at')
@@ -242,11 +355,17 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
 
       const activeYearId = activeAcademicYear?.id || null;
       const existingEnrollment =
-        (activeYearId ? (studentEnrollments || []).find((e: any) => e.academic_year_id === activeYearId) : null) ||
+        (student._pendingEnrollment?.id
+          ? (studentEnrollments || []).find((e: any) => e.id === student._pendingEnrollment.id)
+          : null) ||
+        (activeYearId
+          ? (studentEnrollments || []).find((e: any) => e.academic_year_id === activeYearId)
+          : null) ||
         (studentEnrollments || [])[0] ||
         null;
 
-      let resolvedClassId: string | null = existingEnrollment?.class_id || student.class_id || student.class?.id || null;
+      const resolvedClassId: string | null =
+        existingEnrollment?.class_id || student.class_id || student.class?.id || null;
       let resolvedYearId: string | null = existingEnrollment?.academic_year_id || activeYearId;
 
       if (existingEnrollment) {
@@ -256,42 +375,45 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
           .eq('id', existingEnrollment.id)
           .eq('school_id', user.school_id);
       } else if (activeYearId) {
-        await supabase
-          .from('enrollments')
-          .insert({
-            school_id: user.school_id,
-            student_id: student.id,
-            academic_year_id: activeYearId,
-            class_id: resolvedClassId,
-            status: 'ACTIVE'
-          });
+        await supabase.from('enrollments').insert({
+          school_id: user.school_id,
+          student_id: student.id,
+          academic_year_id: activeYearId,
+          class_id: resolvedClassId,
+          status: 'ACTIVE'
+        });
         resolvedYearId = activeYearId;
       }
 
-      // Synchronise students.class_id si l'inscription validée appartient à la session ACTIVE
+      // Synchronise students.class_id si l'inscription appartient à la session ACTIVE
       await syncStudentBaseClassIfActiveYear({
         studentId: student.id,
         schoolId: user.school_id,
         academicYearId: resolvedYearId,
-        classId: resolvedClassId,
+        classId: resolvedClassId
       });
+
+      const displayName = formatStudentName(student.last_name, student.first_name).fullName;
 
       AuditLogger.log({
         action: 'UPDATE',
         entity_id: student.id,
         entity_type: 'student',
-        details: { 
-          name: `${student.first_name} ${student.last_name}`, 
-          status: 'Actif', 
+        details: {
+          name: displayName,
+          status: 'Actif',
           operation: 'VALIDATE_STUDENT',
           school_id: user.school_id,
-          campus_id: student.campus_id || student.class?.campus_id || null
+          campus_id: student.campus_id || student.class?.campus_id || null,
+          validated_docs: checklistStats.checked,
+          total_docs: checklistStats.total
         },
         school_id: user.school_id,
         user_id: user.id
       });
 
-      toast.success(`Dossier de ${student.first_name} ${student.last_name} validé avec succès !`);
+      toast.success(`Dossier de ${displayName} validé et activé !`);
+      setConfirmIncomplete(false);
       setReviewingStudent(null);
       fetchPendingStudents();
     } catch (error) {
@@ -304,20 +426,32 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
 
   const handleReject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rejectionReason.trim()) {
-      toast.error("Veuillez spécifier un motif de rejet.");
+    if (!rejectingStudent) return;
+    const isOtherReason = rejectionReason === 'Autre (Préciser en note)';
+    const finalReason = isOtherReason
+      ? rejectionCustomNote.trim()
+      : rejectionCustomNote.trim()
+      ? `${rejectionReason} — ${rejectionCustomNote.trim()}`
+      : rejectionReason.trim();
+
+    if (!finalReason) {
+      toast.error('Veuillez préciser le motif du rejet.');
       return;
     }
 
     setActionLoading(true);
     try {
-      const dateNow = new Date().toLocaleDateString('fr-FR');
-      const rejectionStamp = `[Dossier Rejeté le ${dateNow} par ${user.full_name || user.email}. Motif: ${rejectionReason}]`;
-      const updatedNotes = rejectingStudent.notes 
+      const dateNow = formatLocalDate(new Date(), {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      });
+      const rejectionStamp = `[Dossier Rejeté le ${dateNow} par ${user.full_name || user.email}. Motif: ${finalReason}]`;
+      const updatedNotes = rejectingStudent.notes
         ? `${rejectingStudent.notes}\n${rejectionStamp}`
         : rejectionStamp;
 
-      // 1. Mise à jour de la table students avec vérification stricte du tenant (school_id)
+      // 1. Mise à jour du statut étudiant/élève (strictement scopé school_id)
       const { error: studentError } = await supabase
         .from('students')
         .update({
@@ -329,20 +463,26 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
 
       if (studentError) throw studentError;
 
-      // 2. Mise à jour de l'inscription (enrollment) avec vérification stricte du tenant (school_id)
+      // 2. Rejette UNIQUEMENT les inscriptions en attente (préserve les inscriptions ACTIVE antérieures)
       await supabase
         .from('enrollments')
         .update({ status: 'REJECTED' })
         .eq('student_id', rejectingStudent.id)
-        .eq('school_id', user.school_id);
+        .eq('school_id', user.school_id)
+        .in('status', PENDING_ENROLLMENT_STATUSES);
+
+      const displayName = formatStudentName(
+        rejectingStudent.last_name,
+        rejectingStudent.first_name
+      ).fullName;
 
       AuditLogger.log({
         action: 'UPDATE',
         entity_id: rejectingStudent.id,
         entity_type: 'student',
-        details: { 
-          name: `${rejectingStudent.first_name} ${rejectingStudent.last_name}`, 
-          reason: rejectionReason, 
+        details: {
+          name: displayName,
+          reason: finalReason,
           operation: 'REJECT_STUDENT',
           school_id: user.school_id,
           campus_id: rejectingStudent.campus_id || rejectingStudent.class?.campus_id || null
@@ -351,10 +491,12 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
         user_id: user.id
       });
 
-      toast.success(`Le dossier de ${rejectingStudent.first_name} ${rejectingStudent.last_name} a été rejeté.`);
+      toast.success(`Le dossier de ${displayName} a été rejeté.`);
       setRejectingStudent(null);
       setReviewingStudent(null);
+      setConfirmIncomplete(false);
       setRejectionReason('');
+      setRejectionCustomNote('');
       fetchPendingStudents();
     } catch (error: any) {
       console.error('Erreur lors du rejet:', error);
@@ -366,8 +508,13 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
 
   const openReview = (student: any) => {
     setReviewingStudent(student);
+    setConfirmIncomplete(false);
     if (student?.submitted_documents) {
-      const normalized = normalizeStudentDocuments(student.submitted_documents, school?.school_type, school?.global_settings);
+      const normalized = normalizeStudentDocuments(
+        student.submitted_documents,
+        school?.school_type,
+        school?.global_settings
+      );
       const newChecklist: Record<string, boolean> = { ...initialChecklist };
       Object.keys(normalized).forEach(key => {
         newChecklist[key] = normalized[key]?.status === 'VALIDE';
@@ -379,539 +526,980 @@ const ValidationList: React.FC<ValidationListProps> = ({ user }) => {
   };
 
   const toggleAllChecklist = () => {
-    const allChecked = Object.values(checklist).every(Boolean);
+    const nextValue = !checklistStats.allChecked;
     const updated: Record<string, boolean> = {};
     docDefs.forEach(d => {
-      updated[d.id] = !allChecked;
+      updated[d.id] = nextValue;
     });
     setChecklist(updated);
+    setConfirmIncomplete(false);
   };
 
-  const getCampusName = (campusId: string) => {
-    if (!campuses || !campusId) return "Campus Principal";
+  const getCampusName = (campusId?: string | null) => {
+    if (!campuses || campuses.length === 0) return 'Campus Principal';
+    if (!campusId) return campuses[0]?.name || 'Campus Principal';
     const campus = campuses.find(c => c.id === campusId);
-    return campus ? campus.name : "Campus Principal";
+    return campus ? campus.name : campuses[0]?.name || 'Campus Principal';
   };
+
+  const hasActiveFilters = Boolean(
+    searchTerm.trim() || urgencyFilter !== 'ALL' || (!isCampusLocked && selectedCampus !== 'ALL')
+  );
+
+  const countLabel = (n: number) => `${n} ${n <= 1 ? 'dossier' : 'dossiers'}`;
+  const daysLabel = (d: number) =>
+    d === 0 ? "Aujourd'hui" : d === 1 ? '1 jour' : `${d} jours`;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12 animate-in fade-in duration-500">
-      
-      {/* En-tête : Commission d'Admission & Validation */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 sm:p-8 rounded-3xl shadow-xl border border-slate-800 relative overflow-hidden">
-        <div className="absolute top-0 right-0 -mt-10 -mr-10 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        
-        <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shadow-inner shrink-0">
-              <ShieldCheck className="w-7 h-7" />
+    <div className="space-y-3 sm:space-y-3.5 max-w-7xl mx-auto pb-6 animate-in fade-in duration-300">
+      {/* En-tête compact & moderne : Commission d'Admission */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-md border border-slate-800/80 relative overflow-hidden">
+        <div className="absolute -top-12 -right-12 w-48 h-48 bg-indigo-500/15 rounded-full blur-2xl pointer-events-none" />
+
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
+              <ShieldCheck className="w-5 h-5" />
             </div>
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-black tracking-tight text-white leading-tight">
                   Commission d'Admission
                 </h1>
-                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-500/30 text-indigo-200 border border-indigo-400/30">
-                  {school?.school_type === 'UNIVERSITY' ? 'Enseignement Supérieur' : school?.school_type === 'PROFESSIONAL' ? 'Formation Pro / Tech' : 'Scolaire'}
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-indigo-500/25 text-indigo-200 border border-indigo-400/30">
+                  {getSchoolTypeBadge(school?.school_type)}
                 </span>
               </div>
-              <p className="text-indigo-200/80 text-sm font-medium">
-                Vérification d'éligibilité, contrôle des pièces requises et validation des dossiers des {terminology.students.toLowerCase()}.
+              <p className="text-indigo-200/80 text-xs font-medium truncate mt-0.5">
+                Contrôle des pièces et validation des dossiers {terminology.students.toLowerCase()} en attente.
               </p>
             </div>
           </div>
-          
-          <div className="flex items-center gap-3">
+
+          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
             <button
+              type="button"
               onClick={fetchPendingStudents}
               disabled={loading}
-              className="flex items-center gap-2 bg-white/10 hover:bg-white/20 backdrop-blur-md px-3.5 py-2.5 rounded-2xl border border-white/10 text-xs font-bold text-white transition-all"
-              title="Rafraîchir les dossiers"
+              className="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 disabled:opacity-60 px-3 py-1.5 rounded-xl border border-white/10 text-xs font-bold text-white transition-all cursor-pointer"
+              title="Actualiser la file d'attente"
             >
-              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-              <span className="hidden sm:inline">Actualiser</span>
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              <span>Actualiser</span>
             </button>
-            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/10">
-              <div className="text-right">
-                <p className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider">File d'attente</p>
-                <p className="text-2xl font-black text-white leading-none mt-1">{filteredStudents.length} <span className="text-sm font-medium text-indigo-200">dossiers</span></p>
-              </div>
+
+            <div className="flex items-center gap-2 bg-white/10 px-3 py-1.5 rounded-xl border border-white/10">
+              <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider hidden xs:inline">
+                File
+              </span>
+              <span className="text-sm font-black text-white leading-none whitespace-nowrap">
+                {countLabel(filteredStudents.length)}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* KPIs & Filtres */}
-      <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
-            <span className="text-xs font-bold text-slate-700">En cours de traitement : <span className="text-amber-600">{kpis.total}</span></span>
-          </div>
+      {/* Barre compacte Filtres, KPIs & Campus */}
+      <div className="bg-white p-2.5 sm:p-3 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        {/* Filtres rapides */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
+          <button
+            type="button"
+            onClick={() => setUrgencyFilter('ALL')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all whitespace-nowrap cursor-pointer ${
+              urgencyFilter === 'ALL'
+                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                kpis.total > 0 ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'
+              }`}
+            />
+            En attente
+            <span
+              className={`px-1.5 py-0.2 rounded-md text-[10px] font-black ${
+                urgencyFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+              }`}
+            >
+              {kpis.total}
+            </span>
+          </button>
+
           {kpis.urgent > 0 && (
-            <div className="flex items-center gap-2 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-200 text-rose-700">
-              <AlertTriangle size={14} />
-              <span className="text-xs font-bold">{kpis.urgent} dossier(s) en attente depuis +3 jours</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setUrgencyFilter(prev => (prev === 'URGENT' ? 'ALL' : 'URGENT'))}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all whitespace-nowrap cursor-pointer ${
+                urgencyFilter === 'URGENT'
+                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                  : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              <AlertTriangle size={12} />
+              +3 jours
+              <span
+                className={`px-1.5 py-0.2 rounded-md text-[10px] font-black ${
+                  urgencyFilter === 'URGENT' ? 'bg-white/20 text-white' : 'bg-rose-200/70 text-rose-800'
+                }`}
+              >
+                {kpis.urgent}
+              </span>
+            </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
-          {/* Sélecteur de Campus / Annexe */}
-          {campuses && campuses.length > 0 && (
+        {/* Sélecteur Campus (uniquement multi-campus ou verrouillé) & Recherche */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+          {(hasMultipleCampuses || isCampusLocked) && campuses && campuses.length > 0 && (
             <div className="relative shrink-0">
-              <Building2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Building2
+                size={14}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              />
               {isCampusLocked ? (
-                <div className="pl-9 pr-4 py-2 text-xs font-bold bg-slate-100 border border-slate-200 rounded-xl text-slate-600 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  Campus assigné : {getCampusName(user.campus_id!)}
+                <div className="pl-8 pr-3 py-1.5 text-xs font-bold bg-slate-100 border border-slate-200 rounded-xl text-slate-700 flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  {getCampusName(user.campus_id)}
                 </div>
               ) : (
                 <select
                   value={selectedCampus}
-                  onChange={(e) => setSelectedCampus(e.target.value)}
-                  className="pl-9 pr-8 py-2 text-sm font-bold bg-slate-50 border border-slate-200 rounded-xl text-slate-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none appearance-none cursor-pointer"
+                  onChange={e => setSelectedCampus(e.target.value)}
+                  className="w-full sm:w-auto pl-8 pr-7 py-1.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl text-slate-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none cursor-pointer"
                 >
                   <option value="ALL">Tous les Campus / Annexes</option>
                   {campuses.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
                   ))}
                 </select>
               )}
             </div>
           )}
 
-          {/* Recherche */}
-          <div className="relative flex-1 lg:w-64 min-w-[200px]">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <div className="relative flex-1 sm:w-64">
+            <Search
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            />
             <input
               type="text"
-              placeholder={`Rechercher un ${terminology.student.toLowerCase()}...`}
+              placeholder={`Nom, réf., tél. ou ${terminology.class.toLowerCase()}...`}
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none placeholder:text-slate-400 transition-all font-medium"
+              onChange={e => setSearchTerm(e.target.value)}
+              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none placeholder:text-slate-400 transition-all font-medium text-slate-800"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                aria-label="Effacer la recherche"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Liste des Dossiers */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        {loading ? (
-          <div className="p-12 flex flex-col items-center justify-center text-slate-500 space-y-4">
-            <div className="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
-            <p className="text-sm font-medium animate-pulse">Analyse des registres d'admission...</p>
+      {/* Contenu Principal : Liste dense Desktop + Cartes Mobile/Tablette */}
+      {loading ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs py-10 px-4 flex flex-col items-center justify-center text-slate-500 gap-2.5">
+          <div className="w-7 h-7 border-[3px] border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+          <p className="text-xs font-semibold">Chargement des dossiers en attente...</p>
+        </div>
+      ) : filteredStudents.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs py-8 sm:py-10 px-4 flex flex-col items-center justify-center text-center gap-3">
+          <div className="w-12 h-12 bg-emerald-50 border border-emerald-100 rounded-2xl flex items-center justify-center">
+            <CheckCircle2 className="w-6 h-6 text-emerald-500" />
           </div>
-        ) : filteredStudents.length === 0 ? (
-          <div className="p-16 flex flex-col items-center justify-center text-center space-y-4">
-            <div className="w-20 h-20 bg-emerald-50 rounded-full flex items-center justify-center">
-              <CheckCircle2 className="w-10 h-10 text-emerald-500" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-lg font-black text-slate-900">File d'attente vide</h3>
-              <p className="text-slate-500 text-sm max-w-md mx-auto">
-                {searchTerm || selectedCampus !== 'ALL' 
-                  ? "Aucun dossier ne correspond à vos critères de recherche actuels."
-                  : `Parfait ! Tous les nouveaux dossiers d'inscription ont été traités et validés.`}
-              </p>
-            </div>
+          <div className="space-y-1 max-w-md">
+            <h3 className="text-sm sm:text-base font-black text-slate-900">
+              {hasActiveFilters ? 'Aucun résultat pour ce filtre' : "File d'attente vide"}
+            </h3>
+            <p className="text-slate-500 text-xs leading-relaxed">
+              {hasActiveFilters
+                ? 'Essayez de modifier la recherche, le campus ou le filtre de délai.'
+                : `Tous les dossiers ${terminology.students.toLowerCase()} sont actuellement validés. Un dossier apparaît ici dès que son statut est placé « En attente ».`}
+            </p>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50/80 border-b border-slate-200 text-xs uppercase tracking-wider font-extrabold text-slate-500">
-                  <th className="p-4">Candidat ({terminology.student})</th>
-                  <th className="p-4">{terminology.class} Demandée</th>
-                  <th className="p-4">Date de Dépôt</th>
-                  <th className="p-4 text-center">Âge</th>
-                  <th className="p-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredStudents.map((student) => {
-                  const daysWaiting = getDaysWaiting(student.created_at);
-                  const isUrgent = daysWaiting >= 3;
-                  const studentCampusId = student.campus_id || student.class?.campus_id;
-                  
-                  return (
-                    <tr key={student.id} className="hover:bg-slate-50/50 transition-colors group">
-                      <td className="p-4">
-                        <div className="flex items-center gap-3">
-                          {student.photo_url ? (
-                            <img 
-                              src={student.photo_url} 
-                              alt="" 
-                              className="w-10 h-10 rounded-full object-cover border shadow-sm shrink-0" 
-                            />
-                          ) : (
-                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 border shadow-sm ${
-                              student.gender === 'F' 
-                                ? 'bg-pink-50 text-pink-600 border-pink-200'
-                                : 'bg-blue-50 text-blue-600 border-blue-200'
-                            }`}>
-                              {(student.first_name || '').charAt(0)}{(student.last_name || '').charAt(0)}
-                            </div>
-                          )}
-                          <div>
-                            <p className="font-bold text-slate-900 text-sm">
-                              {student.first_name} {student.last_name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 font-medium flex items-center gap-1 mt-0.5">
-                              {student.matricule ? (
-                                <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">{student.matricule}</span>
-                              ) : (
-                                "Nouveau Candidat"
-                              )}
-                              {student.parent_phone && (
-                                <span className="text-slate-400">• Tél: {student.parent_phone}</span>
-                              )}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="p-4">
-                        <div className="space-y-1.5">
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-100">
-                            {student.class?.name || `${terminology.class} non assignée`}
-                          </span>
-                          {campuses && campuses.length > 0 && (
-                            <div className="flex items-center gap-1 text-[10px] font-bold text-slate-500">
-                              <MapPin size={12} className="text-slate-400" />
-                              {getCampusName(studentCampusId)}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td className="p-4">
-                        <div className="flex flex-col gap-1">
-                          <span className="text-sm font-bold text-slate-700">
-                            {new Date(student.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
-                          </span>
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full w-fit ${
-                            isUrgent ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600'
-                          }`}>
-                            <Clock size={10} />
-                            En attente depuis {daysWaiting === 0 ? "aujourd'hui" : `${daysWaiting} jour(s)`}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="p-4 text-center">
-                        <span className="text-sm font-bold text-slate-700">
-                          {student.date_of_birth ? (
-                            `${Math.floor((new Date().getTime() - new Date(student.date_of_birth).getTime()) / (365.25 * 24 * 60 * 60 * 1000))} ans`
-                          ) : (
-                            'N/A'
-                          )}
-                        </span>
-                      </td>
-                      <td className="p-4 text-right">
-                        <button
-                          onClick={() => openReview(student)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 text-indigo-600 text-xs font-bold rounded-xl border border-slate-200 shadow-sm transition-all group-hover:border-indigo-300 group-hover:shadow-md"
-                        >
-                          Examiner le dossier
-                          <ChevronRight size={14} className="text-slate-400 group-hover:text-indigo-600 transition-colors" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Modal d'Examen Rapide (Quick Review Modal) */}
-      {reviewingStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200">
-          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={() => setReviewingStudent(null)} />
-          
-          <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-            {/* Header Modal */}
-            <div className="flex items-center justify-between p-5 sm:p-6 border-b border-slate-100 bg-slate-50/50">
-              <div className="flex items-center gap-3">
-                {reviewingStudent.photo_url ? (
-                  <img 
-                    src={reviewingStudent.photo_url} 
-                    alt="" 
-                    className="w-12 h-12 rounded-2xl object-cover border border-indigo-200 shadow-sm shrink-0" 
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center font-black text-lg border border-indigo-200">
-                    {(reviewingStudent.first_name || '').charAt(0)}{(reviewingStudent.last_name || '').charAt(0)}
-                  </div>
-                )}
-                <div>
-                  <h2 className="text-xl font-black text-slate-900">
-                    {reviewingStudent.first_name} {reviewingStudent.last_name}
-                  </h2>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                      Dossier #{reviewingStudent.id.substring(0, 8)}
-                    </span>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                      En attente de validation
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <button 
-                onClick={() => setReviewingStudent(null)}
-                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setUrgencyFilter('ALL');
+                  if (!isCampusLocked) setSelectedCampus('ALL');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
               >
-                <XCircle size={24} />
+                <X size={13} /> Réinitialiser les filtres
               </button>
-            </div>
+            ) : (
+              <>
+                <Link
+                  to="/eleves"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                >
+                  <Users size={13} /> Registre {terminology.students}
+                </Link>
+                <Link
+                  to="/eleves/ajouter"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors shadow-xs"
+                >
+                  <UserPlus size={13} /> {terminology.enrollment}
+                </Link>
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Vue Mobile & Tablette (< md) : Cartes denses */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 md:hidden">
+            {filteredStudents.map(student => {
+              const displayName = formatStudentName(student.last_name, student.first_name).fullName;
+              const code = student.matricule || student.reference_number;
+              const daysWaiting = getDaysWaiting(student.created_at);
+              const isUrgent = daysWaiting >= 3;
+              const studentCampusId = student.campus_id || student.class?.campus_id;
+              const docProg = getStudentDocProgress(student);
 
-            {/* Body Modal */}
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                
-                {/* Colonne 1 : Informations du Candidat */}
-                <div className="space-y-6">
-                  <div>
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-                      <User size={14} /> Profil de l'{terminology.student}
-                    </h3>
-                    <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 space-y-3 text-sm">
-                      <div className="grid grid-cols-2 gap-2 border-b border-slate-200/60 pb-3">
-                        <span className="text-slate-500 font-medium">Date de naissance :</span>
-                        <span className="font-bold text-slate-900">
-                          {reviewingStudent.date_of_birth ? new Date(reviewingStudent.date_of_birth).toLocaleDateString('fr-FR') : 'Non renseignée'}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 border-b border-slate-200/60 pb-3">
-                        <span className="text-slate-500 font-medium">Sexe :</span>
-                        <span className="font-bold text-slate-900">{reviewingStudent.gender === 'M' ? 'Masculin' : reviewingStudent.gender === 'F' ? 'Féminin' : 'Autre'}</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 border-b border-slate-200/60 pb-3">
-                        <span className="text-slate-500 font-medium">Lieu de naissance :</span>
-                        <span className="font-bold text-slate-900">{reviewingStudent.place_of_birth || '-'}</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 pb-1">
-                        <span className="text-slate-500 font-medium">Établissement préc. :</span>
-                        <span className="font-bold text-slate-900">{reviewingStudent.previous_school || '-'}</span>
+              return (
+                <div
+                  key={student.id}
+                  className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 flex flex-col gap-2.5 hover:border-indigo-200 transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {student.photo_url ? (
+                        <img
+                          src={student.photo_url}
+                          alt={displayName}
+                          className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
+                        />
+                      ) : (
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 border ${
+                            student.gender === 'F'
+                              ? 'bg-pink-50 text-pink-600 border-pink-200'
+                              : 'bg-indigo-50 text-indigo-600 border-indigo-200'
+                          }`}
+                        >
+                          {(student.last_name || '').charAt(0)}
+                          {(student.first_name || '').charAt(0)}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 text-sm truncate leading-tight">
+                          {displayName || 'Sans nom'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
+                          {code ? (
+                            <span className="font-mono bg-slate-100 px-1.5 py-0.2 rounded text-slate-600 mr-1">
+                              {code}
+                            </span>
+                          ) : null}
+                          {student.parent_phone || student.phone || 'Tél. non renseigné'}
+                        </p>
                       </div>
                     </div>
+
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                        isUrgent
+                          ? 'bg-rose-100 text-rose-700 border border-rose-200/70'
+                          : 'bg-amber-50 text-amber-700 border border-amber-200/70'
+                      }`}
+                    >
+                      <Clock size={10} />
+                      {daysLabel(daysWaiting)}
+                    </span>
                   </div>
 
-                  <div>
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-                      <Building2 size={14} /> Affectation & Campus
-                    </h3>
-                    <div className="bg-indigo-50/50 rounded-2xl p-4 border border-indigo-100/50 space-y-3 text-sm">
-                      <div className="grid grid-cols-2 gap-2">
-                        <span className="text-slate-500 font-medium">{terminology.class} demandée :</span>
-                        <span className="font-black text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded w-fit">
-                          {reviewingStudent.class?.name || 'Non spécifiée'}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <span className="text-slate-500 font-medium">Campus / Annexe :</span>
-                        <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                          <MapPin size={14} className="text-indigo-400" />
-                          {getCampusName(reviewingStudent.campus_id || reviewingStudent.class?.campus_id)}
-                        </span>
-                      </div>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                      {student.class?.name || `${terminology.class} non assignée`}
+                    </span>
+                    {hasMultipleCampuses && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-slate-100 text-slate-600">
+                        <MapPin size={10} />
+                        {getCampusName(studentCampusId)}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-slate-50 text-slate-600 border border-slate-200/70">
+                      <FileCheck2 size={10} />
+                      {docProg.validated}/{docProg.total} pièces
+                    </span>
                   </div>
 
-                  <div>
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-                      <Phone size={14} /> Contacts & Responsables
-                    </h3>
-                    <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 space-y-3 text-sm">
-                      <div className="grid grid-cols-2 gap-2 border-b border-slate-200/60 pb-3">
-                        <span className="text-slate-500 font-medium">Responsable :</span>
-                        <span className="font-bold text-slate-900">{reviewingStudent.parent_name || '-'}</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 border-b border-slate-200/60 pb-3">
-                        <span className="text-slate-500 font-medium">Téléphone :</span>
-                        <span className="font-bold text-slate-900">{reviewingStudent.parent_phone || reviewingStudent.phone || '-'}</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 pb-1">
-                        <span className="text-slate-500 font-medium">Email :</span>
-                        <span className="font-bold text-slate-900 truncate">{reviewingStudent.parent_email || reviewingStudent.email || '-'}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Colonne 2 : Checklist & Contrôle des Pièces */}
-                <div className="flex flex-col h-full">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                      <FileCheck2 size={14} /> Contrôle des Pièces (Checklist)
-                    </h3>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <span className="text-[11px] font-medium text-slate-500">
+                      {formatLocalDate(
+                        student.created_at,
+                        { day: 'numeric', month: 'short', year: 'numeric' },
+                        '—'
+                      )}
+                      {' · '}
+                      {getStudentAgeLabel(student)}
+                    </span>
                     <button
                       type="button"
-                      onClick={toggleAllChecklist}
-                      className="text-xs font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1.5"
+                      onClick={() => openReview(student)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
                     >
-                      {Object.values(checklist).every(Boolean) ? (
-                        <><Square size={13} /> Tout décocher</>
-                      ) : (
-                        <><CheckSquare size={13} /> Tout cocher</>
-                      )}
+                      Examiner
+                      <ChevronRight size={13} />
                     </button>
                   </div>
-                  
-                  <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4 flex-1">
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                      <p className="text-xs text-slate-500 font-medium">
-                        Standard institutionnel :
-                      </p>
-                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100">
-                        {school?.school_type === 'UNIVERSITY' ? 'Université' : school?.school_type === 'PROFESSIONAL' ? 'Institut Pro' : 'Scolaire'}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Vue Desktop (>= md) : Tableau dense & responsive */}
+          <div className="hidden md:block">
+            <ResponsiveTableWrapper minWidth="min-w-[680px]" maxHeight="max-h-[65vh]" defaultScrollHeight>
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs border-b border-slate-200">
+                  <tr className="text-[11px] uppercase tracking-wider font-extrabold text-slate-500">
+                    <th className="py-2.5 px-3.5">Candidat ({terminology.student})</th>
+                    <th className="py-2.5 px-3">{terminology.class}</th>
+                    <th className="py-2.5 px-3 w-36">Pièces</th>
+                    <th className="py-2.5 px-3">Date de dépôt</th>
+                    <th className="py-2.5 px-3 text-center">Âge</th>
+                    <th className="py-2.5 px-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredStudents.map(student => {
+                    const displayName = formatStudentName(student.last_name, student.first_name).fullName;
+                    const code = student.matricule || student.reference_number;
+                    const daysWaiting = getDaysWaiting(student.created_at);
+                    const isUrgent = daysWaiting >= 3;
+                    const studentCampusId = student.campus_id || student.class?.campus_id;
+                    const docProg = getStudentDocProgress(student);
+
+                    return (
+                      <tr
+                        key={student.id}
+                        className="hover:bg-indigo-50/30 transition-colors group"
+                      >
+                        <td className="py-2.5 px-3.5">
+                          <div className="flex items-center gap-2.5">
+                            {student.photo_url ? (
+                              <img
+                                src={student.photo_url}
+                                alt={displayName}
+                                className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                              />
+                            ) : (
+                              <div
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-[11px] shrink-0 border ${
+                                  student.gender === 'F'
+                                    ? 'bg-pink-50 text-pink-600 border-pink-200'
+                                    : 'bg-indigo-50 text-indigo-600 border-indigo-200'
+                                }`}
+                              >
+                                {(student.last_name || '').charAt(0)}
+                                {(student.first_name || '').charAt(0)}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-900 text-[13px] leading-tight truncate">
+                                {displayName || 'Sans nom'}
+                              </p>
+                              <p className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5 mt-0.5 truncate">
+                                {code ? (
+                                  <span className="font-mono bg-slate-100 px-1 py-0.2 rounded text-slate-600 text-[10px]">
+                                    {code}
+                                  </span>
+                                ) : (
+                                  <span>Nouveau dossier</span>
+                                )}
+                                {(student.parent_phone || student.phone) && (
+                                  <span className="text-slate-400">
+                                    • {student.parent_phone || student.phone}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3">
+                          <div className="flex flex-col gap-0.5 items-start">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                              {student.class?.name || `${terminology.class} non assignée`}
+                            </span>
+                            {hasMultipleCampuses && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                                <MapPin size={10} className="text-slate-400" />
+                                {getCampusName(studentCampusId)}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-bold">
+                              <span
+                                className={
+                                  docProg.validated === docProg.total && docProg.total > 0
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-600'
+                                }
+                              >
+                                {docProg.validated}/{docProg.total}
+                              </span>
+                              <span className="text-[10px] text-slate-400">{docProg.pct}%</span>
+                            </div>
+                            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  docProg.pct === 100
+                                    ? 'bg-emerald-500'
+                                    : docProg.pct >= 50
+                                    ? 'bg-indigo-500'
+                                    : 'bg-amber-400'
+                                }`}
+                                style={{ width: `${docProg.pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                              {formatLocalDate(
+                                student.created_at,
+                                { day: 'numeric', month: 'short', year: 'numeric' },
+                                '—'
+                              )}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${
+                                isUrgent
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              <Clock size={9} />
+                              {daysLabel(daysWaiting)}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3 text-center">
+                          <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                            {getStudentAgeLabel(student)}
+                          </span>
+                        </td>
+
+                        <td className="py-2.5 px-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openReview(student)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-indigo-600 text-indigo-600 hover:text-white text-xs font-bold rounded-lg border border-slate-200 hover:border-indigo-600 shadow-2xs transition-all cursor-pointer"
+                          >
+                            Examiner
+                            <ChevronRight size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </ResponsiveTableWrapper>
+          </div>
+        </>
+      )}
+
+      {/* Modale d'Examen Rapide (compacte, fluide, sans window.confirm) */}
+      {reviewingStudent && (() => {
+        const reviewName = formatStudentName(
+          reviewingStudent.last_name,
+          reviewingStudent.first_name
+        ).fullName;
+        const reviewDob = reviewingStudent.dob || reviewingStudent.date_of_birth;
+        const reviewPob = reviewingStudent.pob || reviewingStudent.place_of_birth;
+        const reviewCode = reviewingStudent.matricule || reviewingStudent.reference_number;
+        const reviewCampusId = reviewingStudent.campus_id || reviewingStudent.class?.campus_id;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in duration-150">
+            <div
+              className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs"
+              onClick={() => {
+                if (!actionLoading) {
+                  setConfirmIncomplete(false);
+                  setReviewingStudent(null);
+                }
+              }}
+            />
+
+            <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+              {/* Header compact */}
+              <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-100 bg-slate-50/80 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  {reviewingStudent.photo_url ? (
+                    <img
+                      src={reviewingStudent.photo_url}
+                      alt={reviewName}
+                      className="w-10 h-10 rounded-xl object-cover border border-indigo-200 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-black text-sm border border-indigo-200 shrink-0">
+                      {(reviewingStudent.last_name || '').charAt(0)}
+                      {(reviewingStudent.first_name || '').charAt(0)}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-black text-slate-900 truncate leading-tight">
+                      {reviewName}
+                    </h2>
+                    <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                      <span className="text-[10px] font-mono font-bold text-slate-500 bg-white px-1.5 py-0.2 rounded border border-slate-200">
+                        {reviewCode || `#${String(reviewingStudent.id).slice(0, 8)}`}
+                      </span>
+                      <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
+                        En attente
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.2 rounded border ${
+                          checklistStats.allChecked
+                            ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                            : 'text-indigo-700 bg-indigo-50 border-indigo-200'
+                        }`}
+                      >
+                        {checklistStats.checked}/{checklistStats.total} pièces validées
                       </span>
                     </div>
-                    
-                    <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                      {docDefs.map(def => {
-                        const rawDoc = reviewingStudent?.submitted_documents?.[def.id];
-                        const fileUrl = rawDoc?.file_url || rawDoc?.url || null;
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmIncomplete(false);
+                    setReviewingStudent(null);
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg transition-colors cursor-pointer shrink-0"
+                  aria-label="Fermer"
+                >
+                  <XCircle size={20} />
+                </button>
+              </div>
 
-                        return (
-                          <div 
-                            key={def.id} 
-                            className="p-3 rounded-xl border border-slate-100 hover:border-slate-200 hover:bg-slate-50/60 transition-all group"
+              {/* Body compact 2 colonnes */}
+              <div className="flex-1 overflow-y-auto p-3.5 sm:p-4">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4">
+                  {/* Colonne Gauche : Fiche synthétique */}
+                  <div className="md:col-span-5 space-y-3">
+                    <div className="bg-slate-50/90 rounded-xl p-3 border border-slate-200/80 space-y-2">
+                      <h3 className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <User size={12} /> Profil {formatOfTerm(terminology.student)}
+                      </h3>
+                      <dl className="space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 pb-1.5">
+                          <dt className="text-slate-500">Naissance</dt>
+                          <dd className="font-bold text-slate-900 text-right">
+                            {reviewDob
+                              ? formatLocalDate(reviewDob, { day: '2-digit', month: '2-digit', year: 'numeric' })
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 pb-1.5">
+                          <dt className="text-slate-500">Sexe</dt>
+                          <dd className="font-bold text-slate-900">
+                            {reviewingStudent.gender === 'M'
+                              ? 'Masculin'
+                              : reviewingStudent.gender === 'F'
+                              ? 'Féminin'
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 pb-1.5">
+                          <dt className="text-slate-500">Lieu</dt>
+                          <dd className="font-bold text-slate-900 text-right truncate max-w-[60%]">
+                            {reviewPob || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-500">Établ. préc.</dt>
+                          <dd className="font-bold text-slate-900 text-right truncate max-w-[60%]">
+                            {reviewingStudent.previous_school || '—'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="bg-indigo-50/60 rounded-xl p-3 border border-indigo-100 space-y-2">
+                      <h3 className="text-[10px] font-black uppercase tracking-wider text-indigo-600/80 flex items-center gap-1.5">
+                        <Building2 size={12} /> Affectation
+                      </h3>
+                      <dl className="space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-600">{terminology.class}</dt>
+                          <dd className="font-black text-indigo-700 bg-indigo-100/90 px-2 py-0.5 rounded-md">
+                            {reviewingStudent.class?.name || 'Non spécifiée'}
+                          </dd>
+                        </div>
+                        {(hasMultipleCampuses || Boolean(reviewCampusId)) && (
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-indigo-100">
+                            <dt className="text-slate-600">Campus</dt>
+                            <dd className="font-bold text-slate-800 flex items-center gap-1">
+                              <MapPin size={11} className="text-indigo-500" />
+                              {getCampusName(reviewCampusId)}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    </div>
+
+                    <div className="bg-slate-50/90 rounded-xl p-3 border border-slate-200/80 space-y-2">
+                      <h3 className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <Phone size={12} /> Contacts & Responsables
+                      </h3>
+                      <dl className="space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 pb-1.5">
+                          <dt className="text-slate-500">Responsable</dt>
+                          <dd className="font-bold text-slate-900 text-right truncate max-w-[60%]">
+                            {reviewingStudent.parent_name || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 pb-1.5">
+                          <dt className="text-slate-500">Téléphone</dt>
+                          <dd className="font-bold text-slate-900">
+                            {reviewingStudent.parent_phone || reviewingStudent.phone || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-500">Email</dt>
+                          <dd className="font-bold text-slate-900 truncate max-w-[65%]">
+                            {reviewingStudent.parent_email || reviewingStudent.email || '—'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </div>
+
+                  {/* Colonne Droite : Checklist des pièces */}
+                  <div className="md:col-span-7 flex flex-col">
+                    <div className="bg-white rounded-xl p-3 border border-slate-200 flex-1 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <FileCheck2 size={14} className="text-indigo-600 shrink-0" />
+                          <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 truncate">
+                            Contrôle des Pièces
+                          </h3>
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
+                            {getSchoolTypeBadge(school?.school_type)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={toggleAllChecklist}
+                          className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-1 rounded-lg transition-colors inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          {checklistStats.allChecked ? (
+                            <>
+                              <Square size={12} /> Tout décocher
+                            </>
+                          ) : (
+                            <>
+                              <CheckSquare size={12} /> Tout cocher
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Barre de progression des pièces */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                          <span className="text-slate-600">
+                            {checklistStats.checked} / {checklistStats.total} vérifiées
+                            {checklistStats.mandatoryTotal > 0 && (
+                              <span className="text-slate-400">
+                                {' '}
+                                ({checklistStats.mandatoryChecked}/{checklistStats.mandatoryTotal} oblig.)
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`font-black ${
+                              checklistStats.pct === 100 ? 'text-emerald-600' : 'text-indigo-600'
+                            }`}
                           >
-                            <div className="flex items-start gap-3">
-                              <div className="mt-0.5">
-                                <input 
-                                  type="checkbox" 
-                                  checked={!!checklist[def.id]}
-                                  onChange={(e) => setChecklist(p => ({ ...p, [def.id]: e.target.checked }))}
-                                  className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600/20 cursor-pointer" 
-                                />
-                              </div>
-                              <div className="flex-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-sm font-bold text-slate-900">{def.name}</span>
+                            {checklistStats.pct}%
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-200 ${
+                              checklistStats.pct === 100 ? 'bg-emerald-500' : 'bg-indigo-600'
+                            }`}
+                            style={{ width: `${checklistStats.pct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Liste compacte scrollable */}
+                      <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-0.5 custom-scrollbar">
+                        {docDefs.map(def => {
+                          const rawDoc = reviewingStudent?.submitted_documents?.[def.id];
+                          const fileUrl = rawDoc?.file_url || rawDoc?.url || null;
+                          const isChecked = !!checklist[def.id];
+
+                          return (
+                            <label
+                              key={def.id}
+                              className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                                isChecked
+                                  ? 'bg-emerald-50/40 border-emerald-200/80'
+                                  : 'bg-white border-slate-200/80 hover:bg-slate-50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={e => {
+                                  setChecklist(p => ({ ...p, [def.id]: e.target.checked }));
+                                  setConfirmIncomplete(false);
+                                }}
+                                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500/20 cursor-pointer shrink-0"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-slate-900">{def.name}</span>
                                   {def.required ? (
-                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">Obligatoire</span>
+                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+                                      Obligatoire
+                                    </span>
                                   ) : (
-                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-500">Facultatif</span>
+                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-500">
+                                      Facultatif
+                                    </span>
                                   )}
-                                  {checklist[def.id] && (
-                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-0.5">
-                                      <Check size={10} /> Validé
+                                  {isChecked && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-100/80 text-emerald-700 inline-flex items-center gap-0.5">
+                                      <Check size={9} /> Validé
                                     </span>
                                   )}
                                 </div>
                                 {def.description && (
-                                  <p className="text-[11px] text-slate-500 mt-0.5">{def.description}</p>
+                                  <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                                    {def.description}
+                                  </p>
                                 )}
                                 {fileUrl && (
-                                  <a 
-                                    href={fileUrl} 
-                                    target="_blank" 
+                                  <a
+                                    href={fileUrl}
+                                    target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-800 mt-1.5 bg-indigo-50/80 px-2 py-0.5 rounded-md"
+                                    onClick={e => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 mt-1 bg-indigo-50 px-2 py-0.5 rounded-md"
                                   >
-                                    <FileText size={12} />
-                                    Consulter la pièce justificative
+                                    <FileText size={11} />
+                                    Voir la pièce
                                     <ExternalLink size={10} />
                                   </a>
                                 )}
                               </div>
-                            </div>
-                          </div>
-                        );
-                      })}
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* Footer Modal : Actions */}
-            <div className="p-5 sm:p-6 border-t border-slate-100 bg-slate-50 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <button
-                onClick={() => setRejectingStudent(reviewingStudent)}
-                disabled={actionLoading}
-                className="w-full sm:w-auto px-6 py-3 bg-white hover:bg-rose-50 text-rose-600 text-sm font-bold rounded-xl border border-rose-200 transition-all flex items-center justify-center gap-2"
-              >
-                <UserX size={18} />
-                Rejeter le dossier
-              </button>
-              
-              <div className="w-full sm:w-auto flex flex-col items-center sm:items-end gap-2">
-                <button
-                  onClick={() => handleValidate(reviewingStudent)}
-                  disabled={actionLoading}
-                  className="w-full sm:w-auto px-8 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-70 text-white text-sm font-bold rounded-xl shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-2"
-                >
-                  <UserCheck size={18} />
-                  {actionLoading ? 'Validation en cours...' : 'Valider & Activer le Dossier'}
-                </button>
-                {!Object.values(checklist).every(Boolean) && (
-                  <p className="text-[10px] font-bold text-amber-600 flex items-center gap-1">
-                    <AlertCircle size={12} /> Certaines pièces ne sont pas cochées.
-                  </p>
+              {/* Footer compact avec confirmation inline (sans window.confirm) */}
+              <div className="px-4 py-3 border-t border-slate-200/80 bg-slate-50 shrink-0 space-y-2.5">
+                {confirmIncomplete && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+                    <p className="text-xs font-semibold flex items-center gap-1.5">
+                      <AlertTriangle size={14} className="text-amber-600 shrink-0" />
+                      <span>
+                        {checklistStats.unchecked}{' '}
+                        {checklistStats.unchecked <= 1 ? 'pièce non cochée' : 'pièces non cochées'}.
+                        Valider et activer tout de même ?
+                      </span>
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmIncomplete(false)}
+                        disabled={actionLoading}
+                        className="px-2.5 py-1 text-xs font-bold bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-lg cursor-pointer"
+                      >
+                        Retour
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleValidate(reviewingStudent, true)}
+                        disabled={actionLoading}
+                        className="px-3 py-1 text-xs font-bold bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-lg cursor-pointer"
+                      >
+                        {actionLoading ? 'Validation...' : 'Confirmer quand même'}
+                      </button>
+                    </div>
+                  </div>
                 )}
+
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmIncomplete(false);
+                      setRejectionReason('');
+                      setRejectionCustomNote('');
+                      setRejectingStudent(reviewingStudent);
+                    }}
+                    disabled={actionLoading}
+                    className="px-4 py-2 bg-white hover:bg-rose-50 text-rose-600 text-xs font-bold rounded-xl border border-rose-200 transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <UserX size={15} />
+                    Rejeter le dossier
+                  </button>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    {!checklistStats.allChecked && !confirmIncomplete && (
+                      <span className="text-[11px] font-semibold text-amber-700 inline-flex items-center justify-center gap-1">
+                        <AlertCircle size={12} /> {checklistStats.unchecked}{' '}
+                        {checklistStats.unchecked <= 1 ? 'pièce restante' : 'pièces restantes'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleValidate(reviewingStudent)}
+                      disabled={actionLoading}
+                      className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-sm transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <UserCheck size={15} />
+                      {actionLoading ? 'Validation...' : 'Valider & Activer'}
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* Modal de Rejet avec Motif */}
-      {rejectingStudent && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setRejectingStudent(null)} />
-          <div className="relative bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl animate-in zoom-in-95 duration-200">
-            <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
-              <UserX size={32} />
+      {/* Modale de Rejet compacte avec note optionnelle / obligatoire si "Autre" */}
+      {rejectingStudent && (() => {
+        const rejectName = formatStudentName(
+          rejectingStudent.last_name,
+          rejectingStudent.first_name
+        ).fullName;
+        const isOther = rejectionReason === 'Autre (Préciser en note)';
+        const canSubmit = Boolean(rejectionReason) && (!isOther || rejectionCustomNote.trim().length > 0);
+
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+            <div
+              className="absolute inset-0 bg-slate-900/60 backdrop-blur-xs"
+              onClick={() => {
+                if (!actionLoading) setRejectingStudent(null);
+              }}
+            />
+            <div className="relative bg-white rounded-2xl p-5 max-w-md w-full shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150">
+              <div className="flex items-center gap-3 mb-3.5">
+                <div className="w-10 h-10 bg-rose-100 text-rose-600 rounded-xl flex items-center justify-center shrink-0">
+                  <UserX size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-slate-900 leading-tight">
+                    Rejeter le dossier
+                  </h3>
+                  <p className="text-xs text-slate-500 truncate mt-0.5">
+                    {rejectName} — consigné dans le journal d'audit.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleReject} className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Motif du rejet <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    required
+                    value={rejectionReason}
+                    onChange={e => setRejectionReason(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                  >
+                    <option value="">Sélectionner un motif...</option>
+                    <option value="Dossier incomplet (pièces manquantes)">
+                      Dossier incomplet (pièces manquantes)
+                    </option>
+                    <option value="Capacité d'accueil atteinte (Classe complète)">
+                      Capacité d'accueil atteinte ({terminology.class} complète)
+                    </option>
+                    <option value="Âge ou niveau non conforme">Âge ou niveau non conforme</option>
+                    <option value="Défaut de paiement des frais de dossier">
+                      Défaut de paiement des frais de dossier
+                    </option>
+                    <option value="Autre (Préciser en note)">Autre (préciser ci-dessous)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    {isOther ? (
+                      <>
+                        Précision du motif <span className="text-rose-500">*</span>
+                      </>
+                    ) : (
+                      'Note complémentaire (optionnelle)'
+                    )}
+                  </label>
+                  <textarea
+                    rows={2}
+                    required={isOther}
+                    value={rejectionCustomNote}
+                    onChange={e => setRejectionCustomNote(e.target.value)}
+                    placeholder={
+                      isOther
+                        ? 'Expliquez la raison du rejet...'
+                        : 'Détail utile pour le suivi administratif...'
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none resize-none"
+                  />
+                </div>
+
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setRejectingStudent(null)}
+                    disabled={actionLoading}
+                    className="flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={actionLoading || !canSubmit}
+                    className="flex-1 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl transition-colors shadow-sm cursor-pointer"
+                  >
+                    {actionLoading ? 'Rejet...' : 'Confirmer le rejet'}
+                  </button>
+                </div>
+              </form>
             </div>
-            
-            <h3 className="text-xl font-black text-center text-slate-900 mb-2">Rejeter le dossier</h3>
-            <p className="text-center text-slate-500 text-sm mb-6">
-              Veuillez indiquer le motif du rejet pour <strong>{rejectingStudent.first_name} {rejectingStudent.last_name}</strong>. Cette action sera consignée dans le journal d'audit.
-            </p>
-            
-            <form onSubmit={handleReject} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Motif du rejet <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  required
-                  value={rejectionReason}
-                  onChange={(e) => setRejectionReason(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
-                >
-                  <option value="">Sélectionner un motif...</option>
-                  <option value="Dossier incomplet (pièces manquantes)">Dossier incomplet (pièces manquantes)</option>
-                  <option value="Capacité d'accueil atteinte (Classe complète)">Capacité d'accueil atteinte (Classe complète)</option>
-                  <option value="Âge ou niveau non conforme">Âge ou niveau non conforme</option>
-                  <option value="Défaut de paiement des frais de dossier">Défaut de paiement des frais de dossier</option>
-                  <option value="Autre (Préciser en note)">Autre</option>
-                </select>
-              </div>
-              
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setRejectingStudent(null)}
-                  className="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm rounded-xl transition-colors"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading || !rejectionReason}
-                  className="flex-1 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-sm rounded-xl transition-colors shadow-md shadow-rose-200"
-                >
-                  {actionLoading ? 'Rejet...' : 'Confirmer le rejet'}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
-
+        );
+      })()}
     </div>
   );
 };
