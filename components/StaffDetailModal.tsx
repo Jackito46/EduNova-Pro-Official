@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabase';
 import { StaffMember, UserProfile, UserRole } from '../types';
-import { formatStudentName } from '../utils/formatters';
+import { formatStudentName, formatLocalDate } from '../utils/formatters';
+import { useSchool } from '../contexts/SchoolContext';
 
 interface StaffDetailModalProps {
   staff: StaffMember | null;
@@ -33,6 +34,7 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
   onUpdateSalary,
   onViewSalaryHistory,
 }) => {
+  const { terminology, school } = useSchool();
   const [assignments, setAssignments] = useState<any[]>([]);
   const [loadingAssignments, setLoadingAssignments] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'info' | 'assignments' | 'pay'>('info');
@@ -42,16 +44,20 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
     if (staff && staff.id) {
       fetchStaffAssignments(staff.id);
     }
-  }, [staff?.id]);
+  }, [staff?.id, user.school_id]);
 
   const fetchStaffAssignments = async (staffId: string) => {
     setLoadingAssignments(true);
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('staff_assignments')
         .select('*')
         .eq('staff_id', staffId)
         .order('day_of_week', { ascending: true });
+      if (user?.school_id) {
+        query = query.eq('school_id', user.school_id);
+      }
+      const { data, error } = await query;
 
       if (!error && data) {
         setAssignments(data);
@@ -98,12 +104,12 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
     }
 
     const { fullName: formattedFullName } = formatStudentName(staff.last_name, staff.first_name);
-    const dateFormatted = new Date().toLocaleDateString('fr-FR', {
+    const dateFormatted = formatLocalDate(new Date(), {
       day: 'numeric',
       month: 'long',
       year: 'numeric'
     });
-    const dobFormatted = staff.dob ? new Date(staff.dob).toLocaleDateString('fr-FR') : 'Non renseigné';
+    const dobFormatted = staff.dob ? formatLocalDate(staff.dob, undefined, 'Non renseigné') : 'Non renseigné';
     const refCode = `HR-${staff.id.substring(0, 8).toUpperCase()}`;
 
     let totalAssignmentsMonthly = 0;
@@ -464,173 +470,170 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
     <AnimatePresence>
       <div 
         onClick={onClose}
-        className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-6 md:p-8 overflow-y-auto bg-slate-950/75 backdrop-blur-md cursor-pointer"
+        className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 overflow-y-auto bg-slate-950/75 backdrop-blur-sm cursor-pointer"
       >
         <motion.div
           onClick={(e) => e.stopPropagation()}
-          initial={{ opacity: 0, scale: 0.96, y: 12 }}
+          initial={{ opacity: 0, scale: 0.97, y: 8 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.96, y: 12 }}
-          transition={{ duration: 0.2, ease: "easeOut" }}
-          className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl border border-slate-200/80 overflow-hidden flex flex-col max-h-[92vh] cursor-default"
+          exit={{ opacity: 0, scale: 0.97, y: 8 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
+          className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden flex flex-col max-h-[92dvh] cursor-default"
         >
-          {/* Header Banner - Executive Modern Dark Palette */}
-          <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 text-white p-6 sm:p-8 relative overflow-hidden shrink-0 border-b border-indigo-900/40">
-            {/* Soft Ambient Mesh Background */}
-            <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute -bottom-10 -left-10 w-72 h-72 bg-blue-500/15 rounded-full blur-2xl pointer-events-none" />
-            <div className="absolute top-1/2 left-1/3 w-40 h-40 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
+          {/* Header compact */}
+          <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 text-white px-4 py-3 sm:px-5 sm:py-3.5 relative overflow-hidden shrink-0 border-b border-indigo-900/40">
+            <div className="absolute -top-12 -right-12 w-56 h-56 bg-indigo-500/15 rounded-full blur-2xl pointer-events-none" />
 
-            {/* Close Modal Button */}
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onClose();
               }}
-              className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white transition-all backdrop-blur-md active:scale-90 z-30 cursor-pointer border border-white/10"
+              className="absolute top-3 right-3 p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-all active:scale-90 z-30 cursor-pointer border border-white/10"
               title="Fermer le dossier"
+              aria-label="Fermer"
             >
-              <X size={20} />
+              <X size={16} />
             </button>
 
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 relative z-10">
-              <div className="flex items-center gap-4 sm:gap-5">
-                {/* Modern Avatar with Status Ring */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-9 relative z-10">
+              <div className="flex items-center gap-3 min-w-0">
                 <div className="relative shrink-0">
-                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-blue-600 text-white font-black text-xl sm:text-2xl flex items-center justify-center shadow-xl shadow-indigo-900/50 ring-4 ring-white/10">
+                  <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-blue-600 text-white font-black text-base sm:text-lg flex items-center justify-center shadow-md ring-2 ring-white/15">
                     {staff.first_name?.charAt(0)}{staff.last_name?.charAt(0)}
                   </div>
-                  <span className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full ring-4 ring-slate-950 flex items-center justify-center ${
+                  <span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ring-2 ring-slate-950 flex items-center justify-center ${
                     staff.status === 'Actif' ? 'bg-emerald-500' :
                     staff.status === 'Congé' ? 'bg-amber-500' : 'bg-rose-500'
-                  }`} title={`Statut : ${staff.status}`}>
-                    {staff.status === 'Actif' && <CheckCircle2 size={12} className="text-white" />}
-                  </span>
+                  }`} title={`Statut : ${staff.status}`} />
                 </div>
 
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                    <span className="px-3 py-0.5 rounded-full text-[11px] font-extrabold tracking-wider uppercase bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 flex items-center gap-1.5">
-                      <Briefcase size={12} /> {staff.role}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                    <span className="px-2 py-0.2 rounded-md text-[10px] font-bold tracking-wider uppercase bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 inline-flex items-center gap-1">
+                      <Briefcase size={10} /> {staff.role}
                     </span>
-                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold tracking-wider uppercase border ${
-                      staff.contract_type === 'Permanent' 
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' 
+                    <span className={`px-2 py-0.2 rounded-md text-[10px] font-bold tracking-wider uppercase border ${
+                      staff.contract_type === 'Permanent'
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                         : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                     }`}>
                       {staff.contract_type}
                     </span>
+                    {school?.name && (
+                      <span className="text-[10px] font-semibold text-slate-300 hidden md:inline truncate max-w-[180px]">
+                        • {school.name}
+                      </span>
+                    )}
                   </div>
 
-                  <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight leading-tight flex items-center gap-2">
-                    {fullName}
-                    <BadgeCheck size={20} className="text-indigo-400 shrink-0" />
+                  <h2 className="text-base sm:text-lg font-black text-white tracking-tight leading-tight flex items-center gap-1.5 truncate">
+                    <span className="truncate">{fullName}</span>
+                    <BadgeCheck size={16} className="text-indigo-400 shrink-0" />
                   </h2>
 
-                  <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-300 font-medium mt-1 flex-wrap">
+                  <div className="flex items-center gap-3 text-[11px] text-slate-300 font-medium mt-0.5 flex-wrap">
                     {staff.phone && (
                       <a href={`tel:${staff.phone}`} className="hover:text-indigo-300 transition-colors flex items-center gap-1 font-mono">
-                        <Phone size={13} className="text-emerald-400" /> {staff.phone}
+                        <Phone size={11} className="text-emerald-400" /> {staff.phone}
                       </a>
                     )}
                     {staff.email && (
-                      <a href={`mailto:${staff.email}`} className="hover:text-indigo-300 transition-colors flex items-center gap-1">
-                        <Mail size={13} className="text-indigo-400" /> {staff.email}
+                      <a href={`mailto:${staff.email}`} className="hover:text-indigo-300 transition-colors flex items-center gap-1 truncate max-w-[240px]">
+                        <Mail size={11} className="text-indigo-400" /> <span className="truncate">{staff.email}</span>
                       </a>
                     )}
                   </div>
                 </div>
               </div>
 
-              {/* Action Buttons in Header */}
-              <div className="flex items-center gap-2.5 flex-wrap w-full sm:w-auto">
+              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                 {isAdmin && onAssign && (
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onClose(); onAssign(staff.id); }}
-                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all border border-white/15 flex items-center justify-center gap-2 backdrop-blur-md cursor-pointer active:scale-95"
+                    className="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all border border-white/15 flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <BookOpen size={15} /> Affectations
+                    <BookOpen size={13} /> Affectations
                   </button>
                 )}
                 {isAdmin && onEdit && (
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onClose(); onEdit(staff.id); }}
-                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 cursor-pointer active:scale-95 border border-indigo-400/30"
+                    className="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer border border-indigo-400/30"
                   >
-                    <Edit2 size={15} /> Éditer Dossier
+                    <Edit2 size={13} /> Éditer
                   </button>
                 )}
               </div>
             </div>
 
-            {/* International HR Navigation Tabs */}
-            <div className="flex items-center gap-2 mt-6 pt-4 border-t border-white/10 text-xs font-bold overflow-x-auto no-scrollbar">
+            {/* Onglets compacts */}
+            <div className="flex items-center gap-1.5 mt-3 pt-2.5 border-t border-white/10 text-xs font-bold overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setActiveTab('info')}
-                className={`px-4 py-2.5 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === 'info'
-                    ? 'bg-white text-slate-900 shadow-lg shadow-black/20 font-black'
+                    ? 'bg-white text-slate-900 shadow-sm font-black'
                     : 'text-slate-300 hover:text-white hover:bg-white/10'
                 }`}
               >
-                <User size={15} /> Dossier Personnel
+                <User size={13} /> Dossier Personnel
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('pay')}
-                className={`px-4 py-2.5 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === 'pay'
-                    ? 'bg-white text-slate-900 shadow-lg shadow-black/20 font-black'
+                    ? 'bg-white text-slate-900 shadow-sm font-black'
                     : 'text-slate-300 hover:text-white hover:bg-white/10'
                 }`}
               >
-                <DollarSign size={15} /> Contrat & Rémunération
+                <DollarSign size={13} /> Contrat & Rémunération
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('assignments')}
-                className={`px-4 py-2.5 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === 'assignments'
-                    ? 'bg-white text-slate-900 shadow-lg shadow-black/20 font-black'
+                    ? 'bg-white text-slate-900 shadow-sm font-black'
                     : 'text-slate-300 hover:text-white hover:bg-white/10'
                 }`}
               >
-                <BookOpen size={15} /> Affectations & Charge ({assignments.length})
+                <BookOpen size={13} /> Affectations ({assignments.length})
               </button>
             </div>
           </div>
 
-          {/* Modal Body */}
-          <div className="p-6 sm:p-8 overflow-y-auto flex-1 space-y-6 custom-scrollbar bg-slate-50/70">
+          {/* Body compact */}
+          <div className="p-3.5 sm:p-4 overflow-y-auto flex-1 space-y-3 custom-scrollbar bg-slate-50/70">
             {activeTab === 'info' && (
-              <div className="space-y-6">
-                {/* Section 1: Identité & Coordonnées */}
-                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-5">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                      <User className="text-indigo-600" size={17} /> Identité & Coordonnées Personnelles
+              <div className="space-y-3">
+                <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <h3 className="text-[11px] font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <User className="text-indigo-600" size={14} /> Identité & Coordonnées Personnelles
                     </h3>
-                    <span className="text-[11px] font-extrabold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg">
-                      Fiche Répertoire HR
+                    <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
+                      Fiche RH
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
-                      <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Nom & Prénom</p>
-                      <p className="font-extrabold text-slate-900 text-sm">{fullName}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 text-xs">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
+                      <p className="text-slate-400 font-semibold text-[10px] uppercase tracking-wider">Nom & Prénom</p>
+                      <p className="font-extrabold text-slate-900 text-xs">{fullName}</p>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
-                      <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Fonction / Rôle</p>
-                      <p className="font-bold text-indigo-700 text-sm">{staff.role}</p>
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
+                      <p className="text-slate-400 font-semibold text-[10px] uppercase tracking-wider">Fonction / Rôle</p>
+                      <p className="font-bold text-indigo-700 text-xs">{staff.role}</p>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1 relative group">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5 relative group">
                       <div className="flex items-center justify-between">
                         <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Téléphone</p>
                         {staff.phone && (
@@ -654,7 +657,7 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                       </p>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
                       <div className="flex items-center justify-between">
                         <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Adresse Email</p>
                         {staff.email && (
@@ -678,20 +681,20 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                       </p>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
                       <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Genre / Sexe</p>
                       <p className="font-bold text-slate-800">{staff.gender || 'Non renseigné'}</p>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
-                      <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Date de Naissance</p>
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
+                      <p className="text-slate-400 font-semibold text-[10px] uppercase tracking-wider">Date de Naissance</p>
                       <p className="font-bold text-slate-800 flex items-center gap-1.5">
-                        <Calendar size={13} className="text-slate-400 shrink-0" />
-                        {staff.dob ? new Date(staff.dob).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Non renseignée'}
+                        <Calendar size={12} className="text-slate-400 shrink-0" />
+                        {staff.dob ? formatLocalDate(staff.dob, { day: 'numeric', month: 'long', year: 'numeric' }, 'Non renseignée') : 'Non renseignée'}
                       </p>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
                       <div className="flex items-center justify-between">
                         <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">NIF / CIN / NINU</p>
                         {staff.nif_cin && (
@@ -711,7 +714,7 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                       </p>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1 sm:col-span-2">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5 sm:col-span-2">
                       <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Adresse Résidentielle</p>
                       <p className="font-semibold text-slate-800 flex items-center gap-1.5">
                         <MapPin size={13} className="text-slate-400 shrink-0" />
@@ -722,26 +725,26 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                 </div>
 
                 {/* Section 2: Coordonnées Bancaires & Paiement */}
-                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-5">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                      <CreditCard className="text-emerald-600" size={17} /> Coordonnées Bancaires & Virement
+                <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <h3 className="text-[11px] font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <CreditCard className="text-emerald-600" size={14} /> Coordonnées Bancaires & Virement
                     </h3>
-                    <span className="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
                       Paiement Direct
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
-                      <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Établissement Bancaire</p>
-                      <p className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
-                        <Building2 size={16} className="text-indigo-600 shrink-0" />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
+                      <p className="text-slate-400 font-semibold text-[10px] uppercase tracking-wider">Établissement Bancaire</p>
+                      <p className="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
+                        <Building2 size={14} className="text-indigo-600 shrink-0" />
                         {staff.bank_name || 'Aucune banque enregistrée'}
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-1">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-0.5">
                       <div className="flex items-center justify-between">
                         <p className="text-slate-400 font-semibold text-[11px] uppercase tracking-wider">Numéro de Compte</p>
                         {staff.bank_account && (
@@ -763,18 +766,18 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                 </div>
 
                 {/* Section 3: Information Ancienneté & Système */}
-                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
+                <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold shrink-0">
                       <Shield size={18} />
                     </div>
                     <div>
                       <p className="font-extrabold text-slate-900">Enregistrement Système & Sécurité</p>
-                      <p className="text-slate-500 text-[11px]">Dossier créé le {staff.created_at ? new Date(staff.created_at).toLocaleDateString('fr-FR') : 'Date non disponible'}</p>
+                      <p className="text-slate-500 text-[11px]">Dossier créé le {staff.created_at ? formatLocalDate(staff.created_at, undefined, 'Date non disponible') : 'Date non disponible'}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-slate-400 bg-slate-100 px-3 py-1.5 rounded-xl font-medium text-[11px]">
+                    <span className="font-mono text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg font-medium text-[11px]">
                       ID: {staff.id}
                     </span>
                   </div>
@@ -782,11 +785,11 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
 
                 {/* Termination Details if Fired */}
                 {staff.status === 'Licencié' && staff.termination_details && (
-                  <div className="bg-rose-50 p-6 rounded-3xl border border-rose-200 text-rose-900 space-y-3">
+                  <div className="bg-rose-50 p-4 rounded-2xl border border-rose-200 text-rose-900 space-y-2.5">
                     <h3 className="text-xs font-black uppercase tracking-wider flex items-center gap-2 text-rose-700">
-                      <ShieldAlert size={17} /> Historique de Licenciement / Départ
+                      <ShieldAlert size={15} /> Historique de Licenciement / Départ
                     </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                       <div>
                         <p className="text-rose-600 font-semibold">Motif du départ</p>
                         <p className="font-bold text-rose-950 mt-0.5">{staff.termination_details.reason}</p>
@@ -800,7 +803,7 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                       <div>
                         <p className="text-rose-600 font-semibold">Date de révocation</p>
                         <p className="font-bold text-rose-950 mt-0.5">
-                          {staff.termination_details.date ? new Date(staff.termination_details.date).toLocaleDateString('fr-FR') : '-'}
+                          {staff.termination_details.date ? formatLocalDate(staff.termination_details.date, undefined, '-') : '-'}
                         </p>
                       </div>
                     </div>
@@ -1038,11 +1041,11 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                             </div>
                             <div className="space-y-1">
                               <p className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
-                                {a.subject_name || 'Matière d\'enseignement'}
+                                {a.subject_name || `${terminology?.subject || 'Matière'} assignée`}
                               </p>
                               <div className="flex items-center gap-2 text-xs flex-wrap">
                                 <span className="px-2.5 py-0.5 rounded-md bg-slate-100 font-bold text-indigo-700 border border-slate-200/60">
-                                  Classe : {a.class_name || 'Non spécifiée'}
+                                  {terminology?.class || 'Classe'} : {a.class_name || 'Non spécifiée'}
                                 </span>
                                 <span className="text-slate-500 font-medium flex items-center gap-1">
                                   <Clock size={12} className="text-slate-400" />
@@ -1071,12 +1074,12 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
             )}
           </div>
 
-          {/* Footer Bar */}
-          <div className="p-4 sm:p-5 bg-white border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-3 text-xs text-slate-500">
+          {/* Footer compact */}
+          <div className="px-4 py-2.5 bg-white border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 text-xs text-slate-500">
               <span className="font-medium flex items-center gap-1.5">
-                ID Dossier: 
-                <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                ID Dossier:
+                <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md text-[11px]">
                   {staff.id.substring(0, 12)}...
                 </span>
                 <button
@@ -1090,14 +1093,14 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
               <button
                 type="button"
                 onClick={handlePrintStaffSheet}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
                 title="Imprimer la fiche dossier"
               >
-                <Printer size={15} /> Imprimer Fiche
+                <Printer size={14} /> Imprimer
               </button>
               <button
                 type="button"
@@ -1105,9 +1108,9 @@ export const StaffDetailModal: React.FC<StaffDetailModalProps> = ({
                   e.stopPropagation();
                   onClose();
                 }}
-                className="px-6 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer"
+                className="px-4 py-1.5 bg-slate-950 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer"
               >
-                Fermer le Dossier
+                Fermer
               </button>
             </div>
           </div>

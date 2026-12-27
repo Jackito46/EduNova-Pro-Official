@@ -18,6 +18,7 @@ import {
   Calendar,
   Eye,
   AlertCircle,
+  XCircle,
   RefreshCcw,
   ShieldCheck,
   Receipt,
@@ -49,24 +50,338 @@ import { AcademicSessionPill } from './AcademicSessionPill';
 import { ClassSelectorPill } from './ClassSelectorPill';
 import { SelectPill, SelectOption } from './SelectPill';
 import { DatePickerPill } from './DatePickerPill';
+import { getAcademicYearScope } from '../utils/academicYearScope';
+import { resolveEffectiveCampusId, shouldIncludeUntaggedCampusRows } from '../utils/campusScope';
+import { parseCancellationInfo } from '../services/cancellationWorkflowService';
+import { isWalletDeposit } from '../src/utils/payment';
+
+const EXCLUDED_ENROLLMENT_STATUSES = new Set([
+  'ANNULE',
+  'ANNULÉ',
+  'CANCELLED',
+  'REJECTED',
+  'REJETE',
+  'REJETÉ'
+]);
+
+type ReceiptStatusCode = 'VALIDATED' | 'WALLET_CREDIT' | 'PENDING' | 'CANCEL_PENDING' | 'CANCELLED' | 'REJECTED';
+
+interface ReceiptStatusMeta {
+  code: ReceiptStatusCode;
+  label: string;
+  shortLabel: string;
+  isCountedInTotal: boolean;
+  isWalletCredit?: boolean;
+  badgeClass: string;
+  tooltip: string;
+}
+
+const getReceiptStatusMeta = (p: any): ReceiptStatusMeta => {
+  const rawStatus = String(p?.status || '').trim().toUpperCase();
+  const rawMethod = String(p?.original_payment_method || p?.payment_method || '').trim().toUpperCase();
+  const rawMoncash = String(p?.moncash_status || '').trim().toUpperCase();
+  const cancelInfo = parseCancellationInfo(p);
+
+  if (
+    cancelInfo.isCancelled ||
+    rawStatus === 'ANNULE' ||
+    rawStatus === 'ANNULÉ' ||
+    rawStatus === 'CANCELLED'
+  ) {
+    return {
+      code: 'CANCELLED',
+      label: 'Annulé',
+      shortLabel: 'Annulé',
+      isCountedInTotal: false,
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      tooltip: 'Reçu annulé — exclu des recettes effectives'
+    };
+  }
+
+  if (
+    rawMethod.includes('REJETÉ') ||
+    rawMethod.includes('REJETE') ||
+    rawStatus === 'REJETE' ||
+    rawStatus === 'REJETÉ' ||
+    rawStatus === 'REJECTED' ||
+    rawStatus === 'FAILED' ||
+    rawMoncash === 'FAILED'
+  ) {
+    return {
+      code: 'REJECTED',
+      label: 'Rejeté',
+      shortLabel: 'Rejeté',
+      isCountedInTotal: false,
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      tooltip: 'Paiement rejeté — exclu des recettes effectives'
+    };
+  }
+
+  if (cancelInfo.isPending) {
+    return {
+      code: 'CANCEL_PENDING',
+      label: 'Annul. à valider',
+      shortLabel: 'Annul. dem.',
+      isCountedInTotal: false,
+      badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
+      tooltip: "Demande d'annulation en attente — exclu des recettes validées"
+    };
+  }
+
+  if (
+    rawMethod.includes('EN ATTENTE') ||
+    rawStatus === 'EN_ATTENTE' ||
+    rawStatus === 'PENDING' ||
+    rawMoncash === 'PENDING'
+  ) {
+    return {
+      code: 'PENDING',
+      label: 'En attente',
+      shortLabel: 'Attente',
+      isCountedInTotal: false,
+      badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+      tooltip: 'Paiement en attente de validation — exclu des recettes validées'
+    };
+  }
+
+  if (isWalletDeposit(p)) {
+    return {
+      code: 'WALLET_CREDIT',
+      label: 'Avoir Portefeuille',
+      shortLabel: 'Avoir',
+      isCountedInTotal: false,
+      isWalletCredit: true,
+      badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+      tooltip: 'Crédit / Avoir portefeuille — reçu interne non inclus dans les Recettes Effectives afin d’éviter tout double comptage lors de sa consommation'
+    };
+  }
+
+  return {
+    code: 'VALIDATED',
+    label: 'Validé',
+    shortLabel: 'Validé',
+    isCountedInTotal: true,
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    tooltip: 'Paiement validé et comptabilisé dans les Recettes Effectives'
+  };
+};
+
+type SessionDateAuditCode = 'BEFORE_CREATION' | 'PRE_SESSION' | 'POST_SESSION' | 'IN_SESSION' | 'NO_SESSION';
+
+interface SessionDateAuditMeta {
+  code: SessionDateAuditCode;
+  label: string;
+  badgeClass: string;
+  tooltip: string;
+}
+
+const toLocalDayStart = (val: any): Date | null => {
+  if (!val) return null;
+  const s = String(val).trim();
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    return new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+  }
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
+const formatLocalDateFR = (val: any): string => {
+  const d = toLocalDayStart(val);
+  return d ? d.toLocaleDateString('fr-FR') : '';
+};
+
+const getSessionDateAudit = (paymentCreatedAt: any, targetYearObj: any): SessionDateAuditMeta => {
+  if (!targetYearObj) {
+    return { code: 'NO_SESSION', label: '', badgeClass: '', tooltip: '' };
+  }
+  const pDay = toLocalDayStart(paymentCreatedAt);
+  if (!pDay) {
+    return { code: 'NO_SESSION', label: '', badgeClass: '', tooltip: '' };
+  }
+  const createdDay = toLocalDayStart(targetYearObj.created_at);
+  const startDay = toLocalDayStart(targetYearObj.start_date);
+  const endDay = toLocalDayStart(targetYearObj.end_date);
+
+  if (createdDay && pDay.getTime() < createdDay.getTime()) {
+    return {
+      code: 'BEFORE_CREATION',
+      label: 'Antérieur création',
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      tooltip: `Date du reçu antérieure à la création de la session ${targetYearObj.label || ''} (${formatLocalDateFR(targetYearObj.created_at)}) — vérifiez l'affectation de session`
+    };
+  }
+  if (startDay && pDay.getTime() < startDay.getTime()) {
+    return {
+      code: 'PRE_SESSION',
+      label: 'Pré-rentrée',
+      badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+      tooltip: `Paiement anticipé reçu après la création (${createdDay ? formatLocalDateFR(targetYearObj.created_at) : '—'}) et avant le début des cours (${formatLocalDateFR(targetYearObj.start_date)})`
+    };
+  }
+  if (endDay && pDay.getTime() > endDay.getTime()) {
+    return {
+      code: 'POST_SESSION',
+      label: 'Après clôture',
+      badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+      tooltip: `Paiement enregistré après la fin officielle de la session ${targetYearObj.label || ''} (${formatLocalDateFR(targetYearObj.end_date)})`
+    };
+  }
+  return {
+    code: 'IN_SESSION',
+    label: '',
+    badgeClass: '',
+    tooltip: `Date conforme à la session ${targetYearObj.label || ''}`
+  };
+};
+
+interface ReceiptTotals {
+  foreignUSD: number;
+  localHTG: number;
+  totalEquivHTG: number;
+  grossEquivHTG: number;
+  excludedEquivHTG: number;
+  walletCreditEquivHTG: number;
+  validCount: number;
+  excludedCount: number;
+  walletCreditCount: number;
+  pendingCount: number;
+  cancelPendingCount: number;
+  cancelledCount: number;
+  rejectedCount: number;
+  nonRevenueCount: number;
+  nonRevenueEquivHTG: number;
+  beforeCreationCount: number;
+  preSessionCount: number;
+  otherSessionCount: number;
+}
+
+const computeReceiptTotals = (list: any[]): ReceiptTotals => {
+  let foreignUSD = 0;
+  let localHTG = 0;
+  let totalEquivHTG = 0;
+  let grossEquivHTG = 0;
+  let excludedEquivHTG = 0;
+  let walletCreditEquivHTG = 0;
+  let validCount = 0;
+  let excludedCount = 0;
+  let walletCreditCount = 0;
+  let pendingCount = 0;
+  let cancelPendingCount = 0;
+  let cancelledCount = 0;
+  let rejectedCount = 0;
+  let beforeCreationCount = 0;
+  let preSessionCount = 0;
+  let otherSessionCount = 0;
+
+  list.forEach((p) => {
+    const statusMeta: ReceiptStatusMeta = p.receipt_status || getReceiptStatusMeta(p);
+    const equivHTG = Number(p.equiv_amount_htg ?? p.amount_htg_equivalent ?? p.amount ?? 0);
+    grossEquivHTG += equivHTG;
+
+    if (p.session_date_audit?.code === 'BEFORE_CREATION') beforeCreationCount += 1;
+    if (p.session_date_audit?.code === 'PRE_SESSION') preSessionCount += 1;
+    if (p.is_other_session) otherSessionCount += 1;
+
+    if (!statusMeta.isCountedInTotal) {
+      if (statusMeta.code === 'WALLET_CREDIT') {
+        walletCreditCount += 1;
+        walletCreditEquivHTG += equivHTG;
+      } else {
+        excludedCount += 1;
+        excludedEquivHTG += equivHTG;
+        if (statusMeta.code === 'CANCELLED') cancelledCount += 1;
+        else if (statusMeta.code === 'REJECTED') rejectedCount += 1;
+        else if (statusMeta.code === 'CANCEL_PENDING') cancelPendingCount += 1;
+        else pendingCount += 1;
+      }
+      return;
+    }
+
+    validCount += 1;
+    totalEquivHTG += equivHTG;
+    if (p.currency === 'USD' || p.is_foreign_currency) {
+      foreignUSD += Number(p.paid_amount ?? p.amount ?? 0);
+    } else {
+      localHTG += Number(p.paid_amount ?? p.amount ?? 0);
+    }
+  });
+
+  return {
+    foreignUSD,
+    localHTG,
+    totalEquivHTG,
+    grossEquivHTG,
+    excludedEquivHTG,
+    walletCreditEquivHTG,
+    validCount,
+    excludedCount,
+    walletCreditCount,
+    pendingCount,
+    cancelPendingCount,
+    cancelledCount,
+    rejectedCount,
+    nonRevenueCount: excludedCount + walletCreditCount,
+    nonRevenueEquivHTG: excludedEquivHTG + walletCreditEquivHTG,
+    beforeCreationCount,
+    preSessionCount,
+    otherSessionCount
+  };
+};
+
+const formatExcludedBreakdown = (t: ReceiptTotals): string => {
+  const parts: string[] = [];
+  if (t.cancelledCount > 0) parts.push(`${t.cancelledCount} annulé${t.cancelledCount > 1 ? 's' : ''}`);
+  if (t.rejectedCount > 0) parts.push(`${t.rejectedCount} rejeté${t.rejectedCount > 1 ? 's' : ''}`);
+  if (t.cancelPendingCount > 0) parts.push(`${t.cancelPendingCount} annul. dem.`);
+  if (t.pendingCount > 0) parts.push(`${t.pendingCount} en attente`);
+  if (t.walletCreditCount > 0) parts.push(`${t.walletCreditCount} avoir${t.walletCreditCount > 1 ? 's' : ''} (${t.walletCreditEquivHTG.toLocaleString('fr-FR')} HTG)`);
+  return parts.join(' • ');
+};
+
+const renderReceiptStatusIcon = (code: ReceiptStatusCode) => {
+  if (code === 'CANCELLED' || code === 'REJECTED') {
+    return <XCircle size={13} className="text-rose-500 shrink-0" />;
+  }
+  if (code === 'CANCEL_PENDING') {
+    return <AlertCircle size={13} className="text-orange-500 shrink-0" />;
+  }
+  if (code === 'PENDING') {
+    return <Clock size={13} className="text-amber-500 shrink-0" />;
+  }
+  if (code === 'WALLET_CREDIT') {
+    return <Wallet size={13} className="text-indigo-500 shrink-0" />;
+  }
+  return <CheckCircle2 size={13} className="text-emerald-500 shrink-0" />;
+};
 
 const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { school, terminology, currentCampusId, campuses } = useSchool();
+  const { school, terminology, currentCampusId, campuses, activeAcademicYear, selectedAcademicYearId } = useSchool();
   const effectiveSchoolId = user?.school_id || school?.id;
+  const effectiveCampusId = useMemo(
+    () => resolveEffectiveCampusId(user, currentCampusId, campuses),
+    [user, currentCampusId, campuses]
+  );
+  const includeUntaggedCampus = useMemo(
+    () => shouldIncludeUntaggedCampusRows(effectiveCampusId, campuses),
+    [effectiveCampusId, campuses]
+  );
   const [schoolDetails, setSchoolDetails] = useState<any>(null);
   const [cashierName, setCashierName] = useState<string>('');
 
   const activeCampusName = useMemo(() => {
-    if (!campuses || campuses.length === 0) return "Siège Principal";
+    if (!campuses || campuses.length === 0) return 'Siège Principal';
     if (campuses.length === 1) return campuses[0].name;
-    if (!currentCampusId || currentCampusId === 'GLOBAL') return "Tous les campus (Vue globale)";
-    const found = campuses.find(c => c.id === currentCampusId);
-    return found ? `Annexe : ${found.name}` : "Tous les campus (Vue globale)";
-  }, [currentCampusId, campuses]);
+    if (!effectiveCampusId) return 'Tous les campus';
+    const found = campuses.find(c => c.id === effectiveCampusId);
+    return found ? found.name : 'Tous les campus';
+  }, [effectiveCampusId, campuses]);
 
   const [academicYears, setAcademicYears] = useState<any[]>([]);
   const [classes, setClasses] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
+  const [enrollments, setEnrollments] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -145,25 +460,31 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       receipt_number: printPreview.ref || printPreview.receipt_number || (printPreview.id ? `RCP-${printPreview.id.substring(0, 8).toUpperCase()}` : undefined),
       created_at: printPreview.created_at || printPreview.date,
       date: printPreview.date,
-      studentName: printPreview.studentName || printPreview.student_name || 'Élève',
+      studentName: printPreview.studentName || printPreview.student_name || terminology.student,
       studentCode: printPreview.matricule || printPreview.student_code,
       studentClass: printPreview.classe || printPreview.class_name,
       parentName: printPreview.parent_name,
       parentPhone: printPreview.parent_phone,
       amount: paidAmt,
       currency: printPreview.currency || 'HTG',
-      feeType: printPreview.nature || printPreview.fee_type || 'Frais Scolaires',
-      feeTypeLabel: printPreview.nature || printPreview.fee_type || 'Frais Scolaires',
-      paymentMethod: printPreview.payment_method || 'Cash',
+      feeType: printPreview.nature || printPreview.fee_type || terminology.tuition,
+      feeTypeLabel: printPreview.nature || printPreview.fee_type || terminology.tuition,
+      paymentMethod: String(printPreview.original_payment_method || printPreview.payment_method || 'Cash').replace(' (EN ATTENTE)', '').replace(' (REJETÉ)', ''),
       cashierName: printPreview.cashier_name || cashierName || 'Comptabilité',
-      campusName: printPreview.campus_name || (activeCampusName && activeCampusName !== 'Tous les campus (Vue globale)' ? activeCampusName : undefined),
+      campusName: printPreview.campus_name || (activeCampusName && activeCampusName !== 'Tous les campus' ? activeCampusName : undefined),
       notes: printPreview.description,
-      status: printPreview.status,
+      status: (() => {
+        const meta: ReceiptStatusMeta = printPreview.receipt_status || getReceiptStatusMeta(printPreview);
+        if (meta.code === 'CANCELLED') return 'ANNULE';
+        if (meta.code === 'REJECTED') return 'REJETE';
+        if (meta.code === 'PENDING') return 'EN_ATTENTE';
+        return printPreview.status;
+      })(),
       exchangeRateApplied: printPreview.exchange_rate_applied || schoolDetails?.exchange_rate,
       convertedAmountHTG: equivHTG,
       originalAmountUSD: (printPreview.planned_usd_bareme && printPreview.planned_usd_bareme >= 1) ? printPreview.planned_usd_bareme : (printPreview.currency === 'USD' ? paidAmt : undefined)
     };
-  }, [printPreview, cashierName, schoolDetails, activeCampusName]);
+  }, [printPreview, cashierName, schoolDetails, activeCampusName, terminology.student, terminology.tuition]);
 
   useEffect(() => {
     const fetchContext = async () => {
@@ -198,10 +519,30 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         const { data: yearsData } = await supabase.from('academic_years').select('*').eq('school_id', effectiveSchoolId).order('label', { ascending: false });
         if (yearsData) {
           setAcademicYears(yearsData);
-          const active = yearsData.find(y => y.status === 'ACTIVE') || yearsData[0];
+          const preferredId = selectedAcademicYearId || activeAcademicYear?.id;
+          const preferred = preferredId ? yearsData.find(y => y.id === preferredId) : null;
+          const active = preferred || yearsData.find(y => y.status === 'ACTIVE') || yearsData[0];
           if (active) {
-            setSelectedYear(active.id);
-            setGenYear(active.id);
+            setSelectedYear(prev => (prev && yearsData.some(y => y.id === prev) ? prev : active.id));
+            setGenYear(prev => (prev && yearsData.some(y => y.id === prev) ? prev : active.id));
+          }
+        }
+
+        const isCampusFiltered = Boolean(campuses && campuses.length > 1 && effectiveCampusId);
+
+        let classesQuery = supabase.from('classes').select('*').eq('school_id', effectiveSchoolId).order('name');
+        let studentsQuery = supabase
+          .from('students')
+          .select('id, first_name, last_name, class_id, reference_number, phone, parent_phone, campus_id')
+          .eq('school_id', effectiveSchoolId);
+
+        if (isCampusFiltered) {
+          if (includeUntaggedCampus) {
+            classesQuery = classesQuery.or(`campus_id.eq.${effectiveCampusId},campus_id.is.null`);
+            studentsQuery = studentsQuery.or(`campus_id.eq.${effectiveCampusId},campus_id.is.null`);
+          } else {
+            classesQuery = classesQuery.eq('campus_id', effectiveCampusId);
+            studentsQuery = studentsQuery.eq('campus_id', effectiveCampusId);
           }
         }
 
@@ -209,14 +550,19 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         const [
           { data: classesData },
           { data: studentsData, error: stErr },
+          { data: enrollmentsData, error: enrErr },
           { data: paymentsData, error: payErr },
           { data: suppliesData, error: supErr }
         ] = await Promise.all([
-          supabase.from('classes').select('*').eq('school_id', effectiveSchoolId).order('name'),
-          supabase.from('students').select('id, first_name, last_name, class_id, reference_number, phone, parent_phone, campus_id').eq('school_id', effectiveSchoolId),
+          classesQuery,
+          studentsQuery,
+          supabase
+            .from('enrollments')
+            .select('student_id, class_id, academic_year_id, status')
+            .eq('school_id', effectiveSchoolId),
           supabase.from('payments').select(`
             *,
-            campaign:ad_hoc_campaigns(id, name, amount, currency),
+            campaign:ad_hoc_campaigns(id, name, amount, currency, academic_year_id),
             student:students(id, first_name, last_name, reference_number, class_id, campus_id, class:classes(id, name))
           `).eq('school_id', effectiveSchoolId).order('created_at', { ascending: false }),
           supabase.from('school_supplies').select(`
@@ -227,14 +573,18 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         if (classesData) {
           setClasses(classesData);
-          if (classesData.length > 0) setGenClass(classesData[0].id);
+          setGenClass(prev => (prev && classesData.some(c => c.id === prev) ? prev : (classesData[0]?.id || '')));
+          setSelectedClass(prev => (prev === 'all' || classesData.some(c => c.id === prev) ? prev : 'all'));
         }
 
-        if (stErr) console.warn("Avertissement chargement élèves:", stErr);
+        if (stErr) console.warn(`Avertissement chargement ${terminology.students.toLowerCase()}:`, stErr);
         if (studentsData) setStudents(studentsData);
 
-        if (payErr) console.warn("Avertissement chargement paiements:", payErr);
-        if (supErr) console.warn("Avertissement chargement fournitures:", supErr);
+        if (enrErr) console.warn('Avertissement chargement inscriptions:', enrErr);
+        if (enrollmentsData) setEnrollments(enrollmentsData);
+
+        if (payErr) console.warn('Avertissement chargement paiements:', payErr);
+        if (supErr) console.warn('Avertissement chargement fournitures:', supErr);
 
         const groupedHistorySupplies = new Map<string, any>();
         (suppliesData || []).forEach((s: any) => {
@@ -249,7 +599,7 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               existing.items_list.push(s.description);
             }
           } else {
-            groupedHistorySupplies.set(txId, { 
+            groupedHistorySupplies.set(txId, {
               ...s,
               items_list: [s.description || 'Article de fourniture']
             });
@@ -271,68 +621,118 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
             currency: s.currency || 'HTG',
             is_foreign_currency: isUSD,
             exchange_rate_applied: s.exchange_rate_applied || 1,
-            payment_method: s.payment_method?.replace(' (EN ATTENTE)', '')?.replace(' (REJETÉ)', '') || 'Cash',
-            nature: 'Fournitures Scolaires',
-            description: s.items_list ? s.items_list.join(', ') : (s.description || 'Fournitures Scolaires'),
+            original_payment_method: s.payment_method || 'Cash',
+            payment_method: s.payment_method || 'Cash',
+            nature: 'Fournitures',
+            description: s.items_list ? s.items_list.join(', ') : (s.description || 'Fournitures'),
             receipt_number: s.receipt_number || (s.transaction_id ? (s.transaction_id.startsWith('POS-') ? s.transaction_id : `FOU-${s.transaction_id.substring(0, 8).toUpperCase()}`) : `FOU-${s.id.substring(0, 8).toUpperCase()}`),
           };
         });
 
         const allPayments = [...(paymentsData || []), ...suppliesPayments];
-        setPayments(allPayments);
+        const scopedPayments = isCampusFiltered
+          ? allPayments.filter((p: any) => {
+              const txCampusId = p.campus_id || p.student?.campus_id || null;
+              if (txCampusId) return txCampusId === effectiveCampusId;
+              return includeUntaggedCampus;
+            })
+          : allPayments;
+        setPayments(scopedPayments);
+        setSelectedGenStudent(null);
 
       } catch (e) {
-        console.error("Erreur chargement contexte", e);
+        console.error('Erreur chargement contexte', e);
       } finally {
         setLoading(false);
       }
     };
     fetchContext();
-  }, [user, effectiveSchoolId]);
+  }, [user, effectiveSchoolId, effectiveCampusId, includeUntaggedCampus, campuses?.length, selectedAcademicYearId, activeAcademicYear?.id, terminology.students]);
 
-  const getMethodBadge = (method?: string) => {
-    const m = (method || 'Cash').toUpperCase();
+  const getMethodBadge = (method?: string, isWalletCredit?: boolean) => {
+    const cleanRaw = String(method || 'Cash')
+      .replace(/\s*\(EN ATTENTE\)/gi, '')
+      .replace(/\s*\(REJET[ÉE]\)/gi, '')
+      .trim();
+    const m = cleanRaw.toUpperCase();
+
+    let badge: React.ReactNode;
     if (m.includes('MONCASH')) {
-      return (
+      badge = (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
           <Smartphone size={10} />
           MonCash
         </span>
       );
-    }
-    if (m.includes('BANQUE') || m.includes('VIREMENT') || m.includes('TRANSFERT')) {
-      return (
+    } else if (m.includes('NATCASH')) {
+      badge = (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-orange-50 text-orange-700 border border-orange-200 whitespace-nowrap">
+          <Smartphone size={10} />
+          NatCash
+        </span>
+      );
+    } else if (m.includes('BANQUE') || m.includes('VIREMENT') || m.includes('TRANSFERT') || m.includes('DEPOSIT') || m.includes('DÉPÔT')) {
+      badge = (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
           <Landmark size={10} />
           Virement
         </span>
       );
-    }
-    if (m.includes('CHÈQUE') || m.includes('CHEQUE')) {
-      return (
+    } else if (m.includes('CHÈQUE') || m.includes('CHEQUE')) {
+      badge = (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
           <FileText size={10} />
           Chèque
         </span>
       );
-    }
-    if (m.includes('PORTEFEUILLE') || m.includes('WALLET')) {
-      return (
+    } else if (m.includes('CARTE') || m.includes('CARD') || m.includes('STRIPE')) {
+      badge = (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-cyan-50 text-cyan-700 border border-cyan-200 whitespace-nowrap">
+          <Zap size={10} />
+          Carte
+        </span>
+      );
+    } else if (m.includes('PORTEFEUILLE') || m.includes('WALLET')) {
+      badge = (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
           <Wallet size={10} />
           Portefeuille
         </span>
       );
+    } else if (m.includes('CASH') || m.includes('ESPÈCE') || m.includes('ESPECE') || m === '') {
+      badge = (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+          <Banknote size={10} />
+          Cash
+        </span>
+      );
+    } else {
+      badge = (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+          <Banknote size={10} />
+          {cleanRaw}
+        </span>
+      );
     }
-    return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
-        <Banknote size={10} />
-        Cash
-      </span>
-    );
+
+    if (isWalletCredit && !m.includes('PORTEFEUILLE') && !m.includes('WALLET')) {
+      return (
+        <div className="inline-flex items-center gap-1 whitespace-nowrap">
+          {badge}
+          <span
+            title="Converti ou crédité en avoir portefeuille (non comptabilisé comme recette directe)"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-indigo-50 text-indigo-700 border border-indigo-200"
+          >
+            → Avoir
+          </span>
+        </div>
+      );
+    }
+
+    return badge;
   };
 
-  const normalizeReceiptPayment = (p: any, studentObj?: any, studentClassName?: string) => {
+  const normalizeReceiptPayment = (p: any, studentObj?: any, studentClassName?: string, targetYearObj?: any) => {
     const isUSD = p.currency === 'USD';
     const rawAmount = Number(p.amount || 0);
     const rawOriginal = Number(p.original_amount || p.amount || 0);
@@ -379,7 +779,7 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     const effectiveClass = studentClassName || effectiveStudent?.class?.name || (classes.find(c => c.id === effectiveStudent?.class_id)?.name) || (classes.find(c => c.id === p.class_id)?.name) || p.classe || p.className || 'N/A';
     const effectiveStudentName = effectiveStudent 
       ? formatStudentName(effectiveStudent.last_name, effectiveStudent.first_name).fullName 
-      : (p.studentName || p.student_name || 'Élève Inconnu');
+      : (p.studentName || p.student_name || `${terminology.student} inconnu`);
 
     const createdDate = p.created_at ? new Date(p.created_at) : new Date();
 
@@ -409,10 +809,10 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         : p.ad_hoc_campaign_id 
         ? 'Frais de Campagne' 
         : (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE' || p.nature === 'Scolarité'))) 
-        ? 'Scolarité' 
+        ? terminology.tuition 
         : ((p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription") 
           ? 'Inscription' 
-          : (p.source === 'school_supplies' ? 'Fournitures Scolaires' : (p.nature || p.type || p.fee_type || 'Frais Divers')))),
+          : (p.source === 'school_supplies' ? 'Fournitures' : (p.nature || p.type || p.fee_type || 'Frais Divers')))),
       paid_amount: paidAmount,
       amount: paidAmount,
       original_amount: isUSD ? paidAmount : (plannedUSD > 0 ? plannedUSD : paidAmount),
@@ -422,7 +822,31 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       is_foreign_currency: isUSD,
       exchange_rate_applied: appliedRate,
       planned_usd_bareme: plannedUSD,
-      payment_method: p.payment_method || 'Cash'
+      original_payment_method: p.original_payment_method || p.payment_method || 'Cash',
+      payment_method: p.payment_method || 'Cash',
+      receipt_status: getReceiptStatusMeta(p),
+      is_wallet_credit: isWalletDeposit(p),
+      academic_year_id: (() => {
+        const pCampYr = Array.isArray(p.campaign) ? p.campaign[0]?.academic_year_id : p.campaign?.academic_year_id;
+        return pCampYr || p.academic_year_id || null;
+      })(),
+      academic_year_label: (() => {
+        const pCampYr = Array.isArray(p.campaign) ? p.campaign[0]?.academic_year_id : p.campaign?.academic_year_id;
+        const yrId = pCampYr || p.academic_year_id || null;
+        if (!yrId) return 'Non définie';
+        return academicYears.find(y => y.id === yrId)?.label || 'Session';
+      })(),
+      is_other_session: (() => {
+        const pCampYr = Array.isArray(p.campaign) ? p.campaign[0]?.academic_year_id : p.campaign?.academic_year_id;
+        const yrId = pCampYr || p.academic_year_id || null;
+        return Boolean(targetYearObj?.id && yrId && yrId !== targetYearObj.id);
+      })(),
+      session_date_audit: (() => {
+        const pCampYr = Array.isArray(p.campaign) ? p.campaign[0]?.academic_year_id : p.campaign?.academic_year_id;
+        const yrId = pCampYr || p.academic_year_id || null;
+        const effectiveYr = yrId ? (academicYears.find(y => y.id === yrId) || targetYearObj) : targetYearObj;
+        return getSessionDateAudit(p.created_at, effectiveYr);
+      })()
     };
   };
 
@@ -449,16 +873,76 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     return deepSearch || (isReceiptLookup && cleanSearchCode.length >= 3);
   }, [deepSearch, isReceiptLookup, cleanSearchCode]);
 
+  // Isolation académique et résolution stricte des inscriptions par session
+  const selectedYearObj = useMemo(
+    () => academicYears.find(y => y.id === selectedYear) || null,
+    [academicYears, selectedYear]
+  );
+  const selectedYearScope = useMemo(
+    () => getAcademicYearScope(academicYears, selectedYearObj),
+    [academicYears, selectedYearObj]
+  );
+  const genYearObj = useMemo(
+    () => academicYears.find(y => y.id === genYear) || null,
+    [academicYears, genYear]
+  );
+  const genYearScope = useMemo(
+    () => getAcademicYearScope(academicYears, genYearObj),
+    [academicYears, genYearObj]
+  );
+
+  const classesById = useMemo(() => {
+    const map = new Map<string, any>();
+    classes.forEach(c => map.set(c.id, c));
+    return map;
+  }, [classes]);
+
+  const activeEnrollmentClassByYear = useMemo(() => {
+    const map = new Map<string, Map<string, string>>();
+    enrollments.forEach(e => {
+      if (!e?.academic_year_id || !e?.student_id || !e?.class_id) return;
+      const status = String(e.status || '').toUpperCase().trim();
+      if (EXCLUDED_ENROLLMENT_STATUSES.has(status)) return;
+      if (!map.has(e.academic_year_id)) {
+        map.set(e.academic_year_id, new Map());
+      }
+      map.get(e.academic_year_id)!.set(e.student_id, e.class_id);
+    });
+    return map;
+  }, [enrollments]);
+
+  const hasEnrollmentsForYear = useMemo(() => {
+    const set = new Set<string>();
+    enrollments.forEach(e => {
+      if (e?.academic_year_id) set.add(e.academic_year_id);
+    });
+    return set;
+  }, [enrollments]);
+
+  const resolveStudentClassIdForYear = (student: any, payment: any, yearId: string, allowLegacyFallback: boolean): string | null => {
+    const studentId = payment?.student_id || student?.id;
+    if (yearId && yearId !== 'all' && studentId) {
+      const yearMap = activeEnrollmentClassByYear.get(yearId);
+      if (yearMap?.has(studentId)) return yearMap.get(studentId) || null;
+    }
+    if (payment?.class_id) return payment.class_id;
+    if (allowLegacyFallback && student?.class_id) return student.class_id;
+    if (!yearId || yearId === 'all') return student?.class_id || null;
+    return null;
+  };
+
   // Filtrage archives globales
   const filteredPayments = useMemo(() => {
     const rawQuery = activeSearchQuery;
     const cleanCode = cleanSearchCode;
     const fullTerm = rawQuery.toLowerCase();
+    const allowLegacyForSelected = !selectedYear || selectedYear === 'all' || selectedYearScope.allowUntaggedLegacy;
 
     return payments.filter(p => {
       const student = p.student || students.find(s => s.id === p.student_id);
       const studentName = student ? formatStudentName(student.last_name, student.first_name).fullName : (p.studentName || 'Inconnu');
-      const studentClass = student?.class?.name || (classes.find(c => c.id === student?.class_id)?.name) || (classes.find(c => c.id === p.class_id)?.name) || (p.classe || 'N/A');
+      const effectiveClassId = resolveStudentClassIdForYear(student, p, selectedYear, allowLegacyForSelected);
+      const studentClass = (effectiveClassId ? classesById.get(effectiveClassId)?.name : null) || student?.class?.name || p.classe || 'N/A';
 
       // Clés de correspondance pour reçus
       const idPrefix = (p.id || '').substring(0, 8).toLowerCase();
@@ -492,13 +976,17 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       if (!matchesSearch) return false;
 
-      // Si recherche approfondie active ou recherche ciblée (ID précis, ID élève, N° reçu), on ignore les restrictions de date et de session
+      // Si recherche approfondie active ou recherche ciblée (ID précis, ID apprenant, N° reçu), on ignore les restrictions de date et de session
       const isTargetedSearch = isDeepSearchEffective || (rawQuery.length >= 6 && (studentId.includes(fullTerm) || fullId.includes(fullTerm) || studentFullName.includes(fullTerm)));
       if (isTargetedSearch) return true;
 
-      // Filtres standard
-      const matchesYear = !selectedYear || selectedYear === 'all' || !p.academic_year_id || p.academic_year_id === selectedYear;
-      const matchesClass = selectedClass === 'all' || student?.class_id === selectedClass || p.class_id === selectedClass;
+      // Filtres standard avec isolation stricte de la session
+      const pCampaignYearId = Array.isArray(p.campaign) ? p.campaign[0]?.academic_year_id : p.campaign?.academic_year_id;
+      const pYearId = pCampaignYearId || p.academic_year_id || null;
+      const matchesYear = !selectedYear || selectedYear === 'all'
+        ? true
+        : (pYearId ? pYearId === selectedYear : selectedYearScope.allowUntaggedLegacy);
+      const matchesClass = selectedClass === 'all' || effectiveClassId === selectedClass || p.class_id === selectedClass;
 
       let matchesDate = true;
       const today = new Date();
@@ -530,35 +1018,17 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       return matchesYear && matchesClass && matchesDate;
     }).map(p => {
       const student = p.student || students.find(s => s.id === p.student_id);
-      const studentClass = student?.class?.name || (classes.find(c => c.id === student?.class_id)?.name) || (classes.find(c => c.id === p.class_id)?.name) || (p.classe || 'N/A');
-      return normalizeReceiptPayment(p, student, studentClass);
+      const effectiveClassId = resolveStudentClassIdForYear(student, p, selectedYear, allowLegacyForSelected);
+      const studentClass = (effectiveClassId ? classesById.get(effectiveClassId)?.name : null) || student?.class?.name || p.classe || 'N/A';
+      return normalizeReceiptPayment(p, student, studentClass, selectedYearObj);
     });
-  }, [payments, selectedYear, selectedClass, activeSearchQuery, cleanSearchCode, isDeepSearchEffective, dateFilter, customDate, students, classes]);
+  }, [payments, selectedYear, selectedYearObj, selectedYearScope, selectedClass, activeSearchQuery, cleanSearchCode, isDeepSearchEffective, dateFilter, customDate, students, classes, classesById, activeEnrollmentClassByYear, academicYears]);
 
-  // Totaux comptables rigoureux sur les paiements filtrés
-  const receiptsFilteredTotals = useMemo(() => {
-    let foreignUSD = 0;
-    let localHTG = 0;
-    let totalEquivHTG = 0;
-
-    filteredPayments.forEach(p => {
-      if (
-        p.status === 'ANNULE' || 
-        p.payment_method?.includes('EN ATTENTE') || 
-        p.payment_method?.includes('REJETÉ') ||
-        p.moncash_status === 'PENDING'
-      ) return;
-
-      totalEquivHTG += Number(p.equiv_amount_htg || p.amount || 0);
-      if (p.currency === 'USD' || p.is_foreign_currency) {
-        foreignUSD += Number(p.paid_amount || p.amount || 0);
-      } else {
-        localHTG += Number(p.paid_amount || p.amount || 0);
-      }
-    });
-
-    return { foreignUSD, localHTG, totalEquivHTG };
-  }, [filteredPayments]);
+  // Totaux comptables rigoureux et unifiés sur les paiements filtrés
+  const receiptsFilteredTotals = useMemo(
+    () => computeReceiptTotals(filteredPayments),
+    [filteredPayments]
+  );
 
   // Réinitialiser la page courante à 1 dès qu'un critère de filtre ou recherche change
   useEffect(() => {
@@ -606,81 +1076,82 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
   }, [itemsPerPage, currentPage, isScrollHeightMode, filteredPayments.length]);
 
-  // Sous-total de la page affichée
-  const receiptsPageSubtotals = useMemo(() => {
-    let foreignUSD = 0;
-    let localHTG = 0;
-    let totalEquivHTG = 0;
+  // Sous-total de la page affichée (règle unifiée)
+  const receiptsPageSubtotals = useMemo(
+    () => computeReceiptTotals(paginatedPayments),
+    [paginatedPayments]
+  );
 
-    paginatedPayments.forEach(p => {
-      if (
-        p.status === 'ANNULE' || 
-        p.payment_method?.includes('EN ATTENTE') || 
-        p.payment_method?.includes('REJETÉ') ||
-        p.moncash_status === 'PENDING'
-      ) return;
-
-      totalEquivHTG += Number(p.equiv_amount_htg || p.amount || 0);
-      if (p.currency === 'USD' || p.is_foreign_currency) {
-        foreignUSD += Number(p.paid_amount || p.amount || 0);
-      } else {
-        localHTG += Number(p.paid_amount || p.amount || 0);
-      }
-    });
-
-    return { foreignUSD, localHTG, totalEquivHTG };
-  }, [paginatedPayments]);
-
-  // Étudiants disponibles pour la classe sélectionnée dans le générateur
+  // Étudiants effectivement inscrits dans la classe ET la session sélectionnées dans le générateur
   const availableStudentsForGen = useMemo(() => {
-    return students.filter(s => s.class_id === genClass).map(s => {
-      const formatted = formatStudentName(s.last_name, s.first_name);
-      return {
-        ...s,
-        name: formatted.fullName
-      };
-    }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [students, genClass]);
+    if (!genClass) return [];
+    const genYearHasEnrollments = Boolean(genYear && hasEnrollmentsForYear.has(genYear));
+    const genYearEnrollmentMap = genYear ? activeEnrollmentClassByYear.get(genYear) : undefined;
+    const allowLegacyClassFallback = !genYear || (genYearScope.isInitialOrSoleYear && !genYearHasEnrollments);
 
-  // Options pour le SelectPill de sélection d'élève
+    const seen = new Set<string>();
+    return students
+      .filter(s => {
+        if (!s?.id || seen.has(s.id)) return false;
+        let matches = false;
+        if (genYear && genYear !== 'all' && genYearEnrollmentMap && !allowLegacyClassFallback) {
+          matches = genYearEnrollmentMap.get(s.id) === genClass;
+        } else if (genYear && genYear !== 'all' && genYearEnrollmentMap?.has(s.id)) {
+          matches = genYearEnrollmentMap.get(s.id) === genClass;
+        } else if (allowLegacyClassFallback) {
+          matches = s.class_id === genClass;
+        }
+        if (matches) {
+          seen.add(s.id);
+          return true;
+        }
+        return false;
+      })
+      .map(s => {
+        const formatted = formatStudentName(s.last_name, s.first_name);
+        return {
+          ...s,
+          name: formatted.fullName,
+          resolvedClassId: genClass
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [students, genClass, genYear, genYearScope, hasEnrollmentsForYear, activeEnrollmentClassByYear]);
+
+  // Options pour le SelectPill de sélection d'apprenant
   const studentGenOptions: SelectOption[] = useMemo(() => {
+    const className = classesById.get(genClass)?.name || undefined;
     return availableStudentsForGen.map(s => ({
       value: s.id,
       label: s.name,
-      badge: `ID: ${s.id.substring(0, 8)}`,
-      description: classes.find(c => c.id === s.class_id)?.name || undefined
+      badge: s.reference_number || `ID: ${s.id.substring(0, 8)}`,
+      description: className
     }));
-  }, [availableStudentsForGen, classes]);
+  }, [availableStudentsForGen, classesById, genClass]);
 
-  // Historique des paiements de l'élève sélectionné dans le générateur
+  // Historique des paiements de l'apprenant sélectionné dans le générateur (strictement scoped par session)
   const studentPaymentsHistory = useMemo(() => {
     if (!selectedGenStudent) return [];
+    const allowLegacyForGen = !genYear || genYear === 'all' || genYearScope.allowUntaggedLegacy;
+    const resolvedClassName = classesById.get(genClass)?.name || classesById.get(selectedGenStudent.class_id)?.name || selectedGenStudent.class?.name || 'N/A';
+
     return payments
-      .filter(p => p.student_id === selectedGenStudent.id && (!genYear || genYear === 'all' || !p.academic_year_id || p.academic_year_id === genYear))
-      .map(p => {
-        const studentClass = classes.find(c => c.id === selectedGenStudent.class_id)?.name || selectedGenStudent.class?.name || 'N/A';
-        return normalizeReceiptPayment(p, selectedGenStudent, studentClass);
-      });
-  }, [payments, selectedGenStudent, genYear, classes]);
+      .filter(p => {
+        if (p.student_id !== selectedGenStudent.id) return false;
+        if (!genYear || genYear === 'all') return true;
+        const pCampaignYearId = Array.isArray(p.campaign) ? p.campaign[0]?.academic_year_id : p.campaign?.academic_year_id;
+        const pYearId = pCampaignYearId || p.academic_year_id || null;
+        return pYearId ? pYearId === genYear : allowLegacyForGen;
+      })
+      .map(p => normalizeReceiptPayment(p, selectedGenStudent, resolvedClassName, genYearObj))
+      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+  }, [payments, selectedGenStudent, genYear, genYearObj, genYearScope, genClass, classesById, academicYears]);
 
-  // Totaux des versements de l'élève sélectionné
-  const studentHistoryTotals = useMemo(() => {
-    let foreignUSD = 0;
-    let localHTG = 0;
-    let totalEquivHTG = 0;
-
-    studentPaymentsHistory.forEach(p => {
-      if (p.status === 'ANNULE' || p.payment_method?.includes('EN ATTENTE')) return;
-      totalEquivHTG += Number(p.equiv_amount_htg || p.amount || 0);
-      if (p.currency === 'USD' || p.is_foreign_currency) {
-        foreignUSD += Number(p.paid_amount || p.amount || 0);
-      } else {
-        localHTG += Number(p.paid_amount || p.amount || 0);
-      }
-    });
-
-    return { foreignUSD, localHTG, totalEquivHTG };
-  }, [studentPaymentsHistory]);
+  // Totaux des versements de l'élève sélectionné (règle unifiée)
+  const studentHistoryTotals = useMemo(
+    () => computeReceiptTotals(studentPaymentsHistory),
+    [studentPaymentsHistory]
+  );
 
   const handleOpenPreview = (payment: any) => {
     setPrintPreview(payment);
@@ -692,44 +1163,46 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   return (
     <>
-      <div className={`w-full max-w-7xl 2xl:max-w-[1600px] 3xl:max-w-none mx-auto space-y-6 animate-in fade-in duration-500 pb-20 ${printPreview ? 'print:hidden' : 'print:p-0'}`}>
+      <div className={`w-full max-w-7xl 2xl:max-w-[1600px] 3xl:max-w-none mx-auto space-y-3.5 sm:space-y-4 animate-in fade-in duration-300 pb-10 ${printPreview ? 'print:hidden' : 'print:p-0'}`}>
         
-        {/* NAVIGATION HAUTE */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 print:hidden bg-white p-5 sm:p-6 rounded-2xl shadow-xs border border-slate-200/80">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-indigo-600 font-bold text-[10px] uppercase tracking-widest">
-            <div className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
-            <span>Économat • Facturation</span>
+        {/* NAVIGATION HAUTE COMPACTE */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 print:hidden bg-white px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-xs border border-slate-200/80">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-indigo-600 font-bold text-[10px] uppercase tracking-widest">
+            <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0" />
+            <span>Facturation</span>
             <span className="text-slate-300">•</span>
-            <span className="bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-full border border-indigo-100 font-extrabold flex items-center gap-1">
+            <span className="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-100 font-extrabold truncate max-w-[220px]">
               {activeCampusName}
             </span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Gestion des Reçus</h2>
-          <p className="text-slate-500 font-medium text-xs">Archives, traçabilité et émissions certifiées des paiements.</p>
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">Gestion des Reçus</h2>
+            <p className="text-slate-500 font-medium text-xs hidden sm:inline">Archives, traçabilité et émissions certifiées.</p>
+          </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-1.5 bg-slate-100/80 p-1.5 rounded-xl border border-slate-200/50 w-full lg:w-auto">
+        <div className="flex flex-wrap sm:flex-nowrap gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/60 w-full lg:w-auto shrink-0">
           <button 
             onClick={() => setActiveView('journal')}
-            className={`flex-1 lg:flex-none px-4 sm:px-6 py-2 rounded-lg text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-2 cursor-pointer ${activeView === 'journal' ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'}`}
+            className={`flex-1 lg:flex-none px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${activeView === 'journal' ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/60' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'}`}
           >
-            <History size={15} />
-            Registre Global
+            <History size={14} />
+            <span>Registre Global</span>
           </button>
           <button 
             onClick={() => { setActiveView('generator'); setSelectedGenStudent(null); }}
-            className={`flex-1 lg:flex-none px-4 sm:px-6 py-2 rounded-lg text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-2 cursor-pointer ${activeView === 'generator' ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'}`}
+            className={`flex-1 lg:flex-none px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${activeView === 'generator' ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/60' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'}`}
           >
-            <Printer size={15} />
-            Émettre Reçu
+            <Printer size={14} />
+            <span>Émettre Reçu</span>
           </button>
           <button 
             onClick={() => setIsClosureModalOpen(true)}
-            className="flex-1 lg:flex-none px-3.5 sm:px-5 py-2 rounded-lg text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white shadow-xs active:scale-98 border border-slate-700 cursor-pointer"
+            className="flex-1 lg:flex-none px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white shadow-xs active:scale-98 border border-slate-700 cursor-pointer whitespace-nowrap"
           >
-            <ShieldCheck size={15} className="text-emerald-400" />
-            Clôture de Caisse
+            <ShieldCheck size={14} className="text-emerald-400" />
+            <span>Clôture Caisse</span>
           </button>
         </div>
       </div>
@@ -737,13 +1210,13 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
       {activeView === 'journal' ? (
         <>
           {/* FILTRES ARCHIVES GLOBALES */}
-          <div className="bg-white p-3.5 sm:p-5 rounded-2xl shadow-2xs border border-slate-200/80 print:hidden relative z-20 overflow-visible">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 items-end">
+          <div className="bg-white p-3 sm:p-3.5 rounded-2xl shadow-2xs border border-slate-200/80 print:hidden relative z-20 overflow-visible">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 items-end">
               {/* 1. Session */}
-              <div className="space-y-1.5 min-w-0">
-                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider ml-1 flex items-center gap-1.5 whitespace-nowrap">
+              <div className="space-y-1 min-w-0">
+                <label className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 whitespace-nowrap">
                   <Calendar size={13} className="text-indigo-600 shrink-0" />
-                  <span>Session {terminology.academicYear.includes('Académique') ? 'Académique' : 'Scolaire'}</span>
+                  <span>{terminology.academicYear}</span>
                 </label>
                 <AcademicSessionPill
                   academicYears={academicYears}
@@ -758,8 +1231,8 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* 2. Filtre Classe / Option */}
-              <div className="space-y-1.5 min-w-0">
-                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider ml-1 flex items-center gap-1.5 whitespace-nowrap">
+              <div className="space-y-1 min-w-0">
+                <label className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 whitespace-nowrap">
                   <Layers size={13} className="text-indigo-600 shrink-0" />
                   <span>Filtre {terminology.option}</span>
                 </label>
@@ -779,11 +1252,11 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* 3. Période & DateTime (Harmonisé DatePickerPill / SelectPill) */}
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-1 min-w-0">
                 <div className="flex items-center justify-between gap-1">
-                  <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider ml-1 flex items-center gap-1.5 whitespace-nowrap">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 whitespace-nowrap">
                     <Clock size={13} className="text-indigo-600 shrink-0" />
-                    <span>Période d'Émission</span>
+                    <span>Période</span>
                   </label>
                   {dateFilter === 'Date précise' && customDate !== todayStr && (
                     <button
@@ -834,11 +1307,11 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* 4. Recherche Rapide avec Mode Auto RCP- & Recherche Approfondie */}
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-1 min-w-0">
                 <div className="flex items-center justify-between gap-1 flex-wrap">
-                  <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider ml-1 flex items-center gap-1.5 whitespace-nowrap">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 whitespace-nowrap">
                     <Search size={13} className="text-indigo-600 shrink-0" />
-                    <span>Recherche Rapide</span>
+                    <span>Recherche</span>
                   </label>
                   <div className="flex items-center gap-1">
                     {/* Bascule Mode Auto-RCP */}
@@ -916,7 +1389,7 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
                     <input 
                       type="text" 
-                      placeholder={`${terminology.student}, classe ou N° Reçu (ex: RCP-EC1F67F2)...`}
+                      placeholder={`${terminology.student}, ${terminology.class.toLowerCase()} ou N° reçu...`}
                       className="w-full pl-10 pr-20 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs font-semibold text-slate-800 placeholder-slate-400 outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 transition-all min-h-[38px]"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
@@ -978,28 +1451,80 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               </div>
             )}
+            {/* BANDEAU COMPACT DE CONTRÔLE CHRONOLOGIQUE DE LA SESSION */}
+            {selectedYearObj && (
+              <div className="mt-2.5 px-3 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-600">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="inline-flex items-center gap-1 font-bold text-slate-800">
+                    <Calendar size={11} className="text-indigo-500 shrink-0" />
+                    <span>Session {selectedYearObj.label}</span>
+                  </span>
+                  {selectedYearObj.created_at && (
+                    <span>
+                      Créée le <strong className="text-slate-800 tabular-nums">{formatLocalDateFR(selectedYearObj.created_at)}</strong>
+                    </span>
+                  )}
+                  {(selectedYearObj.start_date || selectedYearObj.end_date) && (
+                    <span>
+                      Cours : <strong className="text-slate-800 tabular-nums">{formatLocalDateFR(selectedYearObj.start_date) || '—'}</strong> → <strong className="text-slate-800 tabular-nums">{formatLocalDateFR(selectedYearObj.end_date) || '—'}</strong>
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {receiptsFilteredTotals.preSessionCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 font-bold whitespace-nowrap">
+                      {receiptsFilteredTotals.preSessionCount} pré-rentrée
+                    </span>
+                  )}
+                  {receiptsFilteredTotals.beforeCreationCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-bold whitespace-nowrap">
+                      {receiptsFilteredTotals.beforeCreationCount} antérieur{receiptsFilteredTotals.beforeCreationCount > 1 ? 's' : ''} à création
+                    </span>
+                  )}
+                  {receiptsFilteredTotals.otherSessionCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300 font-bold whitespace-nowrap">
+                      {receiptsFilteredTotals.otherSessionCount} d'autre{receiptsFilteredTotals.otherSessionCount > 1 ? 's' : ''} session{receiptsFilteredTotals.otherSessionCount > 1 ? 's' : ''}
+                    </span>
+                  )}
+                  {receiptsFilteredTotals.walletCreditCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold whitespace-nowrap">
+                      {receiptsFilteredTotals.walletCreditCount} avoir{receiptsFilteredTotals.walletCreditCount > 1 ? 's' : ''} ({receiptsFilteredTotals.walletCreditEquivHTG.toLocaleString('fr-FR')} HTG)
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* TABLEAU REGISTRE GLOBAL */}
-          <div className="bg-white rounded-2xl sm:rounded-[2rem] shadow-sm border border-slate-200/80 overflow-hidden">
-            <div className="px-5 sm:px-6 lg:px-8 py-4 sm:py-5 bg-slate-900 text-white flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6">
-              <div className="flex items-center gap-3 sm:gap-4">
-                <div className="p-2.5 sm:p-3 bg-white/10 rounded-xl border border-white/10 shrink-0">
-                  <History size={20} className="text-indigo-400" />
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
+            <div className="px-4 sm:px-5 py-3 bg-slate-900 text-white flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-white/10 rounded-xl border border-white/10 shrink-0">
+                  <History size={17} className="text-indigo-400" />
                 </div>
                 <div>
-                  <h3 className="text-base sm:text-lg font-bold tracking-tight">Registre Historique</h3>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">{filteredPayments.length} transactions enregistrées</p>
+                  <h3 className="text-sm sm:text-base font-bold tracking-tight leading-tight">Registre Historique</h3>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    {filteredPayments.length} transaction{filteredPayments.length > 1 ? 's' : ''}
+                    {receiptsFilteredTotals.nonRevenueCount > 0 && (
+                      <span className="ml-1.5 text-amber-300">
+                        • {receiptsFilteredTotals.validCount} recette{receiptsFilteredTotals.validCount > 1 ? 's' : ''} ({formatExcludedBreakdown(receiptsFilteredTotals)})
+                      </span>
+                    )}
+                  </p>
                 </div>
               </div>
-              <div className="flex items-center gap-3 sm:gap-4 print:hidden w-full md:w-auto justify-between md:justify-end">
-                <div className="bg-white/5 px-4 sm:px-5 py-2 rounded-xl border border-white/10 text-right">
-                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Collecte Totale</p>
-                  <div className="font-mono text-right">
+              <div className="flex items-center gap-2.5 print:hidden w-full md:w-auto justify-between md:justify-end">
+                <div className="bg-white/5 px-3.5 py-1.5 rounded-xl border border-white/10 text-right">
+                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                    {receiptsFilteredTotals.nonRevenueCount > 0 ? 'Recettes Effectives' : 'Collecte Totale'}
+                  </p>
+                  <div className="font-mono text-right tabular-nums">
                     {receiptsFilteredTotals.foreignUSD > 0 && receiptsFilteredTotals.localHTG === 0 ? (
                       <>
-                        <p className="text-base sm:text-xl font-black text-teal-300 whitespace-nowrap leading-tight">
-                          {receiptsFilteredTotals.foreignUSD.toLocaleString('fr-FR')} <span className="text-xs font-bold">USD</span>
+                        <p className="text-sm sm:text-lg font-black text-teal-300 whitespace-nowrap leading-tight">
+                          {receiptsFilteredTotals.foreignUSD.toLocaleString('fr-FR')} <span className="text-[11px] font-bold">USD</span>
                         </p>
                         <p className="text-[10px] text-emerald-300 font-extrabold whitespace-nowrap mt-0.5">
                           Total Équivalent : {receiptsFilteredTotals.totalEquivHTG.toLocaleString('fr-FR')} HTG
@@ -1007,95 +1532,84 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </>
                     ) : receiptsFilteredTotals.foreignUSD > 0 ? (
                       <>
-                        <p className="text-base sm:text-xl font-black text-emerald-300 whitespace-nowrap leading-tight">
-                          {receiptsFilteredTotals.totalEquivHTG.toLocaleString('fr-FR')} <span className="text-xs font-bold">HTG (Eq)</span>
+                        <p className="text-sm sm:text-lg font-black text-emerald-300 whitespace-nowrap leading-tight">
+                          {receiptsFilteredTotals.totalEquivHTG.toLocaleString('fr-FR')} <span className="text-[11px] font-bold">HTG (Eq)</span>
                         </p>
                         <p className="text-[10px] text-teal-200 font-bold whitespace-nowrap mt-0.5">
                           Dont : {receiptsFilteredTotals.localHTG.toLocaleString('fr-FR')} HTG + {receiptsFilteredTotals.foreignUSD.toLocaleString('fr-FR')} USD
                         </p>
                       </>
                     ) : (
-                      <p className="text-base sm:text-xl font-black text-emerald-400 whitespace-nowrap leading-tight">
-                        {receiptsFilteredTotals.localHTG.toLocaleString('fr-FR')} <span className="text-xs font-bold">HTG</span>
+                      <p className="text-sm sm:text-lg font-black text-emerald-400 whitespace-nowrap leading-tight">
+                        {receiptsFilteredTotals.localHTG.toLocaleString('fr-FR')} <span className="text-[11px] font-bold">HTG</span>
+                      </p>
+                    )}
+                    {receiptsFilteredTotals.nonRevenueCount > 0 && (
+                      <p className="text-[9.5px] text-amber-300 font-bold whitespace-nowrap mt-0.5" title={`Total brut toutes lignes confondues : ${receiptsFilteredTotals.grossEquivHTG.toLocaleString('fr-FR')} HTG`}>
+                        Hors recettes : {formatExcludedBreakdown(receiptsFilteredTotals)}
                       </p>
                     )}
                   </div>
                 </div>
                 <button 
                   onClick={() => window.print()}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs tracking-tight transition-all shadow-lg shadow-indigo-500/20 active:scale-95 cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs tracking-tight transition-all shadow-md shadow-indigo-500/20 active:scale-95 cursor-pointer whitespace-nowrap"
                 >
-                  <Printer size={15} />
+                  <Printer size={14} />
                   <span>Imprimer</span>
                 </button>
               </div>
             </div>
-            {/* BARRE D'ASCENSEUR & NAVIGATION ERGONOMIQUE (ADAPTATIVE SELON LA TAILLE D'ÉCRAN : MOBILE, TABLETTE, LAPTOP, GRAND ÉCRAN) */}
-            <div className="px-3 sm:px-6 py-2 sm:py-2.5 bg-slate-800 text-slate-300 border-b border-slate-700/80 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 sm:gap-3 text-xs print:hidden">
-              <div className="flex items-center justify-between sm:justify-start gap-2 flex-wrap">
+            {/* BARRE COMPACTE DE NAVIGATION DU TABLEAU */}
+            <div className="px-3 sm:px-4 py-1.5 bg-slate-800/95 text-slate-300 border-b border-slate-700/80 flex items-center justify-between gap-2 text-[11px] print:hidden">
+              <div className="flex items-center gap-2 min-w-0">
                 {isScrollable ? (
-                  <>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-500/20 text-indigo-300 font-bold text-[10.5px] sm:text-[11px] border border-indigo-500/30 whitespace-nowrap animate-in fade-in duration-200">
-                      <MoveHorizontal size={13} className="text-indigo-400 shrink-0" />
-                      <span>Ascenseur horizontal actif ↔</span>
-                    </span>
-                    <span className="text-slate-400 text-[10.5px] sm:text-[11px] sm:hidden">
-                      (Glissez pour naviguer)
-                    </span>
-                    <span className="text-slate-400 text-[11px] hidden lg:inline">
-                      (Colonnes étendues : défilez avec l'ascenseur ou les flèches sans devoir réduire la barre latérale)
-                    </span>
-                  </>
+                  <span className="inline-flex items-center gap-1.5 text-indigo-300 font-bold whitespace-nowrap">
+                    <MoveHorizontal size={12} className="shrink-0" />
+                    <span className="truncate">Faites défiler pour voir toutes les colonnes</span>
+                  </span>
                 ) : (
-                  <>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 font-bold text-[10.5px] sm:text-[11px] border border-emerald-500/25 whitespace-nowrap animate-in fade-in duration-200">
-                      <Check size={13} className="text-emerald-400 shrink-0" />
-                      <span>Vue intégrale (Grand écran)</span>
-                    </span>
-                    <span className="text-slate-400 text-[10.5px] sm:text-[11px] hidden sm:inline">
-                      (Toutes les colonnes sont directement visibles sans défilement horizontal)
-                    </span>
-                  </>
+                  <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold whitespace-nowrap">
+                    <Check size={12} className="shrink-0" />
+                    <span>Toutes les colonnes visibles</span>
+                  </span>
                 )}
               </div>
 
-              <div className="flex items-center justify-between sm:justify-end gap-2">
-                {/* Bascule mode hauteur déroulante avec ascenseur vertical */}
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsScrollHeightMode(!isScrollHeightMode)}
-                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[10.5px] sm:text-[11px] transition-all cursor-pointer border flex-1 sm:flex-none whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-bold text-[10.5px] transition-all cursor-pointer border whitespace-nowrap ${
                     isScrollHeightMode || itemsPerPage >= 9999
-                      ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
+                      ? 'bg-indigo-600 text-white border-indigo-500'
                       : 'bg-white/10 hover:bg-white/20 text-slate-200 border-white/10'
                   }`}
-                  title={isScrollHeightMode ? "Revenir à la hauteur normale par page" : "Activer la vue déroulante avec ascenseur vertical et en-tête figé"}
+                  title={isScrollHeightMode ? 'Revenir à la hauteur normale par page' : 'Activer la vue déroulante avec en-tête figé'}
                 >
-                  {isScrollHeightMode || itemsPerPage >= 9999 ? <Minimize2 size={12} className="shrink-0" /> : <Maximize2 size={12} className="shrink-0" />}
-                  <span>{isScrollHeightMode || itemsPerPage >= 9999 ? 'Ascenseur vertical actif' : 'Mode Déroulant'}</span>
+                  {isScrollHeightMode || itemsPerPage >= 9999 ? <Minimize2 size={11} className="shrink-0" /> : <Maximize2 size={11} className="shrink-0" />}
+                  <span>{isScrollHeightMode || itemsPerPage >= 9999 ? 'Hauteur auto' : 'Défilant'}</span>
                 </button>
 
-                {/* Boutons de défilement horizontal rapide ◄ ► (affichés UNIQUEMENT si l'écran a besoin de défiler) */}
                 {isScrollable && (
-                  <div className="flex items-center gap-0.5 sm:gap-1 bg-white/10 p-0.5 rounded-lg border border-white/10 shrink-0 animate-in fade-in duration-200">
+                  <div className="flex items-center gap-0.5 bg-white/10 p-0.5 rounded-md border border-white/10 shrink-0">
                     <button
                       type="button"
                       onClick={() => scrollTable('left')}
                       disabled={!canScrollLeft}
-                      className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                      title="Défiler le tableau vers la gauche"
+                      className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                      title="Défiler vers la gauche"
                     >
-                      <ChevronLeft size={14} />
+                      <ChevronLeft size={13} />
                     </button>
-                    <span className="text-[10px] font-mono px-0.5 sm:px-1 text-slate-400 font-bold select-none">◄ ►</span>
                     <button
                       type="button"
                       onClick={() => scrollTable('right')}
                       disabled={!canScrollRight}
-                      className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                      title="Défiler le tableau vers la droite"
+                      className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                      title="Défiler vers la droite"
                     >
-                      <ChevronRight size={14} />
+                      <ChevronRight size={13} />
                     </button>
                   </div>
                 )}
@@ -1111,17 +1625,17 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   : ''
               }`}
             >
-              <table className="w-full text-left border-collapse min-w-[980px] xl:min-w-[1040px] 2xl:min-w-0">
+              <table className="w-full text-left border-collapse min-w-[780px] xl:min-w-0">
                 <thead className={isScrollHeightMode || itemsPerPage >= 9999 ? 'sticky top-0 z-20 shadow-2xs' : ''}>
-                  <tr className="bg-slate-100 text-slate-600 text-[10px] font-bold uppercase tracking-widest border-b border-slate-200">
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 whitespace-nowrap w-[130px]">Date & Heure</th>
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 min-w-[200px]">{terminology.student} & {terminology.class}</th>
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 whitespace-nowrap w-[140px]">Référence</th>
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 whitespace-nowrap w-[125px]">Nature</th>
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 whitespace-nowrap w-[115px]">Mode</th>
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 text-right whitespace-nowrap w-[160px]">Montant</th>
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 text-center whitespace-nowrap w-[95px]">Statut</th>
-                    <th className="bg-slate-100 px-3.5 sm:px-4 py-3.5 text-right whitespace-nowrap w-[115px] print:hidden">Action</th>
+                  <tr className="bg-slate-100 text-slate-600 text-[10px] font-bold uppercase tracking-wider border-b border-slate-200">
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 whitespace-nowrap">Date</th>
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 min-w-[160px]">{terminology.student} & {terminology.class}</th>
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 whitespace-nowrap">Référence</th>
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 whitespace-nowrap">Nature</th>
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 whitespace-nowrap">Mode</th>
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 text-right whitespace-nowrap">Montant</th>
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 text-center whitespace-nowrap">Statut</th>
+                    <th className="bg-slate-100 px-2.5 sm:px-3 py-2.5 text-right whitespace-nowrap print:hidden">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -1132,31 +1646,55 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                         <SkeletonTable rows={5} />
                       </td>
                     </tr>
-                  ) : paginatedPayments.map((p) => (
-                    <tr key={p.id} className="group hover:bg-slate-50/80 transition-colors">
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 whitespace-nowrap align-middle">
-                        <div className="flex items-center gap-2">
-                          <Calendar size={13} className="text-blue-600 shrink-0 hidden sm:block" />
-                          <div>
-                            <span className="font-bold text-slate-900 text-xs block whitespace-nowrap">{p.date}</span>
-                            <span className="text-[10px] text-slate-400 font-mono font-bold block whitespace-nowrap">{p.time}</span>
-                          </div>
+                  ) : paginatedPayments.map((p) => {
+                    const statusMeta: ReceiptStatusMeta = p.receipt_status || getReceiptStatusMeta(p);
+                    const isWalletCredit = statusMeta.code === 'WALLET_CREDIT';
+                    const isStruck = !statusMeta.isCountedInTotal && !isWalletCredit;
+                    const dateAudit: SessionDateAuditMeta | undefined = p.session_date_audit;
+                    return (
+                    <tr key={p.id} className={`group transition-colors ${isStruck ? 'bg-slate-50/70 opacity-80 hover:bg-slate-100/70' : isWalletCredit ? 'bg-indigo-50/25 hover:bg-indigo-50/50' : p.is_other_session ? 'bg-amber-50/35 hover:bg-amber-50/60' : 'hover:bg-slate-50/80'}`}>
+                      <td className="px-2.5 sm:px-3 py-2.5 whitespace-nowrap align-middle">
+                        <div className="leading-tight space-y-0.5">
+                          <span className="font-bold text-slate-900 text-xs block whitespace-nowrap tabular-nums">{p.date}</span>
+                          <span className="text-[10px] text-slate-400 font-mono font-bold block whitespace-nowrap">{p.time}</span>
+                          {dateAudit?.label && (
+                            <span
+                              title={dateAudit.tooltip}
+                              className={`inline-flex items-center px-1.5 py-0 rounded text-[8.5px] font-black uppercase tracking-tight border whitespace-nowrap ${dateAudit.badgeClass}`}
+                            >
+                              {dateAudit.label}
+                            </span>
+                          )}
                         </div>
                       </td>
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 align-middle">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                      <td className="px-2.5 sm:px-3 py-2.5 align-middle">
+                        <div className="flex items-center gap-2 min-w-0">
                           <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-xs shrink-0 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
                             {p.studentName ? p.studentName.charAt(0).toUpperCase() : '?'}
                           </div>
-                          <div className="min-w-0 truncate">
-                            <p className="font-bold text-slate-900 text-xs truncate" title={p.studentName}>{p.studentName}</p>
-                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-tight truncate" title={p.classe}>{p.classe}</p>
+                          <div className="min-w-0 max-w-[180px] lg:max-w-[220px] truncate">
+                            <p className="font-bold text-slate-900 text-xs truncate leading-tight" title={p.studentName}>{p.studentName}</p>
+                            <div className="flex items-center gap-1 min-w-0">
+                              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-tight truncate" title={p.classe}>{p.classe}</p>
+                              {(p.is_other_session || selectedYear === 'all') && p.academic_year_label && (
+                                <span
+                                  title={p.is_other_session ? `Ce reçu appartient à la session ${p.academic_year_label} (différente de la session filtrée)` : `Session ${p.academic_year_label}`}
+                                  className={`shrink-0 px-1 py-0 rounded text-[8.5px] font-black border whitespace-nowrap ${
+                                    p.is_other_session
+                                      ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                                  }`}
+                                >
+                                  {p.academic_year_label}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 whitespace-nowrap align-middle">
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-block bg-slate-100 text-slate-800 px-2 py-0.5 rounded-md font-mono text-[11px] font-black border border-slate-200/80 shadow-2xs whitespace-nowrap">
+                      <td className="px-2.5 sm:px-3 py-2.5 whitespace-nowrap align-middle">
+                        <div className="flex items-center gap-1">
+                          <span className="inline-block bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded-md font-mono text-[10.5px] font-black border border-slate-200/80 whitespace-nowrap">
                             {p.ref || `RCP-${p.id?.substring(0, 8).toUpperCase()}`}
                           </span>
                           <button
@@ -1172,74 +1710,76 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                             className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition-colors cursor-pointer"
                             title="Copier le N° de reçu"
                           >
-                            {copiedId === p.id ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                            {copiedId === p.id ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
                           </button>
                         </div>
                       </td>
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 whitespace-nowrap align-middle">
-                        <span className="inline-block text-[10px] font-bold text-slate-700 uppercase tracking-tight bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/70 whitespace-nowrap">
+                      <td className="px-2.5 sm:px-3 py-2.5 whitespace-nowrap align-middle">
+                        <span className={`inline-block text-[10px] font-bold uppercase tracking-tight px-1.5 py-0.5 rounded-md border whitespace-nowrap ${
+                          isWalletCredit
+                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            : 'text-slate-700 bg-slate-100 border-slate-200/70'
+                        }`}>
                           {p.nature}
                         </span>
                       </td>
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 whitespace-nowrap align-middle">
-                        {getMethodBadge(p.payment_method)}
+                      <td className="px-2.5 sm:px-3 py-2.5 whitespace-nowrap align-middle">
+                        {getMethodBadge(p.payment_method, isWalletCredit)}
                       </td>
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 text-right whitespace-nowrap align-middle">
+                      <td className="px-2.5 sm:px-3 py-2.5 text-right whitespace-nowrap align-middle tabular-nums">
                         {p.currency === 'USD' || p.is_foreign_currency ? (
-                          <div className="space-y-0.5">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <span className="px-1.5 py-0.5 rounded bg-teal-100/80 text-teal-900 text-[10px] font-black border border-teal-300/70">
+                          <div className="space-y-0.5" title={!statusMeta.isCountedInTotal ? statusMeta.tooltip : undefined}>
+                            <div className="flex items-center justify-end gap-1">
+                              <span className="px-1 py-0.5 rounded bg-teal-100/80 text-teal-900 text-[9px] font-black border border-teal-300/70">
                                 USD
                               </span>
-                              <span className="text-xs font-black text-teal-900 font-mono">
-                                {(p.paid_amount ?? p.amount)?.toLocaleString('fr-FR')} USD
+                              <span className={`text-xs font-black font-mono ${isStruck ? 'line-through text-slate-400' : isWalletCredit ? 'text-indigo-700' : 'text-teal-900'}`}>
+                                {(p.paid_amount ?? p.amount)?.toLocaleString('fr-FR')}
                               </span>
                             </div>
-                            <span className="text-[10px] text-slate-500 font-bold block font-mono">
-                              Eq: {p.equiv_amount_htg?.toLocaleString('fr-FR')} HTG {p.exchange_rate_applied ? `(@${p.exchange_rate_applied})` : ''}
+                            <span className={`text-[10px] font-bold block font-mono ${isStruck ? 'line-through text-slate-400' : 'text-slate-500'}`}>
+                              Eq: {p.equiv_amount_htg?.toLocaleString('fr-FR')} HTG
                             </span>
                           </div>
                         ) : (
-                          <div className="space-y-0.5">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-100/80 text-emerald-900 text-[10px] font-black border border-emerald-300/70">
+                          <div className="space-y-0.5" title={!statusMeta.isCountedInTotal ? statusMeta.tooltip : undefined}>
+                            <div className="flex items-center justify-end gap-1">
+                              <span className={`px-1 py-0.5 rounded text-[9px] font-black border ${isWalletCredit ? 'bg-indigo-100/80 text-indigo-900 border-indigo-300/70' : 'bg-emerald-100/80 text-emerald-900 border-emerald-300/70'}`}>
                                 HTG
                               </span>
-                              <span className="text-xs font-black text-emerald-900 font-mono">
-                                {(p.paid_amount ?? p.amount)?.toLocaleString('fr-FR')} HTG
+                              <span className={`text-xs font-black font-mono ${isStruck ? 'line-through text-slate-400' : isWalletCredit ? 'text-indigo-700' : 'text-emerald-900'}`}>
+                                {(p.paid_amount ?? p.amount)?.toLocaleString('fr-FR')}
                               </span>
                             </div>
                             {p.planned_usd_bareme > 0 && (
                               <span className="text-[10px] text-amber-700 font-bold block font-mono">
-                                Barème: ${p.planned_usd_bareme} USD {p.exchange_rate_applied ? `(@${p.exchange_rate_applied})` : ''}
+                                Barème: ${p.planned_usd_bareme}
                               </span>
                             )}
                           </div>
                         )}
                       </td>
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 text-center whitespace-nowrap align-middle">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-tight whitespace-nowrap border ${
-                          p.payment_method?.includes('EN ATTENTE') 
-                            ? 'bg-amber-50 text-amber-700 border-amber-200' 
-                            : p.status === 'ANNULE' 
-                              ? 'bg-rose-50 text-rose-700 border-rose-200' 
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        }`}>
-                          {p.payment_method?.includes('EN ATTENTE') ? 'En attente' : p.status === 'ANNULE' ? 'Annulé' : 'Validé'}
+                      <td className="px-2.5 sm:px-3 py-2.5 text-center whitespace-nowrap align-middle">
+                        <span
+                          title={statusMeta.tooltip}
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-black uppercase tracking-tight whitespace-nowrap border ${statusMeta.badgeClass}`}
+                        >
+                          {statusMeta.shortLabel}
                         </span>
                       </td>
-                      <td className="px-3.5 sm:px-4 py-3 sm:py-3.5 text-right whitespace-nowrap align-middle print:hidden">
+                      <td className="px-2.5 sm:px-3 py-2.5 text-right whitespace-nowrap align-middle print:hidden">
                         <button 
                           onClick={() => handleOpenPreview(p)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold rounded-lg text-[11px] uppercase tracking-tight shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold rounded-lg text-[10.5px] tracking-tight shadow-2xs transition-all cursor-pointer whitespace-nowrap"
                           title="Réimprimer ce reçu"
                         >
                           <Printer size={12} />
-                          <span>Réimprimer</span>
+                          <span className="hidden sm:inline">Reçu</span>
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                   
                   {!loading && filteredPayments.length === 0 && (
                     <tr>
@@ -1278,14 +1818,19 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 {/* PIED DE TABLEAU COMPTABLE RIGOUREUX */}
                 {!loading && filteredPayments.length > 0 && (
                   <tfoot className={isScrollHeightMode || itemsPerPage >= 9999 ? 'sticky bottom-0 z-20 shadow-md' : ''}>
-                    {/* Ligne 1 : Sous-total de la page affichée */}
+                    {/* Ligne 1 : Sous-total validé de la page affichée */}
                     <tr className="bg-slate-100 border-t-2 border-slate-200 text-slate-700 font-extrabold text-xs">
                       <td colSpan={5} className="bg-slate-100 px-4 py-3 text-right">
                         <span className="text-[11px] uppercase tracking-wider text-slate-500 font-black">
                           {itemsPerPage >= 9999 
-                            ? `Total Liste Complète (${paginatedPayments.length} reçu${paginatedPayments.length > 1 ? 's' : ''}) :`
-                            : `Sous-total Page ${currentPage} (${paginatedPayments.length} reçu${paginatedPayments.length > 1 ? 's' : ''}) :`}
+                            ? `Recettes Effectives Liste Complète (${receiptsPageSubtotals.validCount}/${paginatedPayments.length}) :`
+                            : `Sous-total Recettes Page ${currentPage} (${receiptsPageSubtotals.validCount}/${paginatedPayments.length}) :`}
                         </span>
+                        {receiptsPageSubtotals.nonRevenueCount > 0 && (
+                          <span className="block text-[10px] text-amber-700 font-bold mt-0.5">
+                            Hors recettes ({formatExcludedBreakdown(receiptsPageSubtotals)}) • Total brut : {receiptsPageSubtotals.grossEquivHTG.toLocaleString('fr-FR')} HTG
+                          </span>
+                        )}
                       </td>
                       <td className="bg-slate-100 px-4 py-3 text-right whitespace-nowrap font-mono font-black text-xs">
                         {receiptsPageSubtotals.foreignUSD > 0 && receiptsPageSubtotals.localHTG === 0 ? (
@@ -1309,12 +1854,17 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                       <td colSpan={2} className="bg-slate-100 px-4 py-3"></td>
                     </tr>
 
-                    {/* Ligne 2 : Total de la sélection / période filtrée */}
+                    {/* Ligne 2 : Total validé de la sélection / période filtrée */}
                     <tr className="bg-slate-950 text-white font-extrabold text-xs border-t border-indigo-900/60">
                       <td colSpan={5} className="bg-slate-950 px-4 py-3.5 text-right">
                         <span className="text-[11px] uppercase tracking-wider text-indigo-300 font-black">
-                          Total Sélection ({filteredPayments.length} reçu{filteredPayments.length > 1 ? 's' : ''}) :
+                          Total Recettes Effectives ({receiptsFilteredTotals.validCount}/{filteredPayments.length} reçu{filteredPayments.length > 1 ? 's' : ''}) :
                         </span>
+                        {receiptsFilteredTotals.nonRevenueCount > 0 && (
+                          <span className="block text-[10px] text-amber-300 font-bold mt-0.5">
+                            Hors recettes ({formatExcludedBreakdown(receiptsFilteredTotals)}) • Total brut : {receiptsFilteredTotals.grossEquivHTG.toLocaleString('fr-FR')} HTG
+                          </span>
+                        )}
                       </td>
                       <td className="bg-slate-950 px-4 py-3.5 text-right whitespace-nowrap font-mono font-black text-xs text-white">
                         {receiptsFilteredTotals.foreignUSD > 0 && receiptsFilteredTotals.localHTG === 0 ? (
@@ -1474,22 +2024,25 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
         </>
       ) : (
-        /* ASSISTANT D'ÉMISSION ERGONOMIQUE */
-        <div className="max-w-6xl mx-auto animate-in slide-in-from-bottom-8 duration-500 print:hidden space-y-8">
+        /* ASSISTANT D'ÉMISSION COMPACT & FLUIDE */
+        <div className="max-w-6xl mx-auto animate-in fade-in duration-300 print:hidden space-y-3.5 sm:space-y-4">
           
           {/* BARRE DE SÉLECTION */}
-          <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 p-3.5 sm:p-5 flex flex-col md:flex-row items-end gap-3 sm:gap-4">
-            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 w-full">
+          <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 p-3 sm:p-4 flex flex-col md:flex-row items-stretch md:items-end gap-2.5 sm:gap-3">
+            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3 w-full">
               {/* 1. Session */}
-              <div className="space-y-1.5 min-w-0">
-                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider ml-1 flex items-center gap-1.5 whitespace-nowrap">
+              <div className="space-y-1 min-w-0">
+                <label className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 whitespace-nowrap">
                   <Calendar size={13} className="text-indigo-600 shrink-0" />
-                  <span>1. Session {terminology.academicYear.includes('Académique') ? 'Académique' : 'Scolaire'}</span>
+                  <span>1. {terminology.academicYear}</span>
                 </label>
                 <AcademicSessionPill
                   academicYears={academicYears}
                   selectedYearId={genYear}
-                  onSelectYear={(yearId) => setGenYear(yearId)}
+                  onSelectYear={(yearId) => {
+                    setGenYear(yearId);
+                    setSelectedGenStudent(null);
+                  }}
                   variant="field"
                   size="sm"
                   colorScheme="indigo"
@@ -1498,11 +2051,22 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* 2. Classe / Option */}
-              <div className="space-y-1.5 min-w-0">
-                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider ml-1 flex items-center gap-1.5 whitespace-nowrap">
-                  <Layers size={13} className="text-indigo-600 shrink-0" />
-                  <span>2. {terminology.option}</span>
-                </label>
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center justify-between gap-1">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 whitespace-nowrap">
+                    <Layers size={13} className="text-indigo-600 shrink-0" />
+                    <span>2. {terminology.option}</span>
+                  </label>
+                  {genClass && (
+                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border ${
+                      availableStudentsForGen.length > 0
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                    }`}>
+                      {availableStudentsForGen.length} inscrit{availableStudentsForGen.length > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
                 <ClassSelectorPill
                   classes={classes}
                   selectedClassId={genClass}
@@ -1520,11 +2084,11 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 />
               </div>
 
-              {/* 3. Choisir Élève */}
-              <div className="space-y-1.5 min-w-0">
-                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider ml-1 flex items-center gap-1.5 whitespace-nowrap">
+              {/* 3. Choisir Apprenant */}
+              <div className="space-y-1 min-w-0 sm:col-span-2 lg:col-span-1">
+                <label className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider ml-0.5 flex items-center gap-1.5 whitespace-nowrap">
                   <User size={13} className="text-indigo-600 shrink-0" />
-                  <span>3. Choisir {terminology.student.toLowerCase()}</span>
+                  <span>3. {terminology.student}</span>
                 </label>
                 <SelectPill
                   options={studentGenOptions}
@@ -1533,7 +2097,12 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                     const student = availableStudentsForGen.find(s => s.id === val);
                     setSelectedGenStudent(student || null);
                   }}
-                  placeholder={availableStudentsForGen.length === 0 ? "Aucun élève disponible" : `Choisir un(e) ${terminology.student.toLowerCase()}...`}
+                  placeholder={
+                    availableStudentsForGen.length === 0
+                      ? `Aucun(e) ${terminology.student.toLowerCase()} inscrit(e) sur cette session`
+                      : `Choisir un(e) ${terminology.student.toLowerCase()}...`
+                  }
+                  searchPlaceholder={`Rechercher un(e) ${terminology.student.toLowerCase()}...`}
                   searchable={true}
                   variant="field"
                   size="sm"
@@ -1547,171 +2116,227 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
             {selectedGenStudent && (
               <button 
                 onClick={() => setSelectedGenStudent(null)}
-                className="p-2.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-xl transition-all active:scale-95 border border-rose-200/70 shrink-0 cursor-pointer"
+                className="p-2 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-xl transition-all active:scale-95 border border-rose-200/70 shrink-0 cursor-pointer self-end"
                 title="Effacer la sélection"
               >
-                <RefreshCcw size={16} />
+                <RefreshCcw size={15} />
               </button>
             )}
           </div>
 
-          {/* TABLEAU DES PAIEMENTS DE L'ÉLÈVE (ERGONOMIE MAXIMALE) */}
+          {/* TABLEAU DES PAIEMENTS DE L'APPRENANT (COMPACT & LISIBLE) */}
           {selectedGenStudent ? (
-            <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500">
+            <div className="space-y-3.5 animate-in fade-in duration-300">
               
-              {/* Profil rapide de l'élève */}
-              <div className="bg-slate-900 p-8 rounded-[2rem] text-white shadow-sm flex flex-col md:flex-row items-center justify-between gap-8 border-b-[6px] border-b-emerald-500">
-                <div className="flex items-center gap-6">
-                  <div className="w-20 h-20 bg-white/10 rounded-2xl flex items-center justify-center font-bold text-3xl border border-white/10 shadow-xl">
+              {/* Profil rapide */}
+              <div className="bg-slate-900 p-4 sm:p-5 rounded-2xl text-white shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b-4 border-b-emerald-500">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 bg-white/10 rounded-xl flex items-center justify-center font-bold text-xl sm:text-2xl border border-white/10 shrink-0">
                     {selectedGenStudent.name.charAt(0).toUpperCase()}
                   </div>
-                  <div>
-                    <h3 className="text-2xl font-bold tracking-tight leading-none">{selectedGenStudent.name}</h3>
-                    <div className="flex items-center gap-3 mt-3">
-                      <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest bg-white/5 px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-1.5">
-                        <ShieldCheck size={12} className="text-emerald-400" />
-                        ID: {selectedGenStudent.id.substring(0,8)}
+                  <div className="min-w-0">
+                    <h3 className="text-lg sm:text-xl font-bold tracking-tight leading-tight truncate">{selectedGenStudent.name}</h3>
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                      <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider bg-white/5 px-2 py-0.5 rounded-md border border-white/10 flex items-center gap-1">
+                        <ShieldCheck size={11} className="text-emerald-400" />
+                        {selectedGenStudent.reference_number || `ID: ${selectedGenStudent.id.substring(0, 8)}`}
                       </span>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                        {classes.find(c => c.id === genClass)?.name}
+                      <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">
+                        {classesById.get(genClass)?.name || 'N/A'}
                       </span>
+                      {genYearObj?.label && (
+                        <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-md">
+                          {genYearObj.label}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
-                <div className="bg-white/5 px-6 sm:px-8 py-4 sm:py-5 rounded-2xl border border-white/10 text-center md:text-right font-mono">
-                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1">Total Encaissé</p>
+                <div className="bg-white/5 px-4 py-2.5 rounded-xl border border-white/10 text-left sm:text-right font-mono tabular-nums shrink-0">
+                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                    {studentHistoryTotals.nonRevenueCount > 0 ? 'Recettes Validées' : 'Total Encaissé'}
+                  </p>
                   {studentHistoryTotals.foreignUSD > 0 && studentHistoryTotals.localHTG === 0 ? (
                     <>
-                      <p className="text-2xl sm:text-3xl font-black text-teal-300 tracking-tight whitespace-nowrap">
-                        {studentHistoryTotals.foreignUSD.toLocaleString('fr-FR')} <span className="text-sm font-bold">USD</span>
+                      <p className="text-xl sm:text-2xl font-black text-teal-300 tracking-tight whitespace-nowrap">
+                        {studentHistoryTotals.foreignUSD.toLocaleString('fr-FR')} <span className="text-xs font-bold">USD</span>
                       </p>
-                      <p className="text-xs text-emerald-300 font-extrabold whitespace-nowrap mt-1">
-                        Total Équivalent : {studentHistoryTotals.totalEquivHTG.toLocaleString('fr-FR')} HTG
+                      <p className="text-[10.5px] text-emerald-300 font-extrabold whitespace-nowrap">
+                        Eq: {studentHistoryTotals.totalEquivHTG.toLocaleString('fr-FR')} HTG
                       </p>
                     </>
                   ) : studentHistoryTotals.foreignUSD > 0 ? (
                     <>
-                      <p className="text-2xl sm:text-3xl font-black text-emerald-300 tracking-tight whitespace-nowrap">
-                        {studentHistoryTotals.totalEquivHTG.toLocaleString('fr-FR')} <span className="text-sm font-bold">HTG (Eq)</span>
+                      <p className="text-xl sm:text-2xl font-black text-emerald-300 tracking-tight whitespace-nowrap">
+                        {studentHistoryTotals.totalEquivHTG.toLocaleString('fr-FR')} <span className="text-xs font-bold">HTG (Eq)</span>
                       </p>
-                      <p className="text-xs text-teal-200 font-bold whitespace-nowrap mt-1">
-                        Dont : {studentHistoryTotals.localHTG.toLocaleString('fr-FR')} HTG + {studentHistoryTotals.foreignUSD.toLocaleString('fr-FR')} USD
+                      <p className="text-[10.5px] text-teal-200 font-bold whitespace-nowrap">
+                        {studentHistoryTotals.localHTG.toLocaleString('fr-FR')} HTG + {studentHistoryTotals.foreignUSD.toLocaleString('fr-FR')} USD
                       </p>
                     </>
                   ) : (
-                    <p className="text-2xl sm:text-3xl font-black text-emerald-400 tracking-tight whitespace-nowrap">
-                      {studentHistoryTotals.localHTG.toLocaleString('fr-FR')} <span className="text-sm font-bold">HTG</span>
+                    <p className="text-xl sm:text-2xl font-black text-emerald-400 tracking-tight whitespace-nowrap">
+                      {studentHistoryTotals.localHTG.toLocaleString('fr-FR')} <span className="text-xs font-bold">HTG</span>
+                    </p>
+                  )}
+                  {studentHistoryTotals.nonRevenueCount > 0 && (
+                    <p className="text-[10px] text-amber-300 font-bold whitespace-nowrap mt-0.5">
+                      Hors recettes : {formatExcludedBreakdown(studentHistoryTotals)} • Brut : {studentHistoryTotals.grossEquivHTG.toLocaleString('fr-FR')} HTG
                     </p>
                   )}
                 </div>
               </div>
 
               {/* TABLEAU DE LISTE PAIEMENT */}
-              <div className="bg-white rounded-[2rem] shadow-sm border border-slate-200/60 overflow-hidden">
-                <div className="px-8 py-6 border-b border-slate-50 flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 bg-slate-100 text-slate-600 rounded-xl flex items-center justify-center">
-                       <Clock size={20} />
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
+                <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 bg-slate-100 text-slate-600 rounded-lg flex items-center justify-center shrink-0">
+                      <Clock size={16} />
                     </div>
                     <div>
-                      <h4 className="text-lg font-bold text-slate-900 tracking-tight">Historique des versements</h4>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">{studentPaymentsHistory.length} transaction(s) trouvée(s)</p>
+                      <h4 className="text-sm font-bold text-slate-900 tracking-tight leading-tight">Historique des versements</h4>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                        {studentPaymentsHistory.length} transaction{studentPaymentsHistory.length > 1 ? 's' : ''} sur cette session
+                        {studentHistoryTotals.nonRevenueCount > 0 && (
+                          <span className="ml-1.5 text-amber-600">
+                            • {studentHistoryTotals.validCount} recette{studentHistoryTotals.validCount > 1 ? 's' : ''} ({formatExcludedBreakdown(studentHistoryTotals)})
+                          </span>
+                        )}
+                      </p>
                     </div>
                   </div>
+                  {genYearObj && (genYearObj.created_at || genYearObj.start_date) && (
+                    <span className="text-[10px] text-slate-500 font-semibold bg-slate-50 border border-slate-200/80 px-2 py-1 rounded-lg tabular-nums">
+                      Session créée le {formatLocalDateFR(genYearObj.created_at) || '—'}
+                      {genYearObj.start_date ? ` • Cours : ${formatLocalDateFR(genYearObj.start_date)}` : ''}
+                    </span>
+                  )}
                 </div>
 
                 {studentPaymentsHistory.length > 0 ? (
                   <div className="w-full overflow-x-auto table-scrollbar touch-pan-x overscroll-x-contain">
-                    <table className="w-full text-left border-collapse min-w-[720px]">
+                    <table className="w-full text-left border-collapse min-w-[740px]">
                       <thead>
-                        <tr className="bg-slate-50 text-slate-500 text-[10px] font-bold uppercase tracking-widest border-b border-slate-100">
-                          <th className="px-4 py-3.5 whitespace-nowrap w-[130px]">Date & Heure</th>
-                          <th className="px-4 py-3.5 whitespace-nowrap w-[125px]">Référence</th>
-                          <th className="px-4 py-3.5 whitespace-nowrap w-[130px]">Nature</th>
-                          <th className="px-4 py-3.5 whitespace-nowrap w-[110px]">Mode</th>
-                          <th className="px-4 py-3.5 text-right whitespace-nowrap w-[150px]">Montant</th>
-                          <th className="px-4 py-3.5 text-right whitespace-nowrap w-[130px]">Action</th>
+                        <tr className="bg-slate-50 text-slate-500 text-[10px] font-bold uppercase tracking-wider border-b border-slate-200/80">
+                          <th className="px-3 sm:px-4 py-2.5 whitespace-nowrap">Date</th>
+                          <th className="px-3 sm:px-4 py-2.5 whitespace-nowrap">Référence</th>
+                          <th className="px-3 sm:px-4 py-2.5 whitespace-nowrap">Nature</th>
+                          <th className="px-3 sm:px-4 py-2.5 whitespace-nowrap">Mode</th>
+                          <th className="px-3 sm:px-4 py-2.5 text-center whitespace-nowrap">Statut</th>
+                          <th className="px-3 sm:px-4 py-2.5 text-right whitespace-nowrap">Montant</th>
+                          <th className="px-3 sm:px-4 py-2.5 text-right whitespace-nowrap">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
-                        {studentPaymentsHistory.map((p) => (
-                          <tr key={p.id} className="group hover:bg-slate-50/80 transition-colors">
-                            <td className="px-4 py-3.5 whitespace-nowrap align-middle">
-                              <div className="flex items-center gap-2">
-                                <Calendar size={13} className="text-blue-600 shrink-0 hidden sm:block" />
-                                <div>
-                                  <p className="font-bold text-slate-900 text-xs whitespace-nowrap">{p.date}</p>
-                                  <p className="text-[10px] text-slate-400 font-mono font-bold whitespace-nowrap">{p.time}</p>
-                                </div>
+                        {studentPaymentsHistory.map((p) => {
+                          const statusMeta: ReceiptStatusMeta = p.receipt_status || getReceiptStatusMeta(p);
+                          const isWalletCredit = statusMeta.code === 'WALLET_CREDIT';
+                          const isStruck = !statusMeta.isCountedInTotal && !isWalletCredit;
+                          const dateAudit: SessionDateAuditMeta | undefined = p.session_date_audit;
+                          return (
+                          <tr key={p.id} className={`group transition-colors ${isStruck ? 'bg-slate-50/70 opacity-80 hover:bg-slate-100/70' : isWalletCredit ? 'bg-indigo-50/25 hover:bg-indigo-50/50' : 'hover:bg-slate-50/80'}`}>
+                            <td className="px-3 sm:px-4 py-2.5 whitespace-nowrap align-middle">
+                              <div className="leading-tight space-y-0.5">
+                                <p className="font-bold text-slate-900 text-xs whitespace-nowrap tabular-nums">{p.date}</p>
+                                <p className="text-[10px] text-slate-400 font-mono font-bold whitespace-nowrap">{p.time}</p>
+                                {dateAudit?.label && (
+                                  <span
+                                    title={dateAudit.tooltip}
+                                    className={`inline-flex items-center px-1.5 py-0 rounded text-[8.5px] font-black uppercase tracking-tight border whitespace-nowrap ${dateAudit.badgeClass}`}
+                                  >
+                                    {dateAudit.label}
+                                  </span>
+                                )}
                               </div>
                             </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap align-middle">
-                              <span className="inline-block bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold border border-slate-200/70 whitespace-nowrap">
-                                RCP-{p.id.substring(0, 8)}
+                            <td className="px-3 sm:px-4 py-2.5 whitespace-nowrap align-middle">
+                              <span className="inline-block bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-mono text-[10.5px] font-bold border border-slate-200/80 whitespace-nowrap">
+                                {p.ref || `RCP-${p.id?.substring(0, 8).toUpperCase()}`}
                               </span>
                             </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap align-middle">
-                              <div className="flex items-center gap-1.5">
-                                <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
-                                <span className="inline-block text-[10px] font-bold text-slate-700 uppercase tracking-tight bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/70 whitespace-nowrap">
+                            <td className="px-3 sm:px-4 py-2.5 whitespace-nowrap align-middle">
+                              <div className="flex items-center gap-1.5" title={statusMeta.tooltip}>
+                                {renderReceiptStatusIcon(statusMeta.code)}
+                                <span className={`inline-block text-[10px] font-bold uppercase tracking-tight px-2 py-0.5 rounded-md border whitespace-nowrap ${
+                                  isWalletCredit
+                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : 'text-slate-700 bg-slate-100 border-slate-200/70'
+                                }`}>
                                   {p.nature}
                                 </span>
                               </div>
                             </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap align-middle">
-                              {getMethodBadge(p.payment_method)}
+                            <td className="px-3 sm:px-4 py-2.5 whitespace-nowrap align-middle">
+                              {getMethodBadge(p.payment_method, isWalletCredit)}
                             </td>
-                            <td className="px-4 py-3.5 text-right whitespace-nowrap align-middle">
+                            <td className="px-3 sm:px-4 py-2.5 text-center whitespace-nowrap align-middle">
+                              <span
+                                title={statusMeta.tooltip}
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[9.5px] font-black uppercase tracking-tight whitespace-nowrap border ${statusMeta.badgeClass}`}
+                              >
+                                {statusMeta.label}
+                              </span>
+                            </td>
+                            <td className="px-3 sm:px-4 py-2.5 text-right whitespace-nowrap align-middle tabular-nums">
                               {p.currency === 'USD' || p.is_foreign_currency ? (
-                                <div className="space-y-0.5">
-                                  <div className="flex items-center justify-end gap-1.5">
-                                    <span className="px-1.5 py-0.5 rounded bg-teal-100/80 text-teal-900 text-[10px] font-black border border-teal-300/70">
+                                <div className="space-y-0.5" title={!statusMeta.isCountedInTotal ? statusMeta.tooltip : undefined}>
+                                  <div className="flex items-center justify-end gap-1">
+                                    <span className="px-1 py-0.5 rounded bg-teal-100/80 text-teal-900 text-[9px] font-black border border-teal-300/70">
                                       USD
                                     </span>
-                                    <span className="text-xs font-black text-teal-900 font-mono">
-                                      {p.original_amount?.toLocaleString('fr-FR')} USD
+                                    <span className={`text-xs font-black font-mono ${isStruck ? 'line-through text-slate-400' : isWalletCredit ? 'text-indigo-700' : 'text-teal-900'}`}>
+                                      {(p.paid_amount ?? p.original_amount)?.toLocaleString('fr-FR')} USD
                                     </span>
                                   </div>
-                                  <span className="text-[10px] text-slate-500 font-bold block font-mono">
-                                    Eq: {p.amount?.toLocaleString('fr-FR')} HTG {p.exchange_rate_applied ? `(@${p.exchange_rate_applied})` : ''}
+                                  <span className={`text-[10px] font-bold block font-mono ${isStruck ? 'line-through text-slate-400' : 'text-slate-500'}`}>
+                                    Eq: {p.equiv_amount_htg?.toLocaleString('fr-FR')} HTG {p.exchange_rate_applied ? `(@${p.exchange_rate_applied})` : ''}
                                   </span>
                                 </div>
                               ) : (
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100/80 text-emerald-900 text-[10px] font-black border border-emerald-300/70">
+                                <div className="flex items-center justify-end gap-1" title={!statusMeta.isCountedInTotal ? statusMeta.tooltip : undefined}>
+                                  <span className={`px-1 py-0.5 rounded text-[9px] font-black border ${isWalletCredit ? 'bg-indigo-100/80 text-indigo-900 border-indigo-300/70' : 'bg-emerald-100/80 text-emerald-900 border-emerald-300/70'}`}>
                                     HTG
                                   </span>
-                                  <span className="text-xs font-black text-emerald-900 font-mono">
-                                    {p.amount?.toLocaleString('fr-FR')} HTG
+                                  <span className={`text-xs font-black font-mono ${isStruck ? 'line-through text-slate-400' : isWalletCredit ? 'text-indigo-700' : 'text-emerald-900'}`}>
+                                    {(p.paid_amount ?? p.amount)?.toLocaleString('fr-FR')} HTG
                                   </span>
                                 </div>
                               )}
                             </td>
-                            <td className="px-4 py-3.5 text-right whitespace-nowrap align-middle">
+                            <td className="px-3 sm:px-4 py-2.5 text-right whitespace-nowrap align-middle">
                               <button 
                                 onClick={() => handleOpenPreview(p)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold rounded-lg text-[11px] uppercase tracking-tight shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold rounded-lg text-[10.5px] tracking-tight shadow-2xs transition-all cursor-pointer whitespace-nowrap"
                               >
                                 <Printer size={12} />
-                                <span>Imprimer Reçu</span>
+                                <span>Imprimer</span>
                               </button>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                       <tfoot>
-                        <tr className="bg-slate-900 text-white font-extrabold text-xs border-t-2 border-slate-800">
-                          <td colSpan={4} className="px-4 py-3.5 text-right">
-                            <span className="text-[11px] uppercase tracking-wider text-slate-400 font-black">
-                              Total Reçu pour {selectedGenStudent.name} :
+                        <tr className="bg-slate-900 text-white font-extrabold text-xs border-t border-slate-800 tabular-nums">
+                          <td colSpan={5} className="px-3 sm:px-4 py-2.5 text-right">
+                            <span className="text-[10.5px] uppercase tracking-wider text-slate-400 font-black">
+                              {studentHistoryTotals.nonRevenueCount > 0
+                                ? `Recettes Validées pour ${selectedGenStudent.name} (${studentHistoryTotals.validCount}/${studentPaymentsHistory.length}) :`
+                                : `Total Reçu pour ${selectedGenStudent.name} :`}
                             </span>
+                            {studentHistoryTotals.nonRevenueCount > 0 && (
+                              <span className="block text-[10px] text-amber-300 font-bold mt-0.5">
+                                Hors recettes ({formatExcludedBreakdown(studentHistoryTotals)}) • Total brut : {studentHistoryTotals.grossEquivHTG.toLocaleString('fr-FR')} HTG
+                              </span>
+                            )}
                           </td>
-                          <td className="px-4 py-3.5 text-right whitespace-nowrap font-mono font-black text-xs text-white">
+                          <td className="px-3 sm:px-4 py-2.5 text-right whitespace-nowrap font-mono font-black text-xs text-white">
                             {studentHistoryTotals.foreignUSD > 0 && studentHistoryTotals.localHTG === 0 ? (
                               <>
                                 <span className="text-teal-300 text-xs font-black">{studentHistoryTotals.foreignUSD.toLocaleString('fr-FR')} USD</span>
                                 <span className="block text-[10px] text-emerald-300 font-extrabold">
-                                  Total Équivalent : {studentHistoryTotals.totalEquivHTG.toLocaleString('fr-FR')} HTG
+                                  Eq: {studentHistoryTotals.totalEquivHTG.toLocaleString('fr-FR')} HTG
                                 </span>
                               </>
                             ) : studentHistoryTotals.foreignUSD > 0 ? (
@@ -1725,33 +2350,35 @@ const ReceiptManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                               <span className="text-emerald-300 text-xs font-black">{studentHistoryTotals.localHTG.toLocaleString('fr-FR')} HTG</span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5"></td>
+                          <td className="px-3 sm:px-4 py-2.5"></td>
                         </tr>
                       </tfoot>
                     </table>
                   </div>
                 ) : (
-                  <div className="p-20 text-center space-y-6">
-                    <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto">
-                      <AlertCircle size={32} className="text-slate-300" />
+                  <div className="p-8 sm:p-10 text-center space-y-3">
+                    <div className="w-12 h-12 bg-slate-50 rounded-full flex items-center justify-center mx-auto border border-slate-100">
+                      <AlertCircle size={22} className="text-slate-300" />
                     </div>
                     <div>
-                      <p className="text-slate-900 font-bold">Aucune transaction trouvée</p>
-                      <p className="text-xs text-slate-500 font-medium mt-1">Vérifiez la session ou assurez-vous que le paiement a été validé.</p>
+                      <p className="text-slate-900 font-bold text-sm">Aucune transaction trouvée</p>
+                      <p className="text-xs text-slate-500 font-medium mt-0.5">
+                        Vérifiez la session ({genYearObj?.label || 'active'}) ou assurez-vous que le paiement a été validé.
+                      </p>
                     </div>
                   </div>
                 )}
               </div>
             </div>
           ) : (
-            <div className="bg-slate-50/50 p-20 rounded-[3rem] border-2 border-dashed border-slate-200 text-center space-y-6 max-w-4xl mx-auto">
-              <div className="w-20 h-20 bg-white rounded-2xl flex items-center justify-center mx-auto shadow-sm border border-slate-100">
-                <SearchCheck size={40} className="text-indigo-400 animate-pulse" />
+            <div className="bg-slate-50/70 px-6 py-10 sm:py-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-3 max-w-2xl mx-auto">
+              <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center mx-auto shadow-2xs border border-slate-200/80">
+                <SearchCheck size={24} className="text-indigo-500" />
               </div>
-              <div className="space-y-2">
-                <p className="text-slate-900 font-bold text-xl tracking-tight">Prêt à l'émission</p>
-                <p className="text-slate-500 font-medium text-sm max-w-md mx-auto leading-relaxed">
-                  Veuillez sélectionner un(e) {terminology.student.toLowerCase()} dans la liste contextuelle de sa {terminology.class.toLowerCase()} pour visualiser et imprimer ses reçus officiels.
+              <div className="space-y-1">
+                <p className="text-slate-900 font-bold text-base tracking-tight">Prêt à l'émission</p>
+                <p className="text-slate-500 font-medium text-xs max-w-md mx-auto leading-relaxed">
+                  Sélectionnez un(e) {terminology.student.toLowerCase()} inscrit(e) dans sa {terminology.class.toLowerCase()} pour la session choisie afin d'afficher et réimprimer ses reçus officiels.
                 </p>
               </div>
             </div>

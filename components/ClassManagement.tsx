@@ -145,7 +145,21 @@ export const getCollegeInnovationsDefaultCoefficient = (
 
 const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
-  const { terminology, school, currentCampusId, campuses } = useSchool();
+  const { terminology, school, currentCampusId, campuses, activeAcademicYear, selectedAcademicYear } = useSchool();
+  const effectiveAcademicYear = selectedAcademicYear || activeAcademicYear || null;
+  const effectiveYearId = effectiveAcademicYear?.id || null;
+  const campusNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    (campuses || []).forEach((c) => {
+      if (c?.id && c?.name) map.set(c.id, c.name);
+    });
+    return map;
+  }, [campuses]);
+  const activeCampusLabel = useMemo(() => {
+    if (!campuses || campuses.length <= 1 || !currentCampusId) return null;
+    return campusNameById.get(currentCampusId) || null;
+  }, [campuses, currentCampusId, campusNameById]);
+  const showCampusBadgeOnCard = Boolean(campuses && campuses.length > 1 && !currentCampusId);
   const siegeCampus = campuses?.find(
     (c) =>
       c.name.toLowerCase().includes("siège") ||
@@ -1071,28 +1085,63 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       if (assocError) throw assocError;
 
-      const { data: studentsData } = await supabase
-        .from("students")
-        .select("id, class_id")
+      // Compter uniquement les inscriptions valides de la session active/sélectionnée (même source que Assigner un cours)
+      let enrollmentsQuery = supabase
+        .from("enrollments")
+        .select("student_id, class_id, status")
         .eq("school_id", mySchool);
 
-      const resolvedAssoc = (assocData || []).map((a: any) => {
+      if (effectiveYearId) {
+        enrollmentsQuery = enrollmentsQuery.eq("academic_year_id", effectiveYearId);
+      }
+
+      const { data: enrollmentsData, error: enrollmentsErr } = await enrollmentsQuery;
+      if (enrollmentsErr) {
+        console.warn("Erreur lecture enrollments dans ClassManagement:", enrollmentsErr.message);
+      }
+
+      const invalidEnrollStatuses = new Set([
+        "ANNULE", "ANNULÉ", "CANCELLED", "REJECTED", "REJETE", "REJETÉ"
+      ]);
+      const enrolledStudentsByClass = new Map<string, Set<string>>();
+      (enrollmentsData || []).forEach((e: any) => {
+        if (!e?.class_id || !e?.student_id) return;
+        const st = String(e.status || "").toUpperCase();
+        if (invalidEnrollStatuses.has(st)) return;
+        let bucket = enrolledStudentsByClass.get(e.class_id);
+        if (!bucket) {
+          bucket = new Set<string>();
+          enrolledStudentsByClass.set(e.class_id, bucket);
+        }
+        bucket.add(String(e.student_id));
+      });
+
+      const validSubjectIds = new Set((subjectsRes.data || []).map((s: any) => String(s.id)));
+      const seenClassSubjectPairs = new Set<string>();
+      const resolvedAssoc: any[] = [];
+
+      (assocData || []).forEach((a: any) => {
         const subj = Array.isArray(a.subject) ? a.subject[0] : a.subject;
-        const fallbackSubj = subj || (subjectsRes.data || []).find((s: any) => s.id === a.subject_id);
+        const fallbackSubj = subj || (subjectsRes.data || []).find((s: any) => String(s.id) === String(a.subject_id));
+        if (!a?.class_id || !a?.subject_id || !fallbackSubj || !validSubjectIds.has(String(a.subject_id))) {
+          return;
+        }
+        const pairKey = `${a.class_id}::${a.subject_id}`;
+        if (seenClassSubjectPairs.has(pairKey)) return;
+        seenClassSubjectPairs.add(pairKey);
         const coef = Number(a.coefficient) || Number(fallbackSubj?.coefficient) || 1;
-        return {
+        resolvedAssoc.push({
           ...a,
           coefficient: coef,
           subject: fallbackSubj
-        };
+        });
       });
 
       const enrichedClasses = (classesRes.data || []).map((cls) => ({
         ...cls,
         subjects_count:
-          resolvedAssoc.filter((a: any) => a.class_id === cls.id).length || 0,
-        students_count:
-          studentsData?.filter((s: any) => s.class_id === cls.id).length || 0,
+          resolvedAssoc.filter((a: any) => String(a.class_id) === String(cls.id)).length || 0,
+        students_count: enrolledStudentsByClass.get(cls.id)?.size || 0,
       }));
 
       setClasses(enrichedClasses);
@@ -1104,7 +1153,7 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [user.school_id, currentCampusId]);
+  }, [user.school_id, currentCampusId, effectiveYearId]);
 
   useEffect(() => {
     fetchData();
@@ -3605,9 +3654,27 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
           <div className="w-8 h-8 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center border border-blue-100 shrink-0">
             <GraduationCap size={17} />
           </div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
-            Structure Académique
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+              Structure Académique
+            </h2>
+            {(effectiveAcademicYear?.label || activeCampusLabel) && (
+              <p className="text-[11px] text-slate-500 flex items-center gap-1.5 truncate">
+                {effectiveAcademicYear?.label && (
+                  <span className="truncate">Session {effectiveAcademicYear.label}</span>
+                )}
+                {effectiveAcademicYear?.label && activeCampusLabel && (
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                )}
+                {activeCampusLabel && (
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <Building2 size={10} className="text-amber-600 shrink-0" />
+                    <span className="truncate">{activeCampusLabel}</span>
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -3763,45 +3830,67 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                               0
                             );
                             const studentCount = cls.students_count || 0;
+                            const subjectCount = cls.subjects_count || 0;
+                            const campusLabel = showCampusBadgeOnCard && cls.campus_id ? campusNameById.get(cls.campus_id) : null;
+                            const studentUnit = academicTab === "Universitaire"
+                              ? (studentCount > 1 ? "étudiants" : "étudiant")
+                              : academicTab === "Professionnelle"
+                              ? (studentCount > 1 ? "apprenants" : "apprenant")
+                              : (studentCount > 1 ? terminology.students.toLowerCase() : terminology.student.toLowerCase());
+                            const subjectUnit = academicTab === "Universitaire"
+                              ? "UE"
+                              : academicTab === "Professionnelle"
+                              ? (subjectCount > 1 ? "modules" : "module")
+                              : (subjectCount > 1 ? terminology.subjects.toLowerCase() : terminology.subject.toLowerCase());
 
                             return (
                               <div
                                 key={cls.id}
-                                className="bg-white rounded-xl p-3 border border-slate-200/80 hover:shadow-sm hover:border-blue-300 transition-all group flex flex-col justify-between gap-2.5"
+                                className="bg-white rounded-xl p-3 border border-slate-200/80 hover:shadow-xs hover:border-blue-300 transition-colors group flex flex-col justify-between gap-2.5 min-w-0"
                               >
-                                <div className="space-y-2">
+                                <div className="space-y-2 min-w-0">
                                   <div className="flex justify-between items-center gap-2">
                                     <div className="flex items-center gap-2 min-w-0">
                                       <div className="w-7 h-7 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-colors shrink-0">
                                         <GraduationCap size={15} />
                                       </div>
-                                      <h4 className="text-sm font-bold text-slate-900 leading-tight truncate">
-                                        {formatDisciplineName(cls.name)}
-                                        {getRomanSuffix(cls.name) && (
-                                          <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-blue-50 text-blue-800 border border-blue-200 align-middle">
-                                            Niv. {getRomanSuffix(cls.name)}
-                                          </span>
+                                      <div className="min-w-0">
+                                        <h4 className="text-sm font-bold text-slate-900 leading-tight truncate">
+                                          {formatDisciplineName(cls.name)}
+                                          {getRomanSuffix(cls.name) && (
+                                            <span className="ml-1.5 text-[10px] font-bold text-blue-700 align-middle">
+                                              Niv. {getRomanSuffix(cls.name)}
+                                            </span>
+                                          )}
+                                        </h4>
+                                        {campusLabel && (
+                                          <p className="text-[10px] text-slate-500 flex items-center gap-1 truncate mt-0.5">
+                                            <Building2 size={10} className="text-amber-600 shrink-0" />
+                                            <span className="truncate">{campusLabel}</span>
+                                          </p>
                                         )}
-                                      </h4>
+                                      </div>
                                     </div>
 
                                     {canEditStructure && (
                                       <div className="flex items-center gap-0.5 shrink-0">
                                         <button
+                                          type="button"
                                           onClick={() =>
                                             navigate(`/classes/modifier/${cls.id}`)
                                           }
-                                          className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
-                                          title="Modifier"
+                                          className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                                          title={`Modifier ${terminology.class.toLowerCase()}`}
                                         >
                                           <Edit2 size={13} />
                                         </button>
                                         <button
+                                          type="button"
                                           onClick={() =>
                                             triggerDeleteClass(cls.id, cls.name)
                                           }
-                                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                          title={`Supprimer`}
+                                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                          title={`Supprimer ${terminology.class.toLowerCase()}`}
                                         >
                                           <Trash2 size={13} />
                                         </button>
@@ -3809,29 +3898,27 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                                     )}
                                   </div>
 
-                                  <div className="flex items-center flex-wrap gap-1.5 text-[11px]">
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-                                      <Users size={10} />
-                                      {studentCount}{" "}
-                                      {academicTab === "Universitaire"
-                                        ? studentCount > 1 ? "étudiants" : "étudiant"
-                                        : academicTab === "Professionnelle"
-                                        ? studentCount > 1 ? "apprenants" : "apprenant"
-                                        : studentCount > 1 ? terminology.students.toLowerCase() : terminology.student.toLowerCase()}
+                                  <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[11px] tabular-nums">
+                                    <span
+                                      className="font-semibold text-emerald-700 whitespace-nowrap"
+                                      title={`Inscrits validés${effectiveAcademicYear?.label ? ` · Session ${effectiveAcademicYear.label}` : ''}`}
+                                    >
+                                      {studentCount} {studentUnit}
                                     </span>
-
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
-                                      <BookOpen size={10} />
-                                      {cls.subjects_count || 0}{" "}
-                                      {(cls.subjects_count || 0) > 1
-                                        ? terminology.subjects.toLowerCase()
-                                        : terminology.subject.toLowerCase()}
+                                    <span aria-hidden="true" className="text-slate-300">·</span>
+                                    <span
+                                      className="font-semibold text-indigo-700 whitespace-nowrap"
+                                      title="Programme officiel configuré"
+                                    >
+                                      {subjectCount} {subjectUnit}
                                     </span>
-
                                     {totalCoef > 0 && (
-                                      <span className="px-1.5 py-0.5 rounded-full font-bold text-indigo-600 bg-indigo-100/70">
-                                        {academicTab === "Universitaire" ? `${totalCoef} ECTS` : `Coef. ${totalCoef}`}
-                                      </span>
+                                      <>
+                                        <span aria-hidden="true" className="text-slate-300">·</span>
+                                        <span className="font-medium text-slate-600 whitespace-nowrap">
+                                          {academicTab === "Universitaire" ? `${totalCoef} ECTS` : `${terminology.creditsOrCoef} ${totalCoef}`}
+                                        </span>
+                                      </>
                                     )}
                                   </div>
 
@@ -3839,12 +3926,12 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                                     <span className="inline-flex items-center gap-1 min-w-0 truncate">
                                       <UserCheck size={12} className="text-slate-400 shrink-0" />
                                       <span className={cls.teacher_name ? "font-semibold text-slate-700 truncate" : "italic text-slate-400"}>
-                                        {cls.teacher_name || "Non attribué"}
+                                        {cls.teacher_name || "Titulaire non attribué"}
                                       </span>
                                     </span>
                                     {cls.room && (
-                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 shrink-0">
-                                        <Building2 size={10} />
+                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-600 shrink-0 whitespace-nowrap">
+                                        <Building2 size={10} className="text-slate-400" />
                                         {cls.room}
                                       </span>
                                     )}
@@ -3852,14 +3939,15 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                                 </div>
 
                                 <button
+                                  type="button"
                                   onClick={() => {
                                     setActiveTab("matrix");
-                                    window.scrollTo({ top: 300, behavior: "smooth" });
+                                    window.scrollTo({ top: 200, behavior: "smooth" });
                                   }}
-                                  className="w-full py-1.5 bg-slate-900 text-white rounded-lg text-xs font-bold hover:bg-blue-600 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                  className="w-full py-1.5 bg-slate-900 text-white rounded-lg text-xs font-bold hover:bg-blue-600 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                                 >
                                   <BookOpen size={12} />
-                                  <span>Programme &amp; Cours</span>
+                                  <span>Programme &amp; {academicTab === "Universitaire" ? "UE" : academicTab === "Professionnelle" ? "Modules" : "Cours"}</span>
                                 </button>
                               </div>
                             );
@@ -4275,104 +4363,117 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                             {groupClasses.length} {terminology.classes}
                           </span>
                         </div>
-                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 sm:gap-4">
-                          {groupClasses.map((cls) => (
-                            <div
-                              key={cls.id}
-                              className="bg-white rounded-xl shadow-xs border border-gray-200/80 overflow-hidden group hover:border-blue-300 hover:shadow-md transition-all flex flex-col justify-between"
-                            >
-                              <div>
-                                <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 bg-gray-50/80 border-b border-gray-200/80 flex items-center justify-between group-hover:bg-blue-50/50 transition-colors">
-                                  <div className="flex items-center gap-2.5 sm:gap-3">
-                                    <div className="w-8 h-8 sm:w-9 sm:h-9 bg-white border border-gray-200 rounded-lg flex items-center justify-center font-bold text-sm sm:text-base text-gray-700 shadow-2xs group-hover:text-blue-600 group-hover:border-blue-200">
-                                      {formatDisciplineName(cls.name).charAt(0)}
-                                    </div>
-                                    <div className="flex flex-col sm:flex-row sm:items-center gap-1">
-                                      <h4 className="text-xs sm:text-sm font-bold text-gray-900 leading-tight">
-                                        {formatDisciplineName(cls.name)}
-                                      </h4>
-                                      {getRomanSuffix(cls.name) && (
-                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-blue-100/85 text-blue-800 border border-blue-200">
-                                          Niveau {getRomanSuffix(cls.name)}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="bg-white px-2.5 py-1 rounded-md text-xs font-semibold text-gray-600 border border-gray-200 shadow-2xs">
-                                    {cls.subjects_count}{" "}
-                                    {terminology.subjects.toLowerCase()}
-                                  </div>
-                                </div>
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-3.5">
+                          {groupClasses.map((cls) => {
+                            const classAssocs = associations.filter((a) => String(a.class_id) === String(cls.id));
+                            const subjectCount = classAssocs.length;
+                            const campusLabel = showCampusBadgeOnCard && cls.campus_id ? campusNameById.get(cls.campus_id) : null;
+                            const subjectUnit = academicTab === "Universitaire"
+                              ? "UE"
+                              : academicTab === "Professionnelle"
+                              ? (subjectCount > 1 ? "modules" : "module")
+                              : (subjectCount > 1 ? terminology.subjects.toLowerCase() : terminology.subject.toLowerCase());
 
-                                <div className="p-3 sm:p-4 space-y-2.5">
-                                  <div className="flex items-center gap-2 text-gray-800 font-bold text-[11px] sm:text-xs uppercase tracking-wider mb-1.5">
-                                    <BookOpen size={14} className="text-blue-600" />
-                                    <span>
-                                      {academicTab === "Universitaire"
-                                        ? "Maquette Pédagogique & Unités d'Enseignement (UE)"
-                                        : academicTab === "Professionnelle"
-                                          ? "Modules de Formation & Compétences"
-                                          : "Matières & Programme d'Études"}
+                            return (
+                              <div
+                                key={cls.id}
+                                className="bg-white rounded-xl border border-slate-200/80 overflow-hidden group hover:border-blue-300 transition-colors flex flex-col justify-between min-w-0"
+                              >
+                                <div className="min-w-0">
+                                  <div className="px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-2 group-hover:bg-blue-50/40 transition-colors">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div className="w-8 h-8 bg-white border border-slate-200 rounded-lg flex items-center justify-center font-bold text-sm text-slate-700 shrink-0 group-hover:text-blue-600 group-hover:border-blue-200">
+                                        {formatDisciplineName(cls.name).charAt(0)}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-tight truncate">
+                                            {formatDisciplineName(cls.name)}
+                                          </h4>
+                                          {getRomanSuffix(cls.name) && (
+                                            <span className="text-[10px] font-bold text-blue-700 whitespace-nowrap">
+                                              Niv. {getRomanSuffix(cls.name)}
+                                            </span>
+                                          )}
+                                        </div>
+                                        {campusLabel && (
+                                          <p className="text-[10px] text-slate-500 flex items-center gap-1 truncate mt-0.5">
+                                            <Building2 size={10} className="text-amber-600 shrink-0" />
+                                            <span className="truncate">{campusLabel}</span>
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <span className="text-[11px] font-bold text-slate-700 tabular-nums whitespace-nowrap shrink-0">
+                                      {subjectCount} {subjectUnit}
                                     </span>
                                   </div>
-                                  <div className="space-y-1.5 max-h-[260px] overflow-y-auto custom-scrollbar pr-1">
-                                    {associations.filter((a) => a.class_id === cls.id)
-                                      .length === 0 ? (
-                                      <div className="py-6 text-center border-2 border-dashed border-gray-150 rounded-xl text-gray-400 font-medium text-xs flex flex-col items-center justify-center gap-2 bg-gray-50/50">
-                                        <AlertCircle
-                                          size={18}
-                                          className="opacity-40"
-                                        />
-                                        Configuration Manquante
-                                      </div>
-                                    ) : (
-                                      associations
-                                        .filter((a) => a.class_id === cls.id)
-                                        .map((a) => (
+
+                                  <div className="p-3 space-y-2">
+                                    <div className="flex items-center gap-1.5 text-slate-600 font-bold text-[10px] uppercase tracking-wider">
+                                      <BookOpen size={12} className="text-blue-600 shrink-0" />
+                                      <span className="truncate">
+                                        {academicTab === "Universitaire"
+                                          ? "Maquette & Unités d'Enseignement"
+                                          : academicTab === "Professionnelle"
+                                            ? "Modules de Formation"
+                                            : `${terminology.subjects} au programme`}
+                                      </span>
+                                    </div>
+                                    <div className="space-y-1 max-h-[240px] overflow-y-auto custom-scrollbar pr-1">
+                                      {classAssocs.length === 0 ? (
+                                        <div className="py-5 text-center border border-dashed border-slate-200 rounded-xl text-slate-400 font-medium text-xs flex flex-col items-center justify-center gap-1.5 bg-slate-50/50">
+                                          <AlertCircle size={16} className="opacity-50" />
+                                          <span>Programme non configuré</span>
+                                        </div>
+                                      ) : (
+                                        classAssocs.map((a) => (
                                           <div
                                             key={a.id}
-                                            className={`flex items-center justify-between p-2 sm:p-2.5 bg-white border border-gray-200/80 rounded-xl hover:bg-gray-50 hover:border-blue-200 transition-all group/item gap-2 ${isDeleting === a.id ? "opacity-50" : ""}`}
+                                            className={`flex items-center justify-between px-2.5 py-1.5 bg-white border border-slate-200/80 rounded-lg hover:bg-slate-50 hover:border-blue-200 transition-colors group/item gap-2 ${isDeleting === a.id ? "opacity-50" : ""}`}
                                           >
-                                            <div className="flex items-center gap-2.5 min-w-0">
-                                              <div className="w-7 h-7 bg-blue-50 text-blue-600 rounded-md flex items-center justify-center font-bold text-[11px] shrink-0">
-                                                {a.subject?.code?.substring(0, 3)}
+                                            <div className="flex items-center gap-2 min-w-0">
+                                              <div className="w-7 h-7 bg-blue-50 text-blue-600 rounded-md flex items-center justify-center font-bold text-[10px] shrink-0">
+                                                {a.subject?.code?.substring(0, 3) || "MAT"}
                                               </div>
                                               <div className="min-w-0">
-                                                <p className="text-xs font-bold text-gray-900 leading-tight truncate">
+                                                <p className="text-xs font-bold text-slate-900 leading-tight truncate">
                                                   {a.subject?.name}
                                                 </p>
-                                                <div className="flex items-center gap-1.5 mt-0.5">
-                                                  <p className="text-[10px] text-gray-500 font-mono">
+                                                <div className="flex items-center gap-1.5 mt-0.5 text-[10px] tabular-nums">
+                                                  <span className="text-slate-500 font-mono truncate">
                                                     {a.subject?.code}
-                                                  </p>
-                                                  <span className="w-1 h-1 rounded-full bg-gray-300"></span>
-                                                  <p className="text-[10px] font-bold text-emerald-600">
-                                                    Coef: {a.coefficient}
-                                                  </p>
+                                                  </span>
+                                                  <span aria-hidden="true" className="text-slate-300">·</span>
+                                                  <span className="font-bold text-emerald-700 whitespace-nowrap">
+                                                    {terminology.creditsOrCoef} {a.coefficient}
+                                                  </span>
                                                 </div>
                                               </div>
                                             </div>
                                             {(user.role === UserRole.SUPER_ADMIN ||
                                               user.role === UserRole.SCHOOL_ADMIN ||
                                               user.role === UserRole.DIRECTOR) && (
-                                              <div className="flex items-center gap-1 shrink-0 md:opacity-0 md:group-hover/item:opacity-100 transition-opacity">
+                                              <div className="flex items-center gap-0.5 shrink-0 md:opacity-60 md:group-hover/item:opacity-100 transition-opacity">
                                                 <button
+                                                  type="button"
                                                   onClick={() =>
                                                     setEditCoefModal({
                                                       isOpen: true,
                                                       assocId: a.id,
-                                                      subjectName: a.subject?.name || "Matière",
+                                                      subjectName: a.subject?.name || terminology.subject,
                                                       className: cls.name,
                                                       coefficient: a.coefficient || 1,
                                                       isSaving: false,
                                                     })
                                                   }
-                                                  className="p-1 text-amber-600 hover:bg-amber-50 rounded-md transition-colors cursor-pointer"
-                                                  title="Modifier le coefficient"
+                                                  className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-md transition-colors cursor-pointer"
+                                                  title={`Modifier (${terminology.creditsOrCoef})`}
                                                 >
                                                   <Edit2 size={13} />
                                                 </button>
                                                 <button
+                                                  type="button"
                                                   onClick={() =>
                                                     triggerDeleteAssociation(
                                                       a.id,
@@ -4380,8 +4481,8 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                                                       formatDisciplineName(cls.name),
                                                     )
                                                   }
-                                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
-                                                  title={`Retirer de/du ${terminology.class.toLowerCase()}`}
+                                                  className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                                                  title={`Retirer de ${terminology.class.toLowerCase()}`}
                                                 >
                                                   <Trash2 size={13} />
                                                 </button>
@@ -4389,27 +4490,29 @@ const ClassManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                                             )}
                                           </div>
                                         ))
-                                    )}
+                                      )}
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
 
-                              {(user.role === UserRole.SUPER_ADMIN ||
-                                user.role === UserRole.SCHOOL_ADMIN ||
-                                user.role === UserRole.DIRECTOR) && (
-                                <div className="px-6 py-4 bg-gray-50 border-t border-gray-150 flex justify-center">
-                                  <button
-                                    onClick={() =>
-                                      navigate(`/classes/${cls.id}/matieres`)
-                                    }
-                                    className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1.5 hover:underline"
-                                  >
-                                    <Plus size={14} /> Gérer {terminology.subjects.toLowerCase()} et coefficients
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          ))}
+                                {(user.role === UserRole.SUPER_ADMIN ||
+                                  user.role === UserRole.SCHOOL_ADMIN ||
+                                  user.role === UserRole.DIRECTOR) && (
+                                  <div className="px-3.5 py-2 bg-slate-50/80 border-t border-slate-100 flex justify-center">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        navigate(`/classes/${cls.id}/matieres`)
+                                      }
+                                      className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1.5 hover:underline cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Plus size={13} /> Gérer {terminology.subjects.toLowerCase()} et {terminology.creditsOrCoef.toLowerCase()}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     ))}

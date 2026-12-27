@@ -75,6 +75,9 @@ export const SelectPill: React.FC<SelectPillProps> = ({
       if (lower.startsWith('sélectionner un ') || lower.startsWith('sélectionner une ')) {
         return `Rechercher ${clean.substring(16)}...`;
       }
+      if (lower.startsWith('choisir ')) {
+        return `Rechercher ${clean.substring(8)}...`;
+      }
       return `Rechercher (${clean})...`;
     }
     return "Rechercher une option...";

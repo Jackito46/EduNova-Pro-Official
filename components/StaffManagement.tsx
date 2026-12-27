@@ -26,9 +26,10 @@ import {
   isContractPermanent,
 } from '../utils/staffReconduction';
 import { ModernRegistrySkeleton, SkeletonCard, SkeletonTable, FluidLoadingState } from './SkeletonLoader';
+import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 
 const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const { currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear } = useSchool();
+  const { currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear, terminology } = useSchool();
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [showInactive, setShowInactive] = useState(false);
@@ -421,202 +422,240 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
     });
   }, [staff, searchTerm, showInactive, contractFilter]);
 
+  const schoolTypeLabel =
+    school?.school_type === 'UNIVERSITY'
+      ? 'Université'
+      : school?.school_type === 'PROFESSIONAL'
+      ? 'Institut Pro'
+      : 'Scolaire';
+  const hasMultipleCampuses = Boolean(campuses && campuses.length > 1);
+  const activeCampusName = currentCampusId
+    ? campuses?.find(c => c.id === currentCampusId)?.name
+    : null;
+  const memberLabel = `${statsKPI.total} ${statsKPI.total <= 1 ? 'Membre Actif' : 'Membres Actifs'}`;
+  const isAdmin =
+    user.role === UserRole.SUPER_ADMIN ||
+    user.role === UserRole.SCHOOL_ADMIN ||
+    user.role === UserRole.DIRECTOR;
+
   return (
-    <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in duration-700 pb-20 font-sans">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 md:p-8 rounded-3xl shadow-xl border border-slate-800 text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        
-        <div className="z-10">
-          <div className="flex items-center gap-2 text-indigo-400 font-bold text-xs uppercase tracking-widest mb-2">
-            <Briefcase size={16} /> Registre du Personnel & RH
+    <div className="max-w-7xl mx-auto space-y-3 sm:space-y-3.5 animate-in fade-in duration-300 pb-8 font-sans">
+      {/* En-tête compact & moderne */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-md border border-slate-800/80 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-3 relative overflow-hidden">
+        <div className="absolute -top-12 -right-12 w-56 h-56 bg-indigo-500/15 rounded-full blur-2xl pointer-events-none" />
+
+        <div className="z-10 flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
+            <Briefcase size={19} />
           </div>
-          <h2 className="text-2xl md:text-3xl font-black text-white tracking-tight">
-            Registre des Collaborateurs
-          </h2>
-          <p className="text-xs text-slate-300 font-medium mt-1">
-            {schoolName} • {statsKPI.total} Membres Actifs{targetYearLabel ? ` • Session ${targetYearLabel}` : ''}
-          </p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg sm:text-xl font-black text-white tracking-tight leading-tight">
+                Registre des Collaborateurs
+              </h2>
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-indigo-500/25 text-indigo-200 border border-indigo-400/30">
+                {schoolTypeLabel}
+              </span>
+              {hasMultipleCampuses && activeCampusName && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white/10 text-slate-200 border border-white/15">
+                  {activeCampusName}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] sm:text-xs text-slate-300 font-medium truncate mt-0.5">
+              {schoolName} • {memberLabel}
+              {targetYearLabel ? ` • Session ${targetYearLabel}` : ''}
+              {terminology?.teacher ? ` • ${terminology.teacher}` : ''}
+            </p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 z-10 w-full md:w-auto">
-          <button 
+        <div className="flex flex-wrap items-center gap-2 z-10 w-full lg:w-auto shrink-0">
+          <button
+            type="button"
             onClick={fetchStaff}
-            className="p-3 bg-slate-800/80 hover:bg-slate-700 text-slate-300 rounded-2xl border border-slate-700/80 transition-all active:scale-95 flex items-center justify-center"
-            title="Rafraîchir"
+            className="p-2 bg-white/10 hover:bg-white/20 text-slate-200 rounded-xl border border-white/10 transition-all active:scale-95 flex items-center justify-center cursor-pointer"
+            title="Actualiser"
           >
-            <RefreshCcw size={18} className={loading ? 'animate-spin' : ''} />
+            <RefreshCcw size={15} className={loading ? 'animate-spin' : ''} />
           </button>
-          
-          {(user.role === UserRole.SUPER_ADMIN || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR) && (
+
+          {isAdmin && (
             <>
               {academicYearsCount > 1 && (
                 <button
+                  type="button"
                   onClick={() => setIsReconductionModalOpen(true)}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-black py-3 px-4 rounded-2xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2 text-xs active:scale-95"
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-3 rounded-xl shadow-xs transition-all flex items-center gap-1.5 text-xs whitespace-nowrap active:scale-95 cursor-pointer"
                 >
-                  <RefreshCcw size={15} />
-                  <span>Reconduire Personnel & Cours</span>
+                  <RefreshCcw size={13} />
+                  <span>Reconduire</span>
                   {statsKPI.awaitingReconductionCount > 0 && (
-                    <span className="px-1.5 py-0.5 bg-white/20 text-white rounded-full text-[10px] font-black">
+                    <span className="px-1.5 py-0.2 bg-white/25 text-white rounded-full text-[10px] font-black">
                       {statsKPI.awaitingReconductionCount}
                     </span>
                   )}
                 </button>
               )}
-              <button 
+              <button
+                type="button"
                 onClick={() => setIsRolesManagerOpen(true)}
-                className="bg-slate-800/90 text-indigo-300 font-bold py-3 px-4 rounded-2xl border border-indigo-500/30 hover:bg-indigo-950 transition-all flex items-center gap-2 text-xs"
+                className="bg-slate-800/90 text-indigo-200 font-bold py-2 px-3 rounded-xl border border-indigo-400/30 hover:bg-indigo-950 transition-all flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
               >
-                <Settings size={16} /> <span>Gérer les Postes</span>
+                <Settings size={14} /> <span>Postes</span>
               </button>
-              <button 
+              <button
+                type="button"
                 onClick={() => navigate('/personnel/embaucher')}
-                className="bg-gradient-to-r from-indigo-600 to-blue-600 text-white font-black py-3 px-5 rounded-2xl shadow-lg shadow-indigo-600/30 hover:from-indigo-500 hover:to-blue-500 transition-all flex items-center gap-2 text-xs active:scale-95"
+                className="bg-gradient-to-r from-indigo-600 to-blue-600 text-white font-bold py-2 px-3.5 rounded-xl shadow-md shadow-indigo-600/25 hover:from-indigo-500 hover:to-blue-500 transition-all flex items-center gap-1.5 text-xs whitespace-nowrap active:scale-95 cursor-pointer"
               >
-                <Plus size={18} /> <span>Nouvel Embauche</span>
+                <Plus size={15} /> <span>Nouvelle Embauche</span>
               </button>
             </>
           )}
         </div>
       </div>
 
-      <StaffRolesManager 
-        user={user} 
-        isOpen={isRolesManagerOpen} 
-        onClose={() => setIsRolesManagerOpen(false)} 
+      <StaffRolesManager
+        user={user}
+        isOpen={isRolesManagerOpen}
+        onClose={() => setIsRolesManagerOpen(false)}
       />
 
-      {/* KPI Stats Overview */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold shrink-0">
-            <Users size={22} />
+      {/* KPIs Compacts */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <Users size={18} />
           </div>
-          <div>
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Effectif RH</p>
-            <p className="text-xl font-black text-slate-900 mt-0.5">{statsKPI.total}</p>
-            <p className="text-[10px] text-slate-500 font-medium">{statsKPI.males} Hommes • {statsKPI.females} Femmes</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shrink-0">
-            <UserCheck size={22} />
-          </div>
-          <div>
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Permanents</p>
-            <p className="text-xl font-black text-slate-900 mt-0.5">{statsKPI.permanentCount}</p>
-            <p className="text-[10px] text-emerald-600 font-bold">Titulaires / CDI</p>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Effectif RH</p>
+            <p className="text-lg sm:text-xl font-black text-slate-900 leading-tight">{statsKPI.total}</p>
+            <p className="text-[10px] text-slate-500 font-medium truncate">{statsKPI.males} H • {statsKPI.females} F</p>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold shrink-0">
-            <Clock size={22} />
+        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <UserCheck size={18} />
           </div>
-          <div>
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Non-Permanents</p>
-            <p className="text-xl font-black text-slate-900 mt-0.5">{statsKPI.nonPermanentCount}</p>
-            <p className="text-[10px] text-amber-600 font-bold">Vacataires & CDD</p>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Permanents</p>
+            <p className="text-lg sm:text-xl font-black text-slate-900 leading-tight">{statsKPI.permanentCount}</p>
+            <p className="text-[10px] text-emerald-600 font-bold truncate">Titulaires / CDI</p>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold shrink-0">
-            <Coins size={22} />
+        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+            <Clock size={18} />
           </div>
-          <div>
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Masse Salariale Mensuelle</p>
-            <p className="text-base font-mono font-black text-slate-900 mt-0.5">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Non-Permanents</p>
+            <p className="text-lg sm:text-xl font-black text-slate-900 leading-tight">{statsKPI.nonPermanentCount}</p>
+            <p className="text-[10px] text-amber-600 font-bold truncate">Vacataires & CDD</p>
+          </div>
+        </div>
+
+        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <Coins size={18} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Masse Salariale</p>
+            <p className="text-sm sm:text-base font-mono font-black text-slate-900 leading-tight whitespace-nowrap">
               {statsKPI.totalPayroll.toLocaleString()} <span className="text-[10px] text-slate-400 font-sans">HTG</span>
             </p>
-            <p className={`text-[10px] font-bold ${statsKPI.awaitingReconductionCount > 0 ? 'text-amber-600' : 'text-blue-600'}`}>
+            <p className={`text-[10px] font-bold truncate ${statsKPI.awaitingReconductionCount > 0 ? 'text-amber-600' : 'text-blue-600'}`}>
               {statsKPI.awaitingReconductionCount > 0
-                ? `${statsKPI.awaitingReconductionCount} en attente de reconduction`
+                ? `${statsKPI.awaitingReconductionCount} à reconduire`
                 : `Session ${targetYearLabel || 'active'}`}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Search & Filter Bar */}
-      <div className="bg-white p-4 rounded-3xl shadow-sm border border-slate-200 flex flex-col md:flex-row items-center justify-between gap-4">
-        {/* Search Input */}
-        <div className="flex items-center flex-1 w-full bg-slate-50 px-4 py-2.5 rounded-2xl border border-slate-200 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
-          <Search className="text-slate-600 mr-2 shrink-0" size={18} />
-          <input 
-            type="text" 
-            placeholder="Rechercher par nom, prénom, rôle ou téléphone..." 
-            className="flex-1 bg-transparent text-slate-950 font-bold text-xs outline-none placeholder:text-slate-500 placeholder:font-semibold"
+      {/* Barre Recherche & Filtres compacte */}
+      <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-2xs border border-slate-200/90 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex items-center flex-1 w-full bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
+          <Search className="text-slate-400 mr-2 shrink-0" size={15} />
+          <input
+            type="text"
+            placeholder="Nom, prénom, rôle ou téléphone..."
+            className="flex-1 bg-transparent text-slate-900 font-medium text-xs outline-none placeholder:text-slate-400"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
           {searchTerm && (
-            <button onClick={() => setSearchTerm('')} className="text-slate-500 hover:text-slate-800">
-              <X size={16} />
+            <button type="button" onClick={() => setSearchTerm('')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+              <X size={14} />
             </button>
           )}
         </div>
 
-        {/* Filters and View Switcher */}
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-between md:justify-end">
-          {/* Contract Filter Pills */}
-          <div className="flex flex-wrap items-center bg-slate-100 p-1 rounded-2xl border border-slate-200 text-xs">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-between lg:justify-end">
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs overflow-x-auto no-scrollbar">
             <button
+              type="button"
               onClick={() => setContractFilter('all')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'all' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${contractFilter === 'all' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'}`}
             >
               Tous
             </button>
             <button
+              type="button"
               onClick={() => setContractFilter('Permanent')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'Permanent' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${contractFilter === 'Permanent' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'}`}
             >
               Permanents
             </button>
             <button
+              type="button"
               onClick={() => setContractFilter('NonPermanent')}
-              className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'NonPermanent' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${contractFilter === 'NonPermanent' ? 'bg-white text-amber-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'}`}
             >
               Non-Permanents
             </button>
             {statsKPI.awaitingReconductionCount > 0 && (
               <button
+                type="button"
                 onClick={() => setContractFilter('AwaitingReconduction')}
-                className={`px-3 py-1.5 rounded-xl font-bold transition-all ${contractFilter === 'AwaitingReconduction' ? 'bg-white text-amber-800 shadow-sm' : 'text-amber-700 hover:text-amber-900'}`}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${contractFilter === 'AwaitingReconduction' ? 'bg-white text-amber-800 shadow-2xs' : 'text-amber-700 hover:text-amber-900'}`}
               >
                 À reconduire ({statsKPI.awaitingReconductionCount})
               </button>
             )}
           </div>
 
-          <label className="flex items-center gap-2 cursor-pointer bg-slate-50 px-3.5 py-2 rounded-2xl border border-slate-200 hover:bg-slate-100 transition-colors">
-            <input 
-              type="checkbox" 
-              className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4"
-              checked={showInactive}
-              onChange={(e) => setShowInactive(e.target.checked)}
-            />
-            <span className="text-xs text-slate-600 font-bold">Inactifs</span>
-          </label>
+          <div className="flex items-center gap-2 shrink-0">
+            <label className="flex items-center gap-1.5 cursor-pointer bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 transition-colors">
+              <input
+                type="checkbox"
+                className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5"
+                checked={showInactive}
+                onChange={(e) => setShowInactive(e.target.checked)}
+              />
+              <span className="text-xs text-slate-600 font-bold">Inactifs</span>
+            </label>
 
-          {/* View Mode Toggle */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200">
-            <button
-              onClick={() => setViewMode('grid')}
-              className={`p-2 rounded-xl transition-all ${viewMode === 'grid' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-700'}`}
-              title="Vue Cartes"
-            >
-              <LayoutGrid size={18} />
-            </button>
-            <button
-              onClick={() => setViewMode('table')}
-              className={`p-2 rounded-xl transition-all ${viewMode === 'table' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-700'}`}
-              title="Vue Tableau"
-            >
-              <List size={18} />
-            </button>
+            <div className="hidden md:flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`p-1.5 rounded-lg transition-all cursor-pointer ${viewMode === 'grid' ? 'bg-white text-indigo-600 shadow-2xs' : 'text-slate-400 hover:text-slate-700'}`}
+                title="Vue Cartes"
+              >
+                <LayoutGrid size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`p-1.5 rounded-lg transition-all cursor-pointer ${viewMode === 'table' ? 'bg-white text-indigo-600 shadow-2xs' : 'text-slate-400 hover:text-slate-700'}`}
+                title="Vue Tableau"
+              >
+                <List size={15} />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -635,18 +674,18 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
           )}
         </div>
       ) : filteredStaff.length === 0 ? (
-        <div className="bg-white rounded-3xl p-16 shadow-sm border border-slate-200 flex flex-col items-center justify-center text-center space-y-3">
-          <div className="w-16 h-16 rounded-3xl bg-indigo-50 text-indigo-500 flex items-center justify-center">
-            <Users size={32} />
+        <div className="bg-white rounded-2xl py-10 px-4 shadow-2xs border border-slate-200 flex flex-col items-center justify-center text-center gap-2">
+          <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-500 flex items-center justify-center">
+            <Users size={24} />
           </div>
-          <p className="text-slate-800 font-black text-base">Aucun collaborateur trouvé</p>
-          <p className="text-xs text-slate-400 max-w-sm">
+          <p className="text-slate-800 font-black text-sm">Aucun collaborateur trouvé</p>
+          <p className="text-xs text-slate-500 max-w-sm">
             Aucun dossier ne correspond à vos critères de recherche.
           </p>
         </div>
       ) : viewMode === 'grid' ? (
         /* GRID VIEW OF CARDS */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
           <AnimatePresence>
             {filteredStaff.map((s) => {
               const fullName = formatStudentName(s.last_name, s.first_name).fullName;
@@ -656,11 +695,11 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <motion.div
                   key={s.id}
                   layout
-                  initial={{ opacity: 0, y: 15 }}
+                  initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  transition={{ duration: 0.2 }}
-                  className={`bg-white rounded-3xl p-6 border shadow-sm transition-all hover:shadow-md flex flex-col justify-between space-y-5 relative overflow-hidden group ${
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.15 }}
+                  className={`bg-white rounded-2xl p-3.5 sm:p-4 border shadow-2xs transition-all hover:shadow-sm flex flex-col justify-between space-y-3 relative overflow-hidden group ${
                     isInactive ? 'border-slate-200 opacity-80 bg-slate-50/50' : 'border-slate-200/90 hover:border-indigo-300'
                   }`}
                 >
@@ -833,120 +872,208 @@ const StaffManagement: React.FC<{ user: UserProfile }> = ({ user }) => {
           </AnimatePresence>
         </div>
       ) : (
-        /* TABLE VIEW */
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-          <div className="overflow-x-auto custom-scrollbar">
-            <table className="w-full text-left min-w-full">
-              <thead>
-                <tr className="bg-slate-900 text-slate-200 text-[11px] xl:text-xs font-extrabold tracking-wider border-b border-slate-800 uppercase">
-                  <th scope="col" className="px-4 py-3.5 whitespace-nowrap">Collaborateur & Rôle</th>
-                  <th scope="col" className="px-4 py-3.5 whitespace-nowrap">Statut / Contrat</th>
-                  <th scope="col" className="px-4 py-3.5 whitespace-nowrap">Rémunération Mensuelle</th>
-                  <th scope="col" className="px-4 py-3.5 whitespace-nowrap">Volume Hebdo</th>
-                  <th scope="col" className="px-4 py-3.5 text-center whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs xl:text-sm">
-                {filteredStaff.map((s) => (
-                  <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-3">
-                        <button
+        /* TABLE VIEW (Cartes denses sur mobile, tableau compact sur desktop) */
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 md:hidden">
+            {filteredStaff.map((s) => {
+              const fullName = formatStudentName(s.last_name, s.first_name).fullName;
+              const cInfo = getContractDisplayInfo(s);
+              const salary = s.calculated_base_salary ?? (s.pay_type === 'Horaire' ? ((s.weekly_hours || 0) * (s.amount || 0) * 4) : (s.amount || 0));
+
+              return (
+                <div
+                  key={s.id}
+                  className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setViewingStaff(s)}
+                        className="w-9 h-9 bg-indigo-100 text-indigo-700 rounded-xl flex items-center justify-center font-black text-xs shrink-0 cursor-pointer"
+                      >
+                        {s.first_name?.charAt(0)}{s.last_name?.charAt(0)}
+                      </button>
+                      <div className="min-w-0">
+                        <p
                           onClick={() => setViewingStaff(s)}
-                          className="w-9 h-9 bg-indigo-100 text-indigo-700 hover:bg-indigo-600 hover:text-white rounded-xl flex items-center justify-center font-bold text-xs shrink-0 shadow-xs transition-colors"
-                          title="Consulter le dossier complet"
+                          className="font-bold text-slate-900 text-xs leading-snug truncate cursor-pointer hover:text-indigo-600"
                         >
-                          {s.first_name?.charAt(0)}{s.last_name?.charAt(0)}
-                        </button>
-                        <div className="min-w-0">
-                          <p 
+                          {fullName}
+                        </p>
+                        <p className="text-[11px] font-semibold text-indigo-600 truncate">{s.role}</p>
+                      </div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${cInfo.badgeClass}`}>
+                      {cInfo.shortLabel}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
+                    <span className="font-mono font-black text-slate-900">
+                      {salary.toLocaleString()} <span className="text-[10px] text-slate-400 font-sans">HTG</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+                      <Clock size={11} className="text-indigo-500" />
+                      {s.weekly_hours ? `${s.weekly_hours}h / sem.` : '—'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1 pt-2 border-t border-slate-100">
+                    <div className="flex items-center gap-0.5">
+                      <button type="button" onClick={() => setViewingStaff(s)} className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer" title="Dossier">
+                        <Eye size={15} />
+                      </button>
+                      {isAdmin && (
+                        <>
+                          <button type="button" onClick={() => navigate(`/personnel/affectation/${s.id}`)} className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer" title="Affectations">
+                            <BookOpen size={15} />
+                          </button>
+                          <button type="button" onClick={() => navigate(`/personnel/modifier/${s.id}`)} className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg cursor-pointer" title="Modifier">
+                            <Edit2 size={15} />
+                          </button>
+                          <button type="button" onClick={() => setSalaryUpdateTarget(s)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer" title="Ajuster Salaire">
+                            <TrendingUp size={15} />
+                          </button>
+                        </>
+                      )}
+                      <button type="button" onClick={() => setSalaryHistoryTarget(s)} className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer" title="Historique">
+                        <History size={15} />
+                      </button>
+                    </div>
+                    {isAdmin && (s.status === 'Inactif' || s.status === 'Licencié') && (
+                      <button
+                        type="button"
+                        onClick={() => confirmRehire(s)}
+                        disabled={isRehiring}
+                        className="px-2 py-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                      >
+                        {s.status === 'Inactif' ? 'Réactiver' : 'Ré-embaucher'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block">
+            <ResponsiveTableWrapper minWidth="min-w-[680px]" maxHeight="max-h-[65vh]" defaultScrollHeight>
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 z-10">
+                  <tr className="bg-slate-900 text-slate-200 text-[11px] font-extrabold tracking-wider border-b border-slate-800 uppercase">
+                    <th scope="col" className="px-3.5 py-2.5 whitespace-nowrap">Collaborateur & Rôle</th>
+                    <th scope="col" className="px-3 py-2.5 whitespace-nowrap">Statut / Contrat</th>
+                    <th scope="col" className="px-3 py-2.5 whitespace-nowrap">Rémunération Mensuelle</th>
+                    <th scope="col" className="px-3 py-2.5 whitespace-nowrap">Volume Hebdo</th>
+                    <th scope="col" className="px-3.5 py-2.5 text-center whitespace-nowrap">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {filteredStaff.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-3.5 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
                             onClick={() => setViewingStaff(s)}
-                            className="font-bold text-slate-900 text-xs xl:text-sm leading-snug cursor-pointer hover:text-indigo-600 transition-colors truncate"
+                            className="w-8 h-8 bg-indigo-100 text-indigo-700 hover:bg-indigo-600 hover:text-white rounded-lg flex items-center justify-center font-bold text-[11px] shrink-0 transition-colors cursor-pointer"
                             title="Consulter le dossier complet"
                           >
-                            {formatStudentName(s.last_name, s.first_name).fullName}
-                          </p>
-                          <p className="text-xs text-slate-500 mt-0.5 truncate">
-                            <span className="font-semibold text-indigo-700">{s.role}</span>
-                          </p>
+                            {s.first_name?.charAt(0)}{s.last_name?.charAt(0)}
+                          </button>
+                          <div className="min-w-0">
+                            <p
+                              onClick={() => setViewingStaff(s)}
+                              className="font-bold text-slate-900 text-[13px] leading-tight cursor-pointer hover:text-indigo-600 transition-colors truncate"
+                              title="Consulter le dossier complet"
+                            >
+                              {formatStudentName(s.last_name, s.first_name).fullName}
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              <span className="font-semibold text-indigo-700">{s.role}</span>
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-col gap-1 items-start">
-                        {(() => {
-                          const cInfo = getContractDisplayInfo(s);
-                          return (
-                            <span className={`px-2.5 py-0.5 rounded-md text-xs font-semibold ${cInfo.badgeClass}`}>
-                              {cInfo.shortLabel}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(() => {
+                            const cInfo = getContractDisplayInfo(s);
+                            return (
+                              <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${cInfo.badgeClass}`}>
+                                {cInfo.shortLabel}
+                              </span>
+                            );
+                          })()}
+                          {(s as any)._awaitingReconduction && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
+                              {(s as any)._reconductionReason === 'awaiting_courses' ? 'Cours à reconduire' : 'À reconduire'}
                             </span>
-                          );
-                        })()}
-                        {(s as any)._awaitingReconduction && (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
-                            {(s as any)._reconductionReason === 'awaiting_courses' ? 'Cours à reconduire' : 'À reconduire'}
-                          </span>
-                        )}
-                        {s.status !== 'Actif' && (
-                          <span className={`text-xs font-bold ${
-                            s.status === 'Congé' ? 'text-amber-600' : 'text-rose-600'
-                          }`}>
-                            ● {s.status}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 font-mono font-extrabold text-slate-900 text-xs xl:text-sm">
-                      {`${(s.calculated_base_salary ?? (s.pay_type === 'Horaire' ? ((s.weekly_hours || 0) * (s.amount || 0) * 4) : (s.amount || 0))).toLocaleString()} HTG`}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span className="font-semibold text-slate-800 text-xs xl:text-sm flex items-center gap-1.5">
-                        <Clock size={14} className="text-indigo-500 shrink-0" />
-                        {s.weekly_hours ? `${s.weekly_hours}h / sem.` : 'Non renseigné'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <button 
-                          onClick={() => setViewingStaff(s)} 
-                          className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors" 
-                          title="Consulter dossier complet"
-                        >
-                          <Eye size={17} />
-                        </button>
-                        {(user.role === UserRole.SUPER_ADMIN || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR) && (
-                          <>
-                            <button onClick={() => navigate(`/personnel/affectation/${s.id}`)} className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors" title="Affectations">
-                              <BookOpen size={17} />
-                            </button>
-                            <button onClick={() => navigate(`/personnel/modifier/${s.id}`)} className="p-2 text-amber-600 hover:bg-amber-50 rounded-xl transition-colors" title="Modifier">
-                              <Edit2 size={17} />
-                            </button>
-                            <button onClick={() => setSalaryUpdateTarget(s)} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-xl transition-colors" title="Ajuster Salaire">
-                              <TrendingUp size={17} />
-                            </button>
-                            {(s.status === 'Inactif' || s.status === 'Licencié') && (
-                              <button
-                                onClick={() => confirmRehire(s)}
-                                disabled={isRehiring}
-                                className="px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
-                              >
-                                {s.status === 'Inactif' ? 'Réactiver' : 'Ré-embaucher'}
+                          )}
+                          {s.status !== 'Actif' && (
+                            <span className={`text-[11px] font-bold ${
+                              s.status === 'Congé' ? 'text-amber-600' : 'text-rose-600'
+                            }`}>
+                              ● {s.status}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono font-extrabold text-slate-900 text-xs whitespace-nowrap">
+                        {`${(s.calculated_base_salary ?? (s.pay_type === 'Horaire' ? ((s.weekly_hours || 0) * (s.amount || 0) * 4) : (s.amount || 0))).toLocaleString()} HTG`}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className="font-semibold text-slate-800 text-xs flex items-center gap-1">
+                          <Clock size={12} className="text-indigo-500 shrink-0" />
+                          {s.weekly_hours ? `${s.weekly_hours}h / sem.` : '—'}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-center">
+                        <div className="flex items-center justify-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewingStaff(s)}
+                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                            title="Consulter dossier complet"
+                          >
+                            <Eye size={15} />
+                          </button>
+                          {isAdmin && (
+                            <>
+                              <button type="button" onClick={() => navigate(`/personnel/affectation/${s.id}`)} className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer" title="Affectations">
+                                <BookOpen size={15} />
                               </button>
-                            )}
-                          </>
-                        )}
-                        <button onClick={() => setSalaryHistoryTarget(s)} className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl transition-colors" title="Historique">
-                          <History size={17} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                              <button type="button" onClick={() => navigate(`/personnel/modifier/${s.id}`)} className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer" title="Modifier">
+                                <Edit2 size={15} />
+                              </button>
+                              <button type="button" onClick={() => setSalaryUpdateTarget(s)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer" title="Ajuster Salaire">
+                                <TrendingUp size={15} />
+                              </button>
+                              {(s.status === 'Inactif' || s.status === 'Licencié') && (
+                                <button
+                                  type="button"
+                                  onClick={() => confirmRehire(s)}
+                                  disabled={isRehiring}
+                                  className="px-2 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors cursor-pointer"
+                                >
+                                  {s.status === 'Inactif' ? 'Réactiver' : 'Ré-embaucher'}
+                                </button>
+                              )}
+                            </>
+                          )}
+                          <button type="button" onClick={() => setSalaryHistoryTarget(s)} className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer" title="Historique">
+                            <History size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ResponsiveTableWrapper>
           </div>
-        </div>
+        </>
       )}
 
       <Modal 

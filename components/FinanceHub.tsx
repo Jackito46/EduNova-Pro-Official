@@ -71,11 +71,19 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear, academicYears, selectedAcademicYearId, setSelectedAcademicYearId, isModuleEnabled } = useSchool();
   const isInventoryEnabled = isModuleEnabled('inventory');
   const targetContextYear = selectedAcademicYear || activeAcademicYear;
+  const isMultiCampus = Boolean(campuses && campuses.length > 1);
+  const effectiveCampusId = isMultiCampus ? resolveEffectiveCampusId(user, currentCampusId, campuses) : null;
+  const activeCampusLabel = isMultiCampus
+    ? (effectiveCampusId
+        ? campuses?.find((c: any) => c.id === effectiveCampusId)?.name || 'Annexe'
+        : 'Toutes les annexes')
+    : null;
+  const dismissedNoticeStorageKey = `edunova_dismissed_other_session_notice_${user?.school_id || 'default'}`;
   const [localAcademicYears, setLocalAcademicYears] = useState<any[]>([]);
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
   const [dismissedOtherNoticeKey, setDismissedOtherNoticeKey] = useState<string>(() => {
     try {
-      return sessionStorage.getItem('edunova_dismissed_other_session_notice') || '';
+      return sessionStorage.getItem(`edunova_dismissed_other_session_notice_${user?.school_id || 'default'}`) || '';
     } catch {
       return '';
     }
@@ -172,7 +180,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const financeCacheKey = `edunova_finance_cache_v3_${user?.school_id || 'default'}_${targetContextYear?.id || 'default'}_${currentCampusId || 'all'}`;
+  const financeCacheKey = `edunova_finance_cache_v3_${user?.school_id || 'default'}_${targetContextYear?.id || 'default'}_${effectiveCampusId || 'all'}`;
 
   // Hydratation instantanée du cache (< 5ms) strictement isolée par session académique
   useEffect(() => {
@@ -316,8 +324,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const fetchFinanceData = useCallback(async (isSilent = false) => {
     if (!user?.school_id) return;
     const reqSeq = ++fetchSeqRef.current;
-    const isMultiCampus = Boolean(campuses && campuses.length > 1);
-    const activeCampusId = isMultiCampus ? resolveEffectiveCampusId(user, currentCampusId, campuses) : null;
+    const activeCampusId = effectiveCampusId;
     const includeUntaggedCampus = shouldIncludeUntaggedCampusRows(activeCampusId, campuses);
     try {
       if (!isSilent && !sessionStorage.getItem(financeCacheKey)) {
@@ -654,6 +661,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           id: tx.id,
           date: new Date(tx.created_at),
           type: tx.isOtherSession ? `${tx.feeLabel} (${tx.academicYearLabel})` : tx.feeLabel,
+          studentName: tx.studentName || null,
+          isOtherSession: Boolean(tx.isOtherSession),
           amount: tx.amountHTG,
           currencyAmount: tx.originalAmount,
           currency: tx.currency,
@@ -1119,7 +1128,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         setIsRefreshing(false);
       }
     }
-  }, [user?.school_id, currentCampusId, financeCacheKey, targetContextYear?.id]);
+  }, [user?.school_id, effectiveCampusId, financeCacheKey, targetContextYear?.id, campuses, terminology.student, terminology.tuition]);
 
   useEffect(() => {
     fetchFinanceData();
@@ -1232,7 +1241,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
     },
     { 
       title: 'Audit Facturé vs Encaissé', 
-      desc: 'Comparatif & Recouvrement par élève', 
+      desc: `Comparatif & recouvrement par ${terminology.student.toLowerCase()}`, 
       icon: SearchCheck, 
       path: '/economat/releves?tab=audit_data', 
       color: 'bg-teal-600', 
@@ -1241,7 +1250,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
     },
     { 
       title: 'Payroll', 
-      desc: 'Paiement du personnel', 
+      desc: 'Salaires du personnel', 
       icon: Target, 
       path: '/economat/paie', 
       color: 'bg-slate-800', 
@@ -1259,7 +1268,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
     },
     { 
       title: 'Clôture Caisse', 
-      desc: 'Rapport quotidien & Verrouillage', 
+      desc: 'Rapport quotidien & verrouillage', 
       icon: ShieldCheck, 
       isModal: true,
       color: 'bg-slate-900', 
@@ -1268,7 +1277,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
     },
     { 
       title: 'Diagnostic Passerelles & API', 
-      desc: 'Simulation Tranzak, Kobara & MonCash (Zéro impact)', 
+      desc: 'Test Tranzak, Kobara & MonCash', 
       icon: Radio, 
       isGatewayDiagnosticModal: true,
       color: 'bg-purple-600', 
@@ -1277,7 +1286,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
     },
     { 
       title: 'Audit Financier', 
-      desc: 'Historique des modifs', 
+      desc: 'Historique des modifications', 
       icon: ShieldAlert, 
       path: '/economat/audit', 
       color: 'bg-rose-900', 
@@ -1287,11 +1296,23 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   ].filter(action => action.allowedRoles.includes(user.role));
 
   const canViewSensitiveStats = [UserRole.SUPER_ADMIN, UserRole.SCHOOL_ADMIN, UserRole.DIRECTOR, UserRole.ACCOUNTANT].includes(user.role);
+  const formatHTG = (val: number) => Math.round(Number(val) || 0).toLocaleString('fr-FR');
+  const formatUSD = (val: number) => {
+    const n = Number(val) || 0;
+    return Number.isInteger(n)
+      ? n.toLocaleString('fr-FR')
+      : n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
 
   const activeExpected = isTargetReevaluated ? totalExpected : totalGrossExpected;
   const activeExpectedHTG = isTargetReevaluated ? totalExpectedHTG : totalGrossExpectedHTG;
   const activeExpectedUSD = isTargetReevaluated ? totalExpectedUSD : totalGrossExpectedUSD;
+  const activeArrears = activeExpected - totalCollectedTuition;
   const activeCollectionRate = activeExpected > 0 ? (totalCollectedTuition / activeExpected) * 100 : 0;
+  const showSuppliesKpi = isInventoryEnabled || totalCollectedSupplies > 0;
+  const hasUsdCashflow = netBalance.incomeUSD > 0 || netBalance.expensesUSD > 0 || netBalance.salariesUSD > 0;
+  const hasUsdRecovery = activeExpectedUSD > 0 || totalCollectedTuitionUSD > 0 || totalReductionsUSD > 0;
+  const maxCashflowBar = Math.max(netBalance.income, netBalance.expenses, netBalance.salaries, 1);
 
   return (
     <div className="max-w-7xl mx-auto space-y-3.5 sm:space-y-4 lg:space-y-4.5 animate-in fade-in duration-500 pb-8">
@@ -1302,32 +1323,41 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-indigo-500/12 blur-3xl" />
         <div className="pointer-events-none absolute -left-16 -bottom-24 h-56 w-56 rounded-full bg-emerald-500/8 blur-3xl" />
 
-        <div className="relative z-10 p-4 sm:p-5 lg:p-6 space-y-4 lg:space-y-5">
+        <div className="relative z-10 p-3.5 sm:p-4 lg:p-5 space-y-3 sm:space-y-3.5">
           {/* ZONE 1 : Identité, Titre & Sélecteur de Session */}
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-            <div className="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-              <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-xl bg-white/[0.07] border border-white/10 flex items-center justify-center shrink-0">
-                <Landmark size={22} className="text-indigo-300 shrink-0" />
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 sm:gap-3.5">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-white/[0.07] border border-white/10 flex items-center justify-center shrink-0">
+                <Landmark size={20} className="text-indigo-300 shrink-0" />
               </div>
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold tracking-wide text-slate-400">
                   <span className="truncate max-w-[220px] sm:max-w-xs text-slate-300">
                     {school?.name || 'Établissement Connecté'}
                   </span>
+                  {activeCampusLabel && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-600">·</span>
+                      <span className="inline-flex items-center gap-1 text-amber-300/90 truncate max-w-[180px]">
+                        <Building2 size={11} className="shrink-0" />
+                        <span className="truncate">{activeCampusLabel}</span>
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true" className="text-slate-600">·</span>
                   <span>Pilotage financier</span>
                 </div>
-                <h1 className="text-xl sm:text-2xl lg:text-[1.7rem] font-extrabold tracking-tight text-white leading-tight lg:whitespace-nowrap">
+                <h1 className="text-lg sm:text-xl lg:text-2xl font-extrabold tracking-tight text-white leading-tight break-words">
                   Direction de l'Économat
                 </h1>
-                <p className="text-xs sm:text-[13px] text-slate-400 leading-relaxed max-w-2xl">
-                  Recouvrement, contrôle de caisse quotidien et audit financier académique.
+                <p className="text-[11px] sm:text-xs text-slate-400 leading-snug max-w-2xl">
+                  Recouvrement de {terminology.tuition.toLowerCase()}, contrôle de caisse et audit financier.
                 </p>
               </div>
             </div>
 
             {/* Session selector + Compact tabular metrics */}
-            <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-end xl:items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-end xl:items-center gap-2 sm:gap-2.5 shrink-0">
               {(localAcademicYears.length > 0 || academicYears.length > 0) && (
                 <div className="shrink-0 self-start sm:self-auto lg:self-end xl:self-auto">
                   <AcademicSessionPill
@@ -1340,8 +1370,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               )}
 
-              {/* Unboxed metric strip with hairline dividers */}
-              <div className="grid grid-cols-3 sm:flex sm:items-center divide-x divide-white/10 rounded-xl bg-white/[0.04] border border-white/[0.08] px-1 py-2 sm:py-1.5 sm:px-1.5">
+              {/* Unboxed metric strip with hairline dividers (RBAC-safe) */}
+              <div className={`grid ${canViewSensitiveStats ? 'grid-cols-3' : 'grid-cols-2'} sm:flex sm:items-center divide-x divide-white/10 rounded-xl bg-white/[0.04] border border-white/[0.08] px-1 py-1.5 sm:px-1.5`}>
                 <div className="px-2 sm:px-3 text-center sm:text-left min-w-0">
                   <div className="text-xs sm:text-[13px] font-bold text-white tabular-nums whitespace-nowrap">
                     {todayTransactions}
@@ -1350,14 +1380,16 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                     Tx du jour
                   </div>
                 </div>
-                <div className="px-2 sm:px-3 text-center sm:text-left min-w-0">
-                  <div className="text-xs sm:text-[13px] font-bold text-emerald-400 tabular-nums whitespace-nowrap">
-                    {activeCollectionRate.toFixed(1)}%
+                {canViewSensitiveStats && (
+                  <div className="px-2 sm:px-3 text-center sm:text-left min-w-0">
+                    <div className="text-xs sm:text-[13px] font-bold text-emerald-400 tabular-nums whitespace-nowrap">
+                      {activeCollectionRate.toFixed(1)}%
+                    </div>
+                    <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap truncate">
+                      Recouvrement
+                    </div>
                   </div>
-                  <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap truncate">
-                    Recouvrement
-                  </div>
-                </div>
+                )}
                 <div className="px-2 sm:px-3 text-center sm:text-left min-w-0">
                   <div className="text-xs sm:text-[13px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
                     {exchangeRate || 132.5} <span className="text-[10px] font-semibold text-amber-200/80">HTG</span>
@@ -1425,8 +1457,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
               <button
                 type="button"
                 onClick={() => setIsGatewayDiagnosticOpen(true)}
-                className="h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-purple-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/50"
-                title="Diagnostic en temps réel des clés API Tranzak, Kobara & MonCash sans impacter les soldes des élèves"
+                className="h-9 sm:h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-purple-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/50"
+                title={`Diagnostic en temps réel des passerelles Tranzak, Kobara & MonCash sans impacter les soldes des ${terminology.students.toLowerCase()}`}
               >
                 <Radio size={14} className="shrink-0 text-purple-300" />
                 <span className="truncate">Passerelles & API</span>
@@ -1435,7 +1467,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
               <button
                 type="button"
                 onClick={() => setIsReevaluationModalOpen(true)}
-                className="h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-indigo-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50"
+                className="h-9 sm:h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-indigo-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50"
                 title={`Recalculer l'objectif net après déduction des bourses et réductions de ${terminology.tuition}`}
               >
                 <Calculator size={14} className="shrink-0 text-indigo-300" />
@@ -1445,7 +1477,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
               <button
                 type="button"
                 onClick={() => navigate('/economat/diagnostic')}
-                className="h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-cyan-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
+                className="h-9 sm:h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-cyan-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
                 title="Diagnostic Barème & Devises — Audit consolidé de l'établissement"
               >
                 <Activity size={14} className="shrink-0 text-cyan-300" />
@@ -1541,7 +1573,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 onClick={() => {
                   setDismissedOtherNoticeKey(noticeKey);
                   try {
-                    sessionStorage.setItem('edunova_dismissed_other_session_notice', noticeKey);
+                    sessionStorage.setItem(dismissedNoticeStorageKey, noticeKey);
                   } catch {}
                 }}
                 className="inline-flex items-center justify-center p-1.5 text-slate-400 hover:text-slate-700 hover:bg-white/80 rounded-xl transition-colors cursor-pointer"
@@ -1555,42 +1587,39 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         );
       })()}
       {canViewSensitiveStats && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${showSuppliesKpi ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-2.5 sm:gap-3`}>
           {/* Card 1: Scolarité */}
-          <div className="bg-white p-3.5 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-100 shadow-2xs hover:shadow-xs hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all duration-200 flex flex-col justify-between gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">
                 {terminology.tuition}
               </span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                <Receipt size={15} />
+              <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <Receipt size={14} />
               </div>
             </div>
 
             <div>
-              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={totalCollectedTuition.toLocaleString()}>
+              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={`${formatHTG(totalCollectedTuition)} HTG`}>
                 {loading ? (
                   <RefreshCcw className="animate-spin text-slate-400" size={18} />
                 ) : (
                   <>
-                    <span className="text-xl sm:text-2xl xl:text-[1.5rem] font-black text-slate-900 font-mono tracking-tight leading-none truncate">
-                      {totalCollectedTuition.toLocaleString()}
+                    <span className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight leading-none truncate">
+                      {formatHTG(totalCollectedTuition)}
                     </span>
-                    <span className="text-[10px] font-sans font-bold text-slate-500 tracking-normal shrink-0 whitespace-nowrap bg-slate-100/80 px-1.5 py-0.5 rounded-md border border-slate-200/50">
-                      HTG{(totalCollectedTuitionUSD > 0 || totalExpectedUSD > 0) ? " eq." : ""}
+                    <span className="text-[10px] font-sans font-bold text-slate-500 shrink-0 whitespace-nowrap">
+                      HTG{(totalCollectedTuitionUSD > 0 || totalExpectedUSD > 0) ? ' eq.' : ''}
                     </span>
                   </>
                 )}
               </div>
 
               {!loading && (totalCollectedTuitionUSD > 0 || totalExpectedUSD > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-slate-100 text-[10px]">
-                  <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 font-bold rounded-md border border-emerald-100 whitespace-nowrap">
-                    {totalCollectedTuitionHTG.toLocaleString()} HTG
-                  </span>
-                  <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 font-bold rounded-md border border-blue-100 whitespace-nowrap">
-                    {totalCollectedTuitionUSD.toLocaleString()} USD
-                  </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 pt-1.5 border-t border-slate-100 text-[10px] font-semibold tabular-nums">
+                  <span className="text-emerald-700 whitespace-nowrap">{formatHTG(totalCollectedTuitionHTG)} HTG</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="text-blue-700 whitespace-nowrap">{formatUSD(totalCollectedTuitionUSD)} USD</span>
                 </div>
               )}
 
@@ -1599,27 +1628,27 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 const shortTuition = tuitionLabelLower.includes('académ') ? 'Acad.' : tuitionLabelLower.includes('scolar') ? 'Scol.' : terminology.tuition;
                 return (
                   <div
-                    className="mt-1.5 pt-1.5 border-t border-slate-100/80 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-medium text-slate-500 tabular-nums"
-                    title={`Inscription: ${tuitionSubBreakdown.inscription.toLocaleString()} G • ${terminology.tuition}: ${tuitionSubBreakdown.scolarite.toLocaleString()} G${tuitionSubBreakdown.campaigns > 0 ? ` • Campagnes: ${tuitionSubBreakdown.campaigns.toLocaleString()} G` : ''}${tuitionSubBreakdown.divers > 0 ? ` • Frais Divers: ${tuitionSubBreakdown.divers.toLocaleString()} G` : ''}`}
+                    className="mt-1.5 pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-medium text-slate-500 tabular-nums"
+                    title={`Inscription: ${formatHTG(tuitionSubBreakdown.inscription)} HTG • ${terminology.tuition}: ${formatHTG(tuitionSubBreakdown.scolarite)} HTG${tuitionSubBreakdown.campaigns > 0 ? ` • Campagnes: ${formatHTG(tuitionSubBreakdown.campaigns)} HTG` : ''}${tuitionSubBreakdown.divers > 0 ? ` • Frais Divers: ${formatHTG(tuitionSubBreakdown.divers)} HTG` : ''}`}
                   >
                     <span className="inline-flex items-center gap-1 whitespace-nowrap">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                      Insc. <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.inscription.toLocaleString()}</strong>
+                      Insc. <strong className="text-slate-700 font-bold">{formatHTG(tuitionSubBreakdown.inscription)}</strong>
                     </span>
                     <span className="inline-flex items-center gap-1 whitespace-nowrap">
                       <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
-                      {shortTuition} <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.scolarite.toLocaleString()}</strong>
+                      {shortTuition} <strong className="text-slate-700 font-bold">{formatHTG(tuitionSubBreakdown.scolarite)}</strong>
                     </span>
                     {tuitionSubBreakdown.campaigns > 0 && (
                       <span className="inline-flex items-center gap-1 whitespace-nowrap">
                         <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0" />
-                        Camp. <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.campaigns.toLocaleString()}</strong>
+                        Camp. <strong className="text-slate-700 font-bold">{formatHTG(tuitionSubBreakdown.campaigns)}</strong>
                       </span>
                     )}
                     {tuitionSubBreakdown.divers > 0 && (
                       <span className="inline-flex items-center gap-1 whitespace-nowrap">
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                        Div. <strong className="text-slate-700 font-bold">{tuitionSubBreakdown.divers.toLocaleString()}</strong>
+                        Div. <strong className="text-slate-700 font-bold">{formatHTG(tuitionSubBreakdown.divers)}</strong>
                       </span>
                     )}
                   </div>
@@ -1628,119 +1657,108 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             </div>
           </div>
 
-          {/* Card 2: Fournitures */}
-          <div className="bg-white p-3.5 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-100 shadow-2xs hover:shadow-xs hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                Fournitures & Ventes
-              </span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-                <Package size={15} />
+          {/* Card 2: Fournitures (masquée si module désactivé et aucune vente) */}
+          {showSuppliesKpi && (
+            <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all duration-200 flex flex-col justify-between gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">
+                  Fournitures & Ventes
+                </span>
+                <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <Package size={14} />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={totalCollectedSupplies.toLocaleString()}>
-                {loading ? (
-                  <RefreshCcw className="animate-spin text-slate-400" size={18} />
-                ) : (
-                  <>
-                    <span className="text-xl sm:text-2xl xl:text-[1.5rem] font-black text-slate-900 font-mono tracking-tight leading-none truncate">
-                      {totalCollectedSupplies.toLocaleString()}
-                    </span>
-                    <span className="text-[10px] font-sans font-bold text-slate-500 tracking-normal shrink-0 whitespace-nowrap bg-slate-100/80 px-1.5 py-0.5 rounded-md border border-slate-200/50">
-                      HTG{(totalCollectedSuppliesUSD > 0 || totalExpectedUSD > 0) ? " eq." : ""}
-                    </span>
-                  </>
+              <div>
+                <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={`${formatHTG(totalCollectedSupplies)} HTG`}>
+                  {loading ? (
+                    <RefreshCcw className="animate-spin text-slate-400" size={18} />
+                  ) : (
+                    <>
+                      <span className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight leading-none truncate">
+                        {formatHTG(totalCollectedSupplies)}
+                      </span>
+                      <span className="text-[10px] font-sans font-bold text-slate-500 shrink-0 whitespace-nowrap">
+                        HTG{(totalCollectedSuppliesUSD > 0 || totalExpectedUSD > 0) ? ' eq.' : ''}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {!loading && (totalCollectedSuppliesUSD > 0 || totalExpectedUSD > 0) && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 pt-1.5 border-t border-slate-100 text-[10px] font-semibold tabular-nums">
+                    <span className="text-emerald-700 whitespace-nowrap">{formatHTG(totalCollectedSuppliesHTG)} HTG</span>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="text-blue-700 whitespace-nowrap">{formatUSD(totalCollectedSuppliesUSD)} USD</span>
+                  </div>
                 )}
               </div>
-
-              {!loading && (totalCollectedSuppliesUSD > 0 || totalExpectedUSD > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-slate-100 text-[10px]">
-                  <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 font-bold rounded-md border border-emerald-100 whitespace-nowrap">
-                    {totalCollectedSuppliesHTG.toLocaleString()} HTG
-                  </span>
-                  <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 font-bold rounded-md border border-blue-100 whitespace-nowrap">
-                    {totalCollectedSuppliesUSD.toLocaleString()} USD
-                  </span>
-                </div>
-              )}
             </div>
-          </div>
+          )}
 
           {/* Card 3: Recettes Globales */}
-          <div className="bg-white p-3.5 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs border border-slate-200/90 hover:shadow-xs hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+          <div className="bg-white p-3.5 rounded-2xl shadow-2xs border border-slate-200/90 hover:shadow-xs transition-all duration-200 flex flex-col justify-between gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">
                 Recettes Globales
               </span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                <DollarSign size={15} />
+              <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <DollarSign size={14} />
               </div>
             </div>
 
             <div>
-              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={(totalCollectedTuition + totalCollectedSupplies).toLocaleString()}>
+              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={`${formatHTG(totalCollectedTuition + totalCollectedSupplies)} HTG`}>
                 {loading ? (
                   <RefreshCcw className="animate-spin text-slate-400" size={18} />
                 ) : (
                   <>
-                    <span className="text-xl sm:text-2xl xl:text-[1.5rem] font-black text-slate-900 font-mono tracking-tight leading-none truncate">
-                      {(totalCollectedTuition + totalCollectedSupplies).toLocaleString()}
+                    <span className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight leading-none truncate">
+                      {formatHTG(totalCollectedTuition + totalCollectedSupplies)}
                     </span>
-                    <span className="text-[10px] font-sans font-bold text-slate-500 tracking-normal shrink-0 whitespace-nowrap bg-slate-100/80 px-1.5 py-0.5 rounded-md border border-slate-200/50">
-                      HTG{((totalCollectedTuitionUSD + totalCollectedSuppliesUSD) > 0 || totalExpectedUSD > 0) ? " eq." : ""}
+                    <span className="text-[10px] font-sans font-bold text-slate-500 shrink-0 whitespace-nowrap">
+                      HTG{((totalCollectedTuitionUSD + totalCollectedSuppliesUSD) > 0 || totalExpectedUSD > 0) ? ' eq.' : ''}
                     </span>
                   </>
                 )}
               </div>
 
               {!loading && ((totalCollectedTuitionUSD + totalCollectedSuppliesUSD) > 0 || totalExpectedUSD > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-slate-100 text-[10px]">
-                  <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 font-bold rounded-md border border-emerald-100 whitespace-nowrap">
-                    {(totalCollectedTuitionHTG + totalCollectedSuppliesHTG).toLocaleString()} HTG
-                  </span>
-                  <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 font-bold rounded-md border border-blue-100 whitespace-nowrap">
-                    {(totalCollectedTuitionUSD + totalCollectedSuppliesUSD).toLocaleString()} USD
-                  </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 pt-1.5 border-t border-slate-100 text-[10px] font-semibold tabular-nums">
+                  <span className="text-emerald-700 whitespace-nowrap">{formatHTG(totalCollectedTuitionHTG + totalCollectedSuppliesHTG)} HTG</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="text-blue-700 whitespace-nowrap">{formatUSD(totalCollectedTuitionUSD + totalCollectedSuppliesUSD)} USD</span>
                 </div>
               )}
             </div>
           </div>
 
           {/* Card 4: Recettes du Jour (Toutes sessions confondues) */}
-          <div
-            role="button"
-            tabIndex={0}
+          <button
+            type="button"
             onClick={() => setIsDailyCashModalOpen(true)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setIsDailyCashModalOpen(true);
-              }
-            }}
-            className="bg-gradient-to-br from-emerald-600 to-emerald-700 text-white p-3.5 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs border border-emerald-500 hover:-translate-y-0.5 hover:border-emerald-300 transition-all duration-200 flex flex-col justify-between space-y-2 relative overflow-hidden cursor-pointer"
+            className="text-left bg-gradient-to-br from-emerald-600 to-emerald-700 text-white p-3.5 rounded-2xl shadow-2xs border border-emerald-500 hover:border-emerald-300 transition-all duration-200 flex flex-col justify-between gap-2 relative overflow-hidden cursor-pointer min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
           >
-            <div className="flex items-center justify-between relative z-10">
-              <span className="text-[11px] font-bold text-emerald-100 uppercase tracking-wider flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+            <div className="flex items-center justify-between gap-2 relative z-10 w-full">
+              <span className="text-[11px] font-bold text-emerald-100 uppercase tracking-wider flex items-center gap-1.5 truncate">
+                <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse shrink-0" />
                 Recettes du Jour
               </span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/10 text-white flex items-center justify-center shrink-0 border border-white/20">
-                <TrendingUp size={15} />
+              <div className="w-7 h-7 rounded-lg bg-white/15 text-white flex items-center justify-center shrink-0">
+                <TrendingUp size={14} />
               </div>
             </div>
 
-            <div className="relative z-10">
-              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={todayCollectionHTG.toLocaleString()}>
+            <div className="relative z-10 w-full">
+              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={`${formatHTG(todayCollectionHTG)} HTG`}>
                 {loading ? (
                   <RefreshCcw className="animate-spin text-white" size={18} />
                 ) : (
                   <>
-                    <span className="text-xl sm:text-2xl xl:text-[1.5rem] font-black text-white font-mono tracking-tight leading-none truncate">
-                      {todayCollectionHTG.toLocaleString()}
+                    <span className="text-xl sm:text-2xl font-black text-white font-mono tabular-nums tracking-tight leading-none truncate">
+                      {formatHTG(todayCollectionHTG)}
                     </span>
-                    <span className="text-[10px] font-sans font-bold text-emerald-200 tracking-normal shrink-0 whitespace-nowrap bg-white/10 px-1.5 py-0.5 rounded-md border border-white/20">
+                    <span className="text-[10px] font-sans font-bold text-emerald-100 shrink-0 whitespace-nowrap">
                       HTG
                     </span>
                   </>
@@ -1748,24 +1766,25 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {!loading && (
-                <div className="mt-2 pt-2 border-t border-white/20 text-[10px] font-bold text-emerald-100 flex flex-wrap items-center justify-between gap-1">
-                  <span className="px-2 py-0.5 bg-white/15 rounded-md border border-white/20 inline-block font-mono whitespace-nowrap truncate max-w-full">
-                    + {todayCollectionUSD.toLocaleString()} USD
+                <div className="mt-1.5 pt-1.5 border-t border-white/20 text-[10px] font-semibold text-emerald-100 flex items-center justify-between gap-2 tabular-nums">
+                  <span className="font-mono whitespace-nowrap truncate">
+                    {todayCollectionUSD > 0 ? `+ ${formatUSD(todayCollectionUSD)} USD` : 'Caisse multi-sessions'}
                   </span>
-                  <span className="text-emerald-100/90 whitespace-nowrap">
-                    {todayTransactions} tx{todayTransactions > 1 ? 's' : ''} • Détail →
+                  <span className="text-white whitespace-nowrap shrink-0 font-bold">
+                    {todayTransactions} tx · Détail →
                   </span>
                 </div>
               )}
             </div>
-          </div>
+          </button>
         </div>
       )}
 
-      {/* QUICK ACTION GRID */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
+      {/* QUICK ACTION GRID (3 rows of 4 on xl desktop, 3 on lg, 2 on sm, 1 on mobile) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-2.5">
         {quickActions.map((action, idx) => (
           <button
+            type="button"
             key={idx}
             onClick={() => {
               if (action.isModal) {
@@ -1778,17 +1797,17 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 navigate(action.path);
               }
             }}
-            className="group p-3 sm:p-3.5 rounded-xl bg-white border border-slate-200/80 text-left shadow-2xs hover:shadow-xs hover:border-slate-300 transition-all active:scale-[0.98] flex items-center gap-3 cursor-pointer"
+            className="group p-2.5 sm:p-3 rounded-xl bg-white border border-slate-200/80 text-left shadow-2xs hover:shadow-xs hover:border-slate-300 transition-all active:scale-[0.98] flex items-center gap-2.5 cursor-pointer min-w-0"
           >
-            <div className={`w-9 h-9 rounded-xl ${action.color} text-white flex items-center justify-center shrink-0 shadow-2xs ${action.shadow} group-hover:scale-105 transition-transform`}>
-              <action.icon size={17} />
+            <div className={`w-8 h-8 rounded-lg ${action.color} text-white flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform`}>
+              <action.icon size={16} />
             </div>
             <div className="flex-1 min-w-0">
-              <h3 className="text-xs sm:text-sm font-bold text-gray-900 mb-0.5 truncate">{action.title}</h3>
-              <p className="text-[11px] font-medium text-gray-500 truncate">{action.desc}</p>
+              <h3 className="text-xs font-bold text-slate-900 leading-tight truncate">{action.title}</h3>
+              <p className="text-[10.5px] font-medium text-slate-500 truncate mt-0.5">{action.desc}</p>
             </div>
-            <div className="text-gray-300 group-hover:text-gray-600 transition-colors shrink-0">
-              <ArrowUpRight size={15} />
+            <div className="text-slate-300 group-hover:text-slate-600 transition-colors shrink-0">
+              <ArrowUpRight size={14} />
             </div>
           </button>
         ))}
@@ -1797,91 +1816,96 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       {/* BILAN NET & LIQUIDITÉ RÉELLE */}
       {canViewSensitiveStats && (
         <div className="bg-white p-3 sm:p-4 rounded-2xl shadow-2xs border border-slate-200/80">
-          <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
-            <div className="flex items-center gap-1.5 text-indigo-600 font-extrabold text-[10px] sm:text-[11px] tracking-wider uppercase">
-              <TrendingUp size={14} />
-              <span>Analyse du flux de trésorerie (Bilan Net)</span>
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <div className="flex items-center gap-1.5 text-indigo-600 font-extrabold text-[10.5px] sm:text-[11px] tracking-wider uppercase min-w-0">
+              <TrendingUp size={14} className="shrink-0" />
+              <span className="truncate">Flux de trésorerie (Bilan net)</span>
             </div>
-            <span className="text-[9px] font-bold text-slate-500 bg-slate-100/80 px-2 py-0.5 rounded-md border border-slate-200/60 hidden sm:inline-block">
+            <span className="text-[10px] font-medium text-slate-500 hidden sm:inline whitespace-nowrap">
               Encaissements vs Décaissements
             </span>
           </div>
           
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-3 items-stretch">
-            {/* 3 Flux metrics */}
-            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-2.5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
+            {/* 3 Flux metrics with real proportional bars */}
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-2">
               {/* Recettes */}
-              <div className="p-2.5 sm:p-3 rounded-xl border border-slate-100 bg-slate-50/60 hover:bg-slate-50 transition-all flex flex-col justify-between">
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                    Recettes Totales
-                  </span>
-                </div>
-                <p className="text-sm sm:text-base font-black text-emerald-600 font-mono tracking-tight" title={`+${netBalance.income.toLocaleString('fr-FR')} HTG`}>
-                  +{Math.round(netBalance.income).toLocaleString('fr-FR')} <span className="text-[10px] font-sans font-bold">HTG</span>
+              <div className="p-2.5 sm:p-3 rounded-xl border border-slate-100 bg-slate-50/60 flex flex-col justify-between gap-1.5 min-w-0">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  Recettes Totales
+                </span>
+                <p className="text-sm sm:text-base font-black text-emerald-700 font-mono tabular-nums tracking-tight truncate" title={`${formatHTG(netBalance.income)} HTG`}>
+                  {Math.round(netBalance.income) > 0 ? '+' : ''}{formatHTG(netBalance.income)} <span className="text-[10px] font-sans font-semibold text-emerald-700/80">HTG</span>
                 </p>
-                <div className="h-1 w-full bg-emerald-100 rounded-full overflow-hidden mt-1.5">
-                  <div className="h-full bg-emerald-500 w-full rounded-full" />
+                <div className="h-1.5 w-full bg-emerald-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+                    style={{ width: `${netBalance.income > 0 ? Math.max(4, (netBalance.income / maxCashflowBar) * 100) : 0}%` }}
+                  />
                 </div>
               </div>
               
-              {/* Dépenses */}
-              <div className="p-2.5 sm:p-3 rounded-xl border border-slate-100 bg-slate-50/60 hover:bg-slate-50 transition-all flex flex-col justify-between">
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
-                    Dépenses
-                  </span>
-                </div>
-                <p className="text-sm sm:text-base font-black text-rose-600 font-mono tracking-tight" title={`-${netBalance.expenses.toLocaleString('fr-FR')} HTG`}>
-                  -{Math.round(netBalance.expenses).toLocaleString('fr-FR')} <span className="text-[10px] font-sans font-bold">HTG</span>
+              {/* Dépenses (fix -0 HTG) */}
+              <div className="p-2.5 sm:p-3 rounded-xl border border-slate-100 bg-slate-50/60 flex flex-col justify-between gap-1.5 min-w-0">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                  Dépenses
+                </span>
+                <p className="text-sm sm:text-base font-black text-rose-700 font-mono tabular-nums tracking-tight truncate" title={`${formatHTG(netBalance.expenses)} HTG`}>
+                  {Math.round(netBalance.expenses) > 0 ? '-' : ''}{formatHTG(netBalance.expenses)} <span className="text-[10px] font-sans font-semibold text-rose-700/80">HTG</span>
                 </p>
-                <div className="h-1 w-full bg-rose-100 rounded-full overflow-hidden mt-1.5">
-                  <div className="h-full bg-rose-500 w-full rounded-full" />
+                <div className="h-1.5 w-full bg-rose-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-rose-500 rounded-full transition-all duration-500"
+                    style={{ width: `${netBalance.expenses > 0 ? Math.max(4, (netBalance.expenses / maxCashflowBar) * 100) : 0}%` }}
+                  />
                 </div>
               </div>
               
-              {/* Salaires */}
-              <div className="p-2.5 sm:p-3 rounded-xl border border-slate-100 bg-slate-50/60 hover:bg-slate-50 transition-all flex flex-col justify-between">
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                    Salaires Payés
-                  </span>
-                </div>
-                <p className="text-sm sm:text-base font-black text-amber-600 font-mono tracking-tight" title={`-${netBalance.salaries.toLocaleString('fr-FR')} HTG`}>
-                  -{Math.round(netBalance.salaries).toLocaleString('fr-FR')} <span className="text-[10px] font-sans font-bold">HTG</span>
+              {/* Salaires (fix -0 HTG) */}
+              <div className="p-2.5 sm:p-3 rounded-xl border border-slate-100 bg-slate-50/60 flex flex-col justify-between gap-1.5 min-w-0">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                  Salaires Payés
+                </span>
+                <p className="text-sm sm:text-base font-black text-amber-700 font-mono tabular-nums tracking-tight truncate" title={`${formatHTG(netBalance.salaries)} HTG`}>
+                  {Math.round(netBalance.salaries) > 0 ? '-' : ''}{formatHTG(netBalance.salaries)} <span className="text-[10px] font-sans font-semibold text-amber-700/80">HTG</span>
                 </p>
-                <div className="h-1 w-full bg-amber-100 rounded-full overflow-hidden mt-1.5">
-                  <div className="h-full bg-amber-500 w-full rounded-full" />
+                <div className="h-1.5 w-full bg-amber-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-amber-500 rounded-full transition-all duration-500"
+                    style={{ width: `${netBalance.salaries > 0 ? Math.max(4, (netBalance.salaries / maxCashflowBar) * 100) : 0}%` }}
+                  />
                 </div>
               </div>
             </div>
 
             {/* Liquidité nette */}
             <div className="lg:col-span-4 min-w-0">
-              <div className={`p-2.5 sm:p-3 rounded-xl border ${netBalance.net >= 0 ? 'bg-emerald-50/50 border-emerald-200/80 text-emerald-950' : 'bg-amber-50/50 border-amber-200/80 text-amber-950'} flex flex-col justify-between h-full shadow-2xs`}>
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700">Liquidité Réelle Nette</p>
-                  <span className={`px-2 py-0.5 text-[8.5px] font-black rounded-md uppercase tracking-wider ${netBalance.net >= 0 ? 'bg-emerald-200/70 text-emerald-800' : 'bg-amber-200/80 text-amber-900'}`}>
-                    {netBalance.net >= 0 ? 'Bénéficiaire' : 'Déficit Cash'}
+              <div className={`p-2.5 sm:p-3 rounded-xl border ${netBalance.net >= 0 ? 'bg-emerald-50/60 border-emerald-200/80 text-emerald-950' : 'bg-rose-50/50 border-rose-200/80 text-rose-950'} flex flex-col justify-between h-full gap-1`}>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 truncate">Liquidité Nette</p>
+                  <span className={`text-[9.5px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 ${netBalance.net >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    {netBalance.net >= 0 ? 'Excédent' : 'Déficit'}
                   </span>
                 </div>
                 
-                <div className="flex items-baseline justify-between gap-2 my-0.5">
-                  <p className={`text-base sm:text-lg font-black font-mono tracking-tight ${netBalance.netHTG >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} title={`Solde Gourdes: ${netBalance.netHTG.toLocaleString('fr-FR')} HTG`}>
-                    {netBalance.netHTG.toLocaleString('fr-FR')} <span className="text-[10px] font-sans tracking-normal font-bold">HTG</span>
+                <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                  <p className={`text-base sm:text-lg font-black font-mono tabular-nums tracking-tight ${netBalance.netHTG >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} title={`Solde Gourdes: ${formatHTG(netBalance.netHTG)} HTG`}>
+                    {netBalance.netHTG > 0 ? '+' : ''}{formatHTG(netBalance.netHTG)} <span className="text-[10px] font-sans font-bold">HTG</span>
                   </p>
-                  <p className={`text-xs font-bold font-mono ${netBalance.netUSD >= 0 ? 'text-emerald-600' : 'text-rose-600'}`} title={`Solde Dollars: $${netBalance.netUSD.toLocaleString('fr-FR')} USD`}>
-                    {netBalance.netUSD > 0 ? '+' : ''}{netBalance.netUSD.toLocaleString('fr-FR')} <span className="text-[9px] font-sans tracking-normal">USD</span>
-                  </p>
+                  {hasUsdCashflow && (
+                    <p className={`text-xs font-bold font-mono tabular-nums ${netBalance.netUSD >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {netBalance.netUSD > 0 ? '+' : ''}{formatUSD(netBalance.netUSD)} <span className="text-[9px] font-sans">USD</span>
+                    </p>
+                  )}
                 </div>
 
-                <div className="pt-1.5 mt-1 border-t border-slate-200/70 flex items-center justify-between text-[9.5px] font-semibold text-slate-600">
-                  <span>Solde Consolidé eq. :</span>
+                <div className="pt-1 border-t border-slate-200/70 flex items-center justify-between text-[10px] font-medium text-slate-600 tabular-nums">
+                  <span>{hasUsdCashflow ? 'Consolidé eq.' : 'Recettes − charges − paie'}</span>
                   <span className={`font-mono font-bold ${netBalance.net >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                    {netBalance.net > 0 ? '+' : ''}{Math.round(netBalance.net).toLocaleString('fr-FR')} HTG
+                    {netBalance.net > 0 ? '+' : ''}{formatHTG(netBalance.net)} HTG
                   </span>
                 </div>
               </div>
@@ -1891,57 +1915,52 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       )}
 
       {/* DASHBOARD PREVIEW */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-3.5 items-start">
-        <div className={`bg-white p-3.5 sm:p-4 rounded-2xl shadow-2xs border border-slate-200/80 space-y-3 sm:space-y-3.5 ${canViewSensitiveStats ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+        <div className={`bg-white p-3.5 sm:p-4 rounded-2xl shadow-2xs border border-slate-200/80 space-y-3 ${canViewSensitiveStats ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
           {canViewSensitiveStats && (
             <>
               {/* Header Recouvrement */}
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
+                <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2 min-w-0">
                   <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-100">
-                    <TrendingUp size={15} />
+                    <TrendingUp size={14} />
                   </div>
-                  <span>Recouvrement Institutionnel</span>
+                  <span className="truncate">Recouvrement Institutionnel</span>
                 </h3>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setIsReevaluationModalOpen(true)}
-                    className="flex items-center gap-1.5 text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1.5 rounded-xl border border-indigo-200/80 transition-all active:scale-95 shadow-2xs cursor-pointer"
-                  >
-                    <Calculator size={13} />
-                    <span>Réévaluer Objectif</span>
-                  </button>
-                  <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-600 px-2 py-0.5 rounded-full border border-emerald-200/60">Live</span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsReevaluationModalOpen(true)}
+                  className="flex items-center gap-1.5 text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1.5 rounded-xl border border-indigo-200/80 transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                >
+                  <Calculator size={13} />
+                  <span>Réévaluer</span>
+                </button>
               </div>
 
               {/* Stats Synthèse Recouvrement */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end bg-slate-50/50 p-3 rounded-xl border border-slate-100">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end bg-slate-50/60 p-3 rounded-xl border border-slate-100">
                 <div className="sm:col-span-8 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                    <p className="text-[9px] sm:text-[10px] font-bold text-slate-500 tracking-wider uppercase" title={`Objectif ${terminology.tuition}`}>
-                      Objectif {terminology.tuition} {isTargetReevaluated ? "(Réévalué)" : "(Brut)"}
+                  <div className="flex items-center gap-2 flex-wrap mb-0.5">
+                    <p className="text-[10px] font-bold text-slate-500 tracking-wider uppercase" title={`Objectif ${terminology.tuition}`}>
+                      Objectif {terminology.tuition} {isTargetReevaluated ? '(Réévalué)' : '(Brut)'}
                     </p>
-                    {isTargetReevaluated && (
-                      <span className="text-[8.5px] font-bold bg-emerald-100/80 text-emerald-800 px-1.5 py-0.5 rounded-md border border-emerald-200/60">
-                        Corrigé par bourses
+                    {isTargetReevaluated && discountedStudents > 0 && (
+                      <span className="text-[10px] font-semibold text-emerald-700 whitespace-nowrap">
+                        · {discountedStudents} bourse{discountedStudents > 1 ? 's' : ''} déduite{discountedStudents > 1 ? 's' : ''}
                       </span>
                     )}
                   </div>
-                  <p className="text-xl sm:text-2xl font-black text-slate-900 font-mono tracking-tight" title={activeExpected.toLocaleString('fr-FR')}>
-                    {loading ? <RefreshCcw className="animate-spin inline-block mt-1" size={16} /> : Math.round(activeExpected).toLocaleString('fr-FR')} <span className="text-xs font-sans font-medium text-slate-600">HTG{(activeExpectedUSD > 0) ? " eq." : ""}</span>
+                  <p className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight" title={`${formatHTG(activeExpected)} HTG`}>
+                    {loading ? <RefreshCcw className="animate-spin inline-block mt-1" size={16} /> : formatHTG(activeExpected)} <span className="text-xs font-sans font-semibold text-slate-500">HTG{hasUsdRecovery ? ' eq.' : ''}</span>
                   </p>
-                  {!loading && (
-                    <div className="flex items-center gap-2 flex-wrap text-[9px] font-bold text-slate-600 mt-1">
-                      <span className="bg-white px-2 py-0.5 rounded-md border border-slate-200/70 font-mono">
-                        {Math.round(activeExpectedHTG).toLocaleString('fr-FR')} HTG
-                      </span>
-                      <span className="bg-white px-2 py-0.5 rounded-md border border-indigo-200/70 text-indigo-700 font-mono">
-                        {Math.round(activeExpectedUSD).toLocaleString('fr-FR')} USD
-                      </span>
+                  {!loading && hasUsdRecovery && (
+                    <div className="flex items-center gap-2 flex-wrap text-[10px] font-semibold text-slate-600 mt-1 tabular-nums">
+                      <span>{formatHTG(activeExpectedHTG)} HTG</span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-indigo-700">{formatUSD(activeExpectedUSD)} USD</span>
                       {isTargetReevaluated && totalReductionsUSD > 0 && (
-                        <span className="text-amber-700 font-semibold">
-                          (-{Math.round(totalReductionsUSD).toLocaleString('fr-FR')} USD bourses)
+                        <span className="text-amber-700">
+                          (−{formatUSD(totalReductionsUSD)} USD bourses)
                         </span>
                       )}
                     </div>
@@ -1949,76 +1968,78 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
 
                 <div className="sm:col-span-4 text-left sm:text-right min-w-0 shrink-0 sm:border-l sm:border-slate-200/70 sm:pl-3">
-                  <p className="text-[9px] sm:text-[10px] font-bold text-indigo-600 tracking-wider uppercase" title="Taux de Pénétration">Taux de Pénétration</p>
-                  <p className="text-xl sm:text-2xl font-black text-indigo-700 font-mono mt-0.5" title={`${activeCollectionRate.toFixed(1)}%`}>
+                  <p className="text-[10px] font-bold text-indigo-600 tracking-wider uppercase">Recouvrement</p>
+                  <p className="text-xl sm:text-2xl font-black text-indigo-700 font-mono tabular-nums leading-tight mt-0.5">
                     {activeCollectionRate.toFixed(1)}%
                   </p>
-                  <div className="flex items-center sm:justify-end gap-1 mt-0.5">
-                    <span className="text-[8px] sm:text-[9px] font-bold text-amber-600 tracking-wider uppercase">Économat:</span>
-                    <span className="text-[10px] sm:text-xs font-black text-amber-700 font-mono">{economatPenetration.toFixed(1)}%</span>
-                  </div>
+                  {isInventoryEnabled && (
+                    <p
+                      className="text-[10px] font-semibold text-slate-500 mt-0.5 tabular-nums"
+                      title={`Part des ${terminology.students.toLowerCase()} ayant effectué au moins un achat en boutique/fournitures`}
+                    >
+                      Boutique : <span className="text-amber-700 font-mono font-bold">{economatPenetration.toFixed(1)}%</span>
+                    </p>
+                  )}
                 </div>
               </div>
 
-              {/* Progress Bar & Repères */}
-              <div className="space-y-1.5 pt-0.5">
-                <div className="flex justify-between items-center text-[10px] sm:text-[11px] font-bold gap-2 flex-wrap">
-                  <span className="text-indigo-700 bg-indigo-50/80 px-2.5 py-0.5 rounded-lg border border-indigo-100 flex items-center gap-1.5" title={`Encaissement: ${Math.round(totalCollectedTuition).toLocaleString('fr-FR')} HTG`}>
+              {/* Progress Bar & Repères unboxed */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between items-center text-[11px] font-semibold gap-2 flex-wrap tabular-nums">
+                  <span className="text-indigo-700 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0" />
-                    Encaissement : <span className="font-mono">{Math.round(totalCollectedTuition).toLocaleString('fr-FR')} HTG</span>
+                    Encaissé : <span className="font-mono font-bold">{formatHTG(totalCollectedTuition)} HTG</span>
                   </span>
-                  <span className="text-slate-700 bg-slate-100/80 px-2.5 py-0.5 rounded-lg border border-slate-200/70 flex items-center gap-1.5" title={`Reste: ${Math.max(0, Math.round(activeExpected - totalCollectedTuition)).toLocaleString('fr-FR')} HTG`}>
+                  <span className="text-slate-600 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
-                    Reste : <span className="font-mono">{Math.max(0, Math.round(activeExpected - totalCollectedTuition)).toLocaleString('fr-FR')} HTG</span>
+                    {activeArrears >= 0 ? 'Reste' : 'Excédent'} : <span className="font-mono font-bold">{formatHTG(Math.abs(activeArrears))} HTG</span>
                   </span>
                 </div>
                 
-                <div className="h-2.5 sm:h-3 bg-slate-100 rounded-full overflow-hidden border border-slate-200/80 p-0.5">
+                <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200/80 p-0.5">
                   <div 
-                    className="h-full bg-gradient-to-r from-indigo-500 to-indigo-600 rounded-full transition-all duration-1000 relative" 
+                    className="h-full bg-gradient-to-r from-indigo-500 to-indigo-600 rounded-full transition-all duration-700" 
                     style={{ width: `${activeExpected > 0 ? Math.min(100, (totalCollectedTuition / activeExpected) * 100) : 0}%` }}
-                  >
-                     <div className="absolute inset-0 bg-white/20 animate-[pulse_2s_ease-in-out_infinite] rounded-full" />
-                  </div>
+                  />
                 </div>
               </div>
 
-              {/* Deux cartes métriques adaptées */}
+              {/* Deux cartes métriques alignées sur activeExpected */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="bg-emerald-50/50 rounded-xl p-2.5 sm:p-3 border border-emerald-100/90 overflow-hidden min-w-0 flex flex-col justify-between hover:bg-emerald-50/70 transition-all">
+                <div className="bg-emerald-50/50 rounded-xl p-2.5 sm:p-3 border border-emerald-100/90 overflow-hidden min-w-0 flex flex-col justify-between">
                   <div className="flex items-center gap-1.5 text-emerald-800 mb-1">
                     <CheckCircle size={13} className="shrink-0 text-emerald-600" />
-                    <p className="text-[9px] font-black uppercase tracking-wider truncate" title={`${terminology.tuition} Récoltée`}>
+                    <p className="text-[10px] font-bold uppercase tracking-wider truncate">
                       {terminology.tuition} Récoltée
                     </p>
                   </div>
-                  <p className="text-base sm:text-lg font-black text-emerald-700 font-mono tracking-tight" title={totalCollectedTuition.toLocaleString('fr-FR')}>
-                    {Math.round(totalCollectedTuition).toLocaleString('fr-FR')} <span className="text-[10px] font-sans font-medium text-emerald-800">HTG{(totalCollectedTuitionUSD > 0 || totalExpectedUSD > 0) ? " eq." : ""}</span>
+                  <p className="text-base sm:text-lg font-black text-emerald-700 font-mono tabular-nums tracking-tight">
+                    {formatHTG(totalCollectedTuition)} <span className="text-[10px] font-sans font-medium text-emerald-800">HTG{hasUsdRecovery ? ' eq.' : ''}</span>
                   </p>
-                  {!loading && (totalCollectedTuitionUSD > 0 || totalExpectedUSD > 0) && (
-                    <div className="flex items-center gap-2 mt-1 pt-1 border-t border-emerald-100/70 text-[9px] font-bold text-emerald-700/80 font-mono">
-                      <span>{Math.round(totalCollectedTuitionHTG).toLocaleString('fr-FR')} HTG</span>
-                      <span>•</span>
-                      <span>{Math.round(totalCollectedTuitionUSD).toLocaleString('fr-FR')} USD</span>
+                  {!loading && hasUsdRecovery && (
+                    <div className="flex items-center gap-2 mt-1 pt-1 border-t border-emerald-100/70 text-[10px] font-semibold text-emerald-700/80 font-mono tabular-nums">
+                      <span>{formatHTG(totalCollectedTuitionHTG)} HTG</span>
+                      <span>·</span>
+                      <span>{formatUSD(totalCollectedTuitionUSD)} USD</span>
                     </div>
                   )}
                 </div>
 
-                <div className="bg-rose-50/50 rounded-xl p-2.5 sm:p-3 border border-rose-100/90 overflow-hidden min-w-0 flex flex-col justify-between hover:bg-rose-50/70 transition-all">
+                <div className="bg-rose-50/50 rounded-xl p-2.5 sm:p-3 border border-rose-100/90 overflow-hidden min-w-0 flex flex-col justify-between">
                   <div className="flex items-center gap-1.5 text-rose-800 mb-1">
                     <AlertCircle size={13} className="shrink-0 text-rose-600" />
-                    <p className="text-[9px] font-black uppercase tracking-wider truncate" title="Reste à recouvrer">
-                      Reste à recouvrer
+                    <p className="text-[10px] font-bold uppercase tracking-wider truncate">
+                      {activeArrears >= 0 ? 'Reste à recouvrer' : 'Excédent perçu'}
                     </p>
                   </div>
-                  <p className="text-base sm:text-lg font-black text-rose-700 font-mono tracking-tight" title={totalArrears.toLocaleString('fr-FR')}>
-                    {Math.round(totalArrears).toLocaleString('fr-FR')} <span className="text-[10px] font-sans font-medium text-rose-800">HTG{(activeExpectedUSD > 0) ? " eq." : ""}</span>
+                  <p className="text-base sm:text-lg font-black text-rose-700 font-mono tabular-nums tracking-tight">
+                    {formatHTG(Math.abs(activeArrears))} <span className="text-[10px] font-sans font-medium text-rose-800">HTG{hasUsdRecovery ? ' eq.' : ''}</span>
                   </p>
-                  {!loading && (activeExpectedUSD > 0 || totalCollectedTuitionUSD > 0) && (
-                    <div className="flex items-center gap-2 mt-1 pt-1 border-t border-rose-100/70 text-[9px] font-bold text-rose-700/80 font-mono">
-                      <span>{Math.max(0, Math.round(activeExpectedHTG - totalCollectedTuitionHTG)).toLocaleString('fr-FR')} HTG</span>
-                      <span>•</span>
-                      <span>{Math.max(0, Math.round(activeExpectedUSD - totalCollectedTuitionUSD)).toLocaleString('fr-FR')} USD</span>
+                  {!loading && hasUsdRecovery && (
+                    <div className="flex items-center gap-2 mt-1 pt-1 border-t border-rose-100/70 text-[10px] font-semibold text-rose-700/80 font-mono tabular-nums">
+                      <span>{formatHTG(Math.max(0, activeExpectedHTG - totalCollectedTuitionHTG))} HTG</span>
+                      <span>·</span>
+                      <span>{formatUSD(Math.max(0, activeExpectedUSD - totalCollectedTuitionUSD))} USD</span>
                     </div>
                   )}
                 </div>
@@ -2027,14 +2048,18 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           )}
 
           {/* RECENT TRANSACTIONS LIST */}
-          <div className={canViewSensitiveStats ? "pt-3 border-t border-slate-100" : ""}>
-            <div className="flex items-center justify-between mb-2">
-              <h4 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-2">
-                <ClipboardList size={14} className="text-slate-500" />
-                <span>Dernières Opérations (Aujourd'hui)</span>
+          <div className={canViewSensitiveStats ? 'pt-3 border-t border-slate-100' : ''}>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h4 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <ClipboardList size={14} className="text-slate-500 shrink-0" />
+                <span className="truncate">Dernières Opérations (Aujourd'hui)</span>
               </h4>
               {canViewSensitiveStats && (
-                <button onClick={() => navigate('/economat/liste')} className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 hover:text-indigo-700 cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() => navigate('/economat/liste')}
+                  className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 hover:text-indigo-700 cursor-pointer whitespace-nowrap shrink-0"
+                >
                   Tout le registre
                 </button>
               )}
@@ -2055,20 +2080,24 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                   const IconComp = typeof tx.icon === 'function' ? tx.icon : (tx.color?.includes('indigo') ? GraduationCap : BookOpen);
 
                   return (
-                    <div key={i} className="flex items-center justify-between p-2 sm:p-2.5 bg-slate-50/60 rounded-xl hover:bg-slate-100/80 border border-slate-100 transition-colors">
+                    <div key={i} className="flex items-center justify-between p-2 sm:p-2.5 bg-slate-50/60 rounded-xl hover:bg-slate-100/80 border border-slate-100 transition-colors gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${tx.bg || 'bg-indigo-50'} ${tx.color || 'text-indigo-600'} shrink-0`}>
                           <IconComp size={14} />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 truncate">{tx.type}</p>
-                          <p className="text-[10px] font-medium text-slate-500">{formattedTime} • {tx.method}</p>
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {tx.studentName ? `${tx.studentName} · ${tx.type}` : tx.type}
+                          </p>
+                          <p className="text-[10px] font-medium text-slate-500 truncate">{formattedTime} · {tx.method}</p>
                         </div>
                       </div>
                       <div className="text-right shrink-0 pl-2">
-                        <p className="text-xs sm:text-sm font-bold text-slate-900 font-mono">+{tx.currencyAmount ? Math.round(tx.currencyAmount).toLocaleString('fr-FR') : Math.round(tx.amount).toLocaleString('fr-FR')} {tx.currency || 'HTG'}</p>
+                        <p className="text-xs sm:text-sm font-bold text-slate-900 font-mono tabular-nums whitespace-nowrap">
+                          +{tx.currency === 'USD' ? formatUSD(tx.currencyAmount || 0) : formatHTG(tx.currencyAmount || tx.amount)} {tx.currency || 'HTG'}
+                        </p>
                         {tx.currency === 'USD' && (
-                          <p className="text-[9px] text-slate-500 font-medium">({Math.round(tx.amount).toLocaleString('fr-FR')} HTG eq.)</p>
+                          <p className="text-[9px] text-slate-500 font-medium tabular-nums">({formatHTG(tx.amount)} HTG eq.)</p>
                         )}
                       </div>
                     </div>
@@ -2085,8 +2114,8 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         {canViewSensitiveStats && (
         <div className="lg:col-span-4 bg-white p-3.5 sm:p-4 rounded-2xl shadow-2xs border border-slate-200/80 space-y-3 relative overflow-hidden flex flex-col justify-between">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-7 h-7 bg-indigo-50 text-indigo-600 rounded-lg flex items-center justify-center font-bold border border-indigo-100/80 shrink-0">
                   <Target size={14} />
@@ -2098,39 +2127,58 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <p className="text-[10px] text-slate-500 font-medium truncate">Pilotage Direction</p>
                 </div>
               </div>
-              <div className="w-6 h-6 bg-slate-100 text-slate-500 rounded-lg flex items-center justify-center shrink-0">
-                <ClipboardList size={12} />
-              </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {[
-                { label: 'Réévaluations validées', count: `${loading ? '...' : discountedStudents} Dossiers`, color: 'text-amber-700', bgBadge: 'bg-amber-50 border-amber-200/70', path: '/economat/rapport-reductions' },
-                { label: 'Paiements en attente', count: `${loading ? '...' : pendingPayments} Sessions`, color: 'text-indigo-700', bgBadge: 'bg-indigo-50 border-indigo-200/70', path: '/economat/liste', state: { filterStatus: 'En attente' } },
+                {
+                  label: `${terminology.students} sans versement`,
+                  count: loading ? '...' : `${criticalDelays} ${criticalDelays > 1 ? 'dossiers' : 'dossier'}`,
+                  color: criticalDelays > 0 ? 'text-rose-700' : 'text-emerald-700',
+                  bgBadge: criticalDelays > 0 ? 'bg-rose-50 border-rose-200/70' : 'bg-emerald-50 border-emerald-200/70',
+                  path: '/economat/suivi'
+                },
+                {
+                  label: 'Réévaluations validées',
+                  count: loading ? '...' : `${discountedStudents} ${discountedStudents > 1 ? 'dossiers' : 'dossier'}`,
+                  color: 'text-amber-700',
+                  bgBadge: 'bg-amber-50 border-amber-200/70',
+                  path: '/economat/rapport-reductions'
+                },
+                {
+                  label: 'Paiements en attente',
+                  count: loading ? '...' : `${pendingPayments} ${pendingPayments > 1 ? 'opérations' : 'opération'}`,
+                  color: pendingPayments > 0 ? 'text-indigo-700' : 'text-slate-600',
+                  bgBadge: pendingPayments > 0 ? 'bg-indigo-50 border-indigo-200/70' : 'bg-slate-100 border-slate-200/70',
+                  path: '/economat/liste',
+                  state: { filterStatus: 'En attente' }
+                },
               ].map((item, i) => (
-                <div 
-                  key={i} 
+                <button
+                  type="button"
+                  key={i}
                   onClick={() => navigate(item.path, { state: item.state })}
-                  className="flex justify-between items-center px-3 py-2.5 bg-slate-50/70 border border-slate-200/70 rounded-xl cursor-pointer hover:bg-slate-100/80 transition-all group"
+                  className="w-full flex justify-between items-center px-3 py-2 bg-slate-50/70 border border-slate-200/70 rounded-xl cursor-pointer hover:bg-slate-100/80 transition-all group text-left"
                 >
-                  <p className="text-xs font-semibold text-slate-700 truncate pr-2">{item.label}</p>
+                  <span className="text-xs font-semibold text-slate-700 truncate pr-2">{item.label}</span>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${item.bgBadge} ${item.color}`}>
+                    <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-md border tabular-nums whitespace-nowrap ${item.bgBadge} ${item.color}`}>
                       {item.count}
                     </span>
                     <ArrowUpRight size={13} className="text-slate-400 group-hover:text-slate-700 transition-colors" />
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
           
           <button 
+            type="button"
             onClick={() => navigate('/economat/suivi')}
-            className="w-full mt-2 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+            className="w-full mt-1 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
           >
             <ArrowRight size={14} />
-            <span>Rapport Complet de Solvabilité</span>
+            <span>Rapport de Solvabilité</span>
           </button>
         </div>
         )}

@@ -9,21 +9,16 @@ import {
   Building2, Sparkles, Copy, ArrowRightLeft, Database, Info
 } from 'lucide-react';
 import { supabase, isValidUuid } from '../supabase';
-import { StaffMember, StaffAssignment, UserProfile } from '../types';
+import { StaffMember, StaffAssignment, UserProfile, SchoolType } from '../types';
 import { AuditLogger } from '../utils/auditLogger';
 import { formatStudentName } from '../utils/formatters';
 import { useSchool } from '../contexts/SchoolContext';
-import { 
-  findSubjectInList, 
-  findClassInList, 
-  matchClasses, 
-  matchSubjects 
-} from '../utils/subjectMatching';
 import { toast } from 'sonner';
 import Modal from './Modal';
 import { ClassSelectorPill, ClassSelectorItem } from './ClassSelectorPill';
 import { SubjectSelectorPill, SubjectSelectorItem } from './SubjectSelectorPill';
 import { AcademicSessionPill } from './AcademicSessionPill';
+import { ResponsiveTableWrapper } from './ResponsiveTableWrapper';
 import { invalidateSchoolAcademicCaches } from '../utils/academicYearScope';
 import {
   isTeacherScheduleOverlapDbError,
@@ -49,13 +44,15 @@ export interface AssignmentConflict {
 }
 
 const DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+const DAYS_WITH_SUNDAY = [...DAYS, 'Dimanche'];
 const DAYS_SHORT: Record<string, string> = {
   'Lundi': 'Lun',
   'Mardi': 'Mar',
   'Mercredi': 'Mer',
   'Jeudi': 'Jeu',
   'Vendredi': 'Ven',
-  'Samedi': 'Sam'
+  'Samedi': 'Sam',
+  'Dimanche': 'Dim'
 };
 
 const QUICK_TIME_SLOTS = [
@@ -90,8 +87,14 @@ const checkSlotOverlap = (s1: string, e1: string, s2: string, e2: string): boole
  * Calcule automatiquement le premier créneau standard libre pour cet enseignant
  * afin d'éviter de préremplir un horaire déjà occupé dès le chargement du formulaire.
  */
-export const findFirstAvailableSlot = (existingAssignments: StaffAssignment[], preferredDay = 'Lundi') => {
-  const orderedDays = [preferredDay, ...DAYS.filter(d => d !== preferredDay)];
+export const findFirstAvailableSlot = (
+  existingAssignments: StaffAssignment[],
+  preferredDay = 'Lundi',
+  allowedDays: string[] = DAYS
+) => {
+  const safeDays = allowedDays.length > 0 ? allowedDays : DAYS;
+  const safePreferred = safeDays.includes(preferredDay) ? preferredDay : safeDays[0];
+  const orderedDays = [safePreferred, ...safeDays.filter(d => d !== safePreferred)];
   const standardSlots = [
     { start: '08:00', end: '10:00' },
     { start: '10:00', end: '12:00' },
@@ -111,7 +114,7 @@ export const findFirstAvailableSlot = (existingAssignments: StaffAssignment[], p
     }
   }
 
-  return { day: 'Lundi', start: '08:00', end: '10:00' };
+  return { day: safeDays[0], start: '08:00', end: '10:00' };
 };
 
 /**
@@ -144,8 +147,25 @@ interface StaffAssignmentViewProps {
 const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
   const { id: staffId } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { terminology, currentCampusId } = useSchool();
-  
+  const { terminology, currentCampusId, school, campuses } = useSchool();
+
+  const isUniversity = (school?.school_type as any) === SchoolType.UNIVERSITY || (school?.school_type as any) === 'UNIVERSITY';
+  const isProfessional = (school?.school_type as any) === SchoolType.PROFESSIONAL || (school?.school_type as any) === 'PROFESSIONAL';
+  const allowsSunday = isUniversity || isProfessional;
+  const activeDays = useMemo(() => (allowsSunday ? DAYS_WITH_SUNDAY : DAYS), [allowsSunday]);
+
+  const schoolTypeLabel = isUniversity ? 'Universitaire' : isProfessional ? 'Professionnel' : 'Classique';
+  const sessionUnitPlural = isUniversity ? 'Unités d\'Enseignement' : isProfessional ? 'Modules' : 'Cours';
+  const sessionUnitNew = isUniversity ? 'Assigner une UE' : isProfessional ? 'Assigner un module' : 'Assigner un nouveau cours';
+
+  const campusNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    (campuses || []).forEach(c => {
+      if (c?.id && c?.name) map.set(c.id, c.name);
+    });
+    return map;
+  }, [campuses]);
+
   const [staff, setStaff] = useState<StaffMember | null>(null);
   const [assignments, setAssignments] = useState<StaffAssignment[]>([]);
   const [allSchoolAssignments, setAllSchoolAssignments] = useState<any[]>([]);
@@ -154,11 +174,13 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
   const [availableSubjects, setAvailableSubjects] = useState<any[]>([]);
   const [classSubjects, setClassSubjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dataLoadError, setDataLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [activeYearId, setActiveYearId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [formError, setFormError] = useState<{title: string, message: string} | null>(null);
+  const [pendingYearSwitchId, setPendingYearSwitchId] = useState<string | null>(null);
   
   // Multi-Tenant & Academic Years / Session State
   const [allAcademicYears, setAllAcademicYears] = useState<any[]>([]);
@@ -173,7 +195,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
   const [importAnalysis, setImportAnalysis] = useState<Array<{
     source: any;
     targetClassId: string | null;
-    status: 'ready' | 'duplicate' | 'time_conflict' | 'class_missing' | 'invalid_tenant';
+    status: 'ready' | 'duplicate' | 'time_conflict' | 'class_missing' | 'invalid_tenant' | 'invalid_day';
     statusMessage: string;
   }>>([]);
 
@@ -189,9 +211,28 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     hourly_rate: ''
   });
 
+  // Si l'établissement est Classique et que le jour sélectionné est Dimanche (hors édition d'une archive), revenir à Lundi
+  useEffect(() => {
+    if (!allowsSunday && !editingId && newAssignment.day === 'Dimanche') {
+      setNewAssignment(prev => ({ ...prev, day: 'Lundi' }));
+    }
+  }, [allowsSunday, editingId, newAssignment.day]);
+
+  const activeCampusLabel = useMemo(() => {
+    if (!campuses || campuses.length <= 1) return null;
+    if (currentCampusId && campusNameById.has(currentCampusId)) {
+      return campusNameById.get(currentCampusId)!;
+    }
+    if (staff?.campus_id && campusNameById.has(staff.campus_id)) {
+      return campusNameById.get(staff.campus_id)!;
+    }
+    return null;
+  }, [campuses, currentCampusId, campusNameById, staff?.campus_id]);
+
   const initModule = useCallback(async () => {
     if (!staffId || !user?.school_id) return;
     setLoading(true);
+    setDataLoadError(null);
     try {
       // 1. Charger toutes les années académiques/sessions pour cet établissement (Multi-Tenant)
       const { data: yearsData, error: yearsErr } = await supabase
@@ -306,35 +347,63 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
       }
       setHasPreviousCourses(hasPrev);
 
-      // 3. Charger inscriptions et classes
+      // 3. Charger inscriptions et classes (même règle canonique que Structure Académique)
       let enrollsQuery = supabase
         .from('enrollments')
-        .select('class_id, class:classes(campus_id)')
+        .select('student_id, class_id, status')
         .eq('school_id', user.school_id);
 
       if (targetYearId) {
         enrollsQuery = enrollsQuery.eq('academic_year_id', targetYearId);
       }
 
-      let classesQuery = supabase.from('classes').select('id, name, campus_id').eq('school_id', user.school_id);
-      let subjectsQuery = supabase.from('subjects').select('id, name, code, coefficient').eq('school_id', user.school_id).order('name');
+      let classesQuery = supabase
+        .from('classes')
+        .select('id, name, level, campus_id')
+        .eq('school_id', user.school_id)
+        .order('name');
+      const subjectsQuery = supabase
+        .from('subjects')
+        .select('id, name, code')
+        .eq('school_id', user.school_id)
+        .order('name');
 
       if (currentCampusId && isValidUuid(currentCampusId)) {
         classesQuery = classesQuery.eq('campus_id', currentCampusId);
       }
 
       const [staffRes, classesRes, subjectsRes, classSubjectsRes, enrollsRes] = await Promise.all([
-        supabase.from('staff').select('*').eq('id', staffId).single(),
+        supabase.from('staff').select('*').eq('id', staffId).eq('school_id', user.school_id).single(),
         classesQuery,
         subjectsQuery,
         supabase
           .from('class_subjects')
-          .select('id, class_id, subject_id, coefficient, school_id, subject:subjects(id, name, code)')
-          .or(`school_id.eq.${user.school_id},school_id.is.null`),
+          .select('id, class_id, subject_id, coefficient, subject:subjects(id, name, code)')
+          .eq('school_id', user.school_id),
         enrollsQuery
       ]);
 
       if (staffRes.error) throw staffRes.error;
+
+      const loadIssues: string[] = [];
+      if (classesRes.error) {
+        console.error('Erreur chargement classes (StaffAssignmentView):', classesRes.error);
+        loadIssues.push(`classes (${classesRes.error.message})`);
+      }
+      if (subjectsRes.error) {
+        console.error('Erreur chargement matières (StaffAssignmentView):', subjectsRes.error);
+        loadIssues.push(`${terminology.subjects.toLowerCase()} (${subjectsRes.error.message})`);
+      }
+      if (classSubjectsRes.error) {
+        console.error('Erreur chargement class_subjects (StaffAssignmentView):', classSubjectsRes.error);
+        loadIssues.push(`programme (${classSubjectsRes.error.message})`);
+      }
+      if (enrollsRes.error) {
+        console.warn('Erreur chargement inscriptions (StaffAssignmentView):', enrollsRes.error.message);
+      }
+      if (loadIssues.length > 0) {
+        setDataLoadError(`Impossible de charger : ${loadIssues.join(', ')}.`);
+      }
       
       if (staffRes.data) {
         if (currentCampusId && staffRes.data.campus_id && staffRes.data.campus_id !== currentCampusId) {
@@ -348,7 +417,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
 
       if (assignmentsRes.data) {
         setAssignments(assignmentsRes.data);
-        const freeSlot = findFirstAvailableSlot(assignmentsRes.data);
+        const freeSlot = findFirstAvailableSlot(assignmentsRes.data, 'Lundi', activeDays);
         setNewAssignment(prev => ({
           ...prev,
           day: freeSlot.day,
@@ -361,15 +430,25 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
       const classesData = classesRes.data || [];
       setAllClasses(classesData);
 
-      // Calculer les inscriptions par classe pour l'année cible
-      const enrolledCounts: { [key: string]: number } = {};
+      // Calculer les inscriptions valides uniques par classe pour l'année cible
+      const invalidStatuses = new Set(['ANNULE', 'ANNULÉ', 'CANCELLED', 'REJECTED', 'REJETE', 'REJETÉ']);
+      const enrolledByClass = new Map<string, Set<string>>();
       if (enrollsRes.data) {
-        enrollsRes.data.forEach(e => {
-          if (e.class_id) {
-            enrolledCounts[e.class_id] = (enrolledCounts[e.class_id] || 0) + 1;
+        enrollsRes.data.forEach((e: any) => {
+          if (!e?.class_id || !e?.student_id) return;
+          if (invalidStatuses.has(String(e.status || '').toUpperCase())) return;
+          let set = enrolledByClass.get(e.class_id);
+          if (!set) {
+            set = new Set<string>();
+            enrolledByClass.set(e.class_id, set);
           }
+          set.add(String(e.student_id));
         });
       }
+      const enrolledCounts: { [key: string]: number } = {};
+      enrolledByClass.forEach((set, clsId) => {
+        enrolledCounts[clsId] = set.size;
+      });
 
       const targetYearObj = yearsList.find(y => y.id === targetYearId);
       const isPrepOrFuture = targetYearObj && (targetYearObj.status === 'FUTURE' || targetYearObj.status === 'PREPARATION');
@@ -389,24 +468,30 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
 
     } catch (e: any) {
       console.error("Erreur d'initialisation:", e.message);
+      setDataLoadError(e?.message || "Erreur lors du chargement des données du planning.");
     } finally {
       setLoading(false);
     }
-  }, [staffId, selectedYearId, user?.school_id, currentCampusId, navigate]);
+  }, [staffId, selectedYearId, user?.school_id, currentCampusId, navigate, activeDays, terminology.subjects]);
 
   useEffect(() => { initModule(); }, [initModule]);
 
-  // Changer l'année académique de travail
-  const handleYearSwitch = (newYearId: string) => {
-    if (newYearId === selectedYearId) return;
-    if (hasUnsavedChanges) {
-      const confirmSwitch = window.confirm("Vous avez des modifications non enregistrées sur l'année actuelle. Voulez-vous changer d'année sans sauvegarder ?");
-      if (!confirmSwitch) return;
-    }
+  // Changer l'année académique de travail (confirmation modale sans window.confirm)
+  const applyYearSwitch = (newYearId: string) => {
     setSelectedYearId(newYearId);
     setActiveYearId(newYearId);
     setHasUnsavedChanges(false);
     setEditingId(null);
+    setPendingYearSwitchId(null);
+  };
+
+  const handleYearSwitch = (newYearId: string) => {
+    if (newYearId === selectedYearId) return;
+    if (hasUnsavedChanges) {
+      setPendingYearSwitchId(newYearId);
+      return;
+    }
+    applyYearSwitch(newYearId);
   };
 
   // Analyse préalable pour l'importation de cours
@@ -416,11 +501,12 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     try {
       const activeTargetId = currentTargetYearId || selectedYearId;
 
-      // 1. Récupérer toutes les assignations du professeur depuis Supabase
+      // 1. Récupérer toutes les assignations du professeur depuis Supabase (strictement isolées par school_id)
       const { data, error } = await supabase
         .from('staff_assignments')
         .select('*')
-        .eq('staff_id', staffId);
+        .eq('staff_id', staffId)
+        .eq('school_id', user.school_id);
 
       if (error) throw error;
 
@@ -511,12 +597,15 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
           checkTimeOverlap(src.start_time, src.end_time, a.start_time, a.end_time)
         );
 
-        let status: 'ready' | 'duplicate' | 'time_conflict' | 'class_missing' | 'invalid_tenant' = 'ready';
+        let status: 'ready' | 'duplicate' | 'time_conflict' | 'class_missing' | 'invalid_tenant' | 'invalid_day' = 'ready';
         let statusMessage = 'Prêt à être importé';
 
         if (!tenantCheck.isValid) {
           status = 'invalid_tenant';
           statusMessage = tenantCheck.reason || 'Cours appartenant à un autre établissement';
+        } else if (src.day_of_week === 'Dimanche' && !allowsSunday) {
+          status = 'invalid_day';
+          statusMessage = 'Dimanche non autorisé pour un établissement classique';
         } else if (isDuplicate) {
           status = 'duplicate';
           statusMessage = 'Déjà présent dans l\'année cible';
@@ -549,7 +638,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     } finally {
       setImportLoading(false);
     }
-  }, [staffId, allClasses, assignments, allAcademicYears, user?.school_id, selectedYearId]);
+  }, [staffId, allClasses, assignments, allAcademicYears, user?.school_id, selectedYearId, allowsSunday]);
 
   const openImportModal = async () => {
     const otherYears = allAcademicYears.filter(y => y.id !== selectedYearId);
@@ -569,7 +658,8 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
       const { data } = await supabase
         .from('staff_assignments')
         .select('academic_year_id')
-        .eq('staff_id', staffId!);
+        .eq('staff_id', staffId!)
+        .eq('school_id', user.school_id);
       if (data) {
         data.forEach(d => {
           if (d.academic_year_id) yearsWithCourses.push(d.academic_year_id);
@@ -662,10 +752,11 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
   const startEdit = useCallback((a: StaffAssignment) => {
     setEditingId(a.id);
     setSlotTouched(true);
-    const cls = allClasses.find(c => c.name === a.class_name);
+    const cls = allClasses.find(c => a.class_id && String(c.id) === String(a.class_id))
+      || allClasses.find(c => c.name === a.class_name);
     setNewAssignment({
       subject_id: a.subject_id,
-      class_id: cls?.id || '',
+      class_id: cls?.id || a.class_id || '',
       day: a.day_of_week,
       start: a.start_time.substring(0, 5),
       end: a.end_time.substring(0, 5),
@@ -678,7 +769,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     setEditingId(null);
     setAllowAllSubjects(false);
     setSlotTouched(false);
-    const freeSlot = findFirstAvailableSlot(assignments);
+    const freeSlot = findFirstAvailableSlot(assignments, 'Lundi', activeDays);
     setNewAssignment({
       subject_id: '',
       class_id: '',
@@ -693,18 +784,24 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
   const cloneAssignment = useCallback((a: StaffAssignment) => {
     setEditingId(null);
     setSlotTouched(true);
-    const cls = allClasses.find(c => c.name === a.class_name);
+    const cls = allClasses.find(c => a.class_id && String(c.id) === String(a.class_id))
+      || allClasses.find(c => c.name === a.class_name);
+    const targetDay = !allowsSunday && a.day_of_week === 'Dimanche' ? 'Lundi' : a.day_of_week;
     setNewAssignment({
       subject_id: a.subject_id,
       class_id: cls?.id || a.class_id || '',
-      day: a.day_of_week,
+      day: targetDay,
       start: a.start_time.substring(0, 5),
       end: a.end_time.substring(0, 5),
       hourly_rate: a.hourly_rate?.toString() || staff?.amount?.toString() || ''
     });
-    toast.info("Paramètres dupliqués dans le formulaire ! Choisissez le jour ou l'horaire et cliquez sur 'Ajouter au planning'.");
+    if (!allowsSunday && a.day_of_week === 'Dimanche') {
+      toast.info("Créneau dupliqué sur Lundi (le dimanche est exclu en cycle classique).");
+    } else {
+      toast.info("Paramètres dupliqués. Ajustez le jour ou l'horaire puis ajoutez au planning.");
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [allClasses, staff]);
+  }, [allClasses, staff, allowsSunday]);
 
   // Durée calculée en temps réel pour l'aperçu du formulaire
   const currentSlotDuration = useMemo(() => {
@@ -984,86 +1081,56 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     if (!newAssignment.class_id) {
       return { affiliatedSubjects: [], otherSubjects: availableSubjects };
     }
-    
-    const targetCls = findClassInList(newAssignment.class_id, allClasses);
-    const targetClassName = targetCls?.name || '';
+
+    // Source de vérité unique : STRICTEMENT les matières officielles de class_subjects pour cet ID exact de classe
+    // (Empêche les doublons inter-annexes par nom et évite de gonfler le compteur avec d'anciennes affectations hors programme)
+    const validSubjectsById = new Map<string, any>();
+    availableSubjects.forEach((s) => {
+      if (s?.id) validSubjectsById.set(String(s.id), s);
+    });
+
     const affiliatedMap = new Map<string, any>();
-    const affiliatedIds = new Set<string>();
-
-    // 1. Filtrer les matières strictement associées à cette classe dans class_subjects (programme officiel)
     classSubjects.forEach(cs => {
-      const isTargetClass = cs.class_id === newAssignment.class_id || 
-                            matchClasses(cs.class_id, targetClassName || newAssignment.class_id, allClasses);
-      if (isTargetClass) {
-        const found = findSubjectInList(cs.subject_id, availableSubjects);
-        const subj = found || (Array.isArray(cs.subject) ? cs.subject[0] : cs.subject);
-        if (subj?.id) {
-          affiliatedIds.add(subj.id);
-          affiliatedMap.set(subj.id, subj);
-        } else if (cs.subject_id) {
-          affiliatedIds.add(cs.subject_id);
-        }
-      }
-    });
-      
-    // 2. Ajouter les matières déjà attribuées pour cette classe dans les assignations existantes de l'école
-    [...assignments, ...allSchoolAssignments].forEach(a => {
-      const isTargetClass = a.class_id === newAssignment.class_id || 
-                            matchClasses(a.class_name || a.class_id, targetClassName || newAssignment.class_id, allClasses);
-      if (isTargetClass) {
-        const found = findSubjectInList(a.subject_id || a.subject_name, availableSubjects);
-        if (found?.id) {
-          affiliatedIds.add(found.id);
-          affiliatedMap.set(found.id, found);
-        } else if (a.subject_id) {
-          affiliatedIds.add(a.subject_id);
-        }
+      if (!cs?.class_id || String(cs.class_id) !== String(newAssignment.class_id)) return;
+      const subjId = String(cs.subject_id || '');
+      const validSubj = validSubjectsById.get(subjId);
+      if (validSubj && !affiliatedMap.has(subjId)) {
+        const parsedCoef = Number(cs.coefficient);
+        affiliatedMap.set(subjId, {
+          ...validSubj,
+          coefficient: Number.isFinite(parsedCoef) && parsedCoef > 0 ? parsedCoef : undefined
+        });
       }
     });
 
-    // 3. En mode modification, préserver la matière du cours en cours d'édition pour cette classe
-    if (editingId) {
-      const currentEditing = assignments.find(a => a.id === editingId);
-      if (currentEditing && (currentEditing.class_id === newAssignment.class_id || matchClasses(currentEditing.class_name || currentEditing.class_id, targetClassName || newAssignment.class_id, allClasses))) {
-        const found = findSubjectInList(currentEditing.subject_id || currentEditing.subject_name, availableSubjects);
-        if (found?.id) {
-          affiliatedIds.add(found.id);
-          affiliatedMap.set(found.id, found);
-        } else if (currentEditing.subject_id) {
-          affiliatedIds.add(currentEditing.subject_id);
-        }
-      }
-    }
+    const affiliated = Array.from(affiliatedMap.values()).sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || ''), 'fr')
+    );
+    const others = availableSubjects.filter(s => !affiliatedMap.has(String(s.id)));
 
-    // Compléter avec les objets complets de availableSubjects si présents
-    availableSubjects.forEach(s => {
-      if (affiliatedIds.has(s.id) && !affiliatedMap.has(s.id)) {
-        affiliatedMap.set(s.id, s);
-      }
-    });
-
-    const affiliated = Array.from(affiliatedMap.values());
-    const others = availableSubjects.filter(s => !affiliatedMap.has(s.id));
-    
     return {
       affiliatedSubjects: affiliated,
       otherSubjects: others
     };
-  }, [newAssignment.class_id, classSubjects, availableSubjects, assignments, allSchoolAssignments, allClasses, editingId]);
+  }, [newAssignment.class_id, classSubjects, availableSubjects]);
 
   // Backward compatibility alias
   const filteredSubjects = affiliatedSubjects.length > 0 ? affiliatedSubjects : availableSubjects;
 
   const classSelectorItems: ClassSelectorItem[] = useMemo(() => {
-    return availableClasses.map(c => ({
-      id: c.id,
-      name: `${c.name} (${c.enrollment_count} inscrit${c.enrollment_count > 1 ? 's' : ''})`,
-      students_count: c.enrollment_count,
-      level: c.level || undefined
-    }));
-  }, [availableClasses]);
+    const showCampus = Boolean(campuses && campuses.length > 1 && !currentCampusId);
+    return availableClasses.map(c => {
+      const campusLabel = showCampus && c.campus_id ? campusNameById.get(c.campus_id) : null;
+      return {
+        id: c.id,
+        name: `${c.name}${campusLabel ? ` · ${campusLabel}` : ''} (${c.enrollment_count} inscrit${c.enrollment_count > 1 ? 's' : ''})`,
+        students_count: c.enrollment_count,
+        level: c.level || undefined
+      };
+    });
+  }, [availableClasses, campuses, currentCampusId, campusNameById]);
 
-  // STRICTITÉ ABSOLUE : restreint exactement aux matières de la classe sélectionnée
+  // STRICTITÉ ABSOLUE : reflète exactement le programme officiel de la classe sélectionnée
   const subjectSelectorItems: SubjectSelectorItem[] = useMemo(() => {
     if (!newAssignment.class_id) {
       return availableSubjects.map(s => ({
@@ -1074,13 +1141,25 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     }
 
     // Cas 1 : La classe a des matières au programme et le mode secours n'est pas activé
-    // => STRICTEMENT ET UNIQUEMENT les matières de cette classe !
     if (affiliatedSubjects.length > 0 && !allowAllSubjects) {
-      return affiliatedSubjects.map(s => ({
+      const list: SubjectSelectorItem[] = affiliatedSubjects.map(s => ({
         id: s.id,
         name: s.name,
-        code: s.code ? `${s.code} • Au programme` : 'Au programme'
+        code: s.code ? `${s.code} • Au programme` : 'Au programme',
+        coefficient: s.coefficient
       }));
+      // En mode édition d'un cours hors programme, préserver la matière sélectionnée avec son vrai statut
+      if (editingId && newAssignment.subject_id && !affiliatedSubjects.some(s => String(s.id) === String(newAssignment.subject_id))) {
+        const editedSubj = availableSubjects.find(s => String(s.id) === String(newAssignment.subject_id));
+        if (editedSubj) {
+          list.push({
+            id: editedSubj.id,
+            name: editedSubj.name,
+            code: editedSubj.code ? `${editedSubj.code} • Hors programme` : 'Hors programme'
+          });
+        }
+      }
+      return list;
     }
 
     // Cas 2 : Mode secours activé OU classe sans matière configurée
@@ -1093,7 +1172,8 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
         list.push({
           id: s.id,
           name: s.name,
-          code: s.code ? `${s.code} • Au programme` : 'Au programme'
+          code: s.code ? `${s.code} • Au programme` : 'Au programme',
+          coefficient: s.coefficient
         });
       }
     });
@@ -1110,7 +1190,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     });
 
     return list;
-  }, [newAssignment.class_id, affiliatedSubjects, otherSubjects, availableSubjects, allowAllSubjects]);
+  }, [newAssignment.class_id, newAssignment.subject_id, affiliatedSubjects, otherSubjects, availableSubjects, allowAllSubjects, editingId]);
 
   const removeAssignment = useCallback((aid: string) => {
     setAssignments(prev => prev.filter(a => String(a.id) !== String(aid)));
@@ -1125,6 +1205,14 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
       setFormError({
         title: "Champs manquants",
         message: `Veuillez choisir un(e) ${terminology.class.toLowerCase()} et un(e) ${terminology.subject.toLowerCase()}.`
+      });
+      return;
+    }
+
+    if (newAssignment.day === 'Dimanche' && !allowsSunday) {
+      setFormError({
+        title: "Jour non autorisé (Cycle Classique)",
+        message: "Les cours du dimanche ne sont pas autorisés pour un établissement classique. Veuillez choisir un créneau du lundi au samedi."
       });
       return;
     }
@@ -1302,7 +1390,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     setAssignments(updatedAssignments);
     if (editingId) setEditingId(null);
 
-    const nextFree = findFirstAvailableSlot(updatedAssignments);
+    const nextFree = findFirstAvailableSlot(updatedAssignments, 'Lundi', activeDays);
     setNewAssignment({ 
       subject_id: '', 
       class_id: '', 
@@ -1317,7 +1405,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
   };
 
   const handleSaveAll = async () => {
-    if (!staffId) return;
+    if (!staffId || !user?.school_id) return;
     setIsSaving(true);
     setSaveStatus('idle');
     const targetYearId = selectedYearId || activeYearId;
@@ -1436,31 +1524,8 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
           }
         }
 
-        // Auto-link newly assigned subjects to class_subjects if not already linked
-        try {
-          const linksToCreate: { school_id: string; class_id: string; subject_id: string }[] = [];
-          for (const item of dataToInsert) {
-            if (item.class_id && item.subject_id) {
-              const alreadyExists = classSubjects.some(cs => 
-                (cs.class_id === item.class_id || matchClasses(cs.class_id, item.class_name, allClasses)) &&
-                (cs.subject_id === item.subject_id || matchSubjects(cs.subject_id, item.subject_id, availableSubjects))
-              );
-              const alreadyInBatch = linksToCreate.some(l => l.class_id === item.class_id && l.subject_id === item.subject_id);
-              if (!alreadyExists && !alreadyInBatch) {
-                linksToCreate.push({
-                  school_id: user.school_id,
-                  class_id: item.class_id,
-                  subject_id: item.subject_id
-                });
-              }
-            }
-          }
-          if (linksToCreate.length > 0) {
-            await supabase.from('class_subjects').insert(linksToCreate);
-          }
-        } catch (linkErr) {
-          console.warn('Auto-link class_subjects in assignments:', linkErr);
-        }
+        // Ne pas modifier silencieusement class_subjects lors d'une affectation d'enseignant :
+        // Structure Académique reste la source de vérité unique du programme officiel de chaque classe.
       }
 
       AuditLogger.log({
@@ -1564,6 +1629,7 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
         .from('staff_assignments')
         .select('*')
         .eq('staff_id', staffId)
+        .eq('school_id', user.school_id)
         .neq('academic_year_id', activeYearId)
         .order('created_at', { ascending: false });
 
@@ -1575,7 +1641,9 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
       }
 
       const latestYearId = data[0].academic_year_id;
-      const previousAssignments = data.filter(a => a.academic_year_id === latestYearId);
+      const previousAssignments = data
+        .filter(a => a.academic_year_id === latestYearId)
+        .filter(a => allowsSunday || a.day_of_week !== 'Dimanche');
 
       const newAssignmentsToAdd = previousAssignments.map(a => ({
         ...a,
@@ -1618,91 +1686,99 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
     </div>;
   }
 
+  const legacySundayCount = !allowsSunday ? assignments.filter(a => a.day_of_week === 'Dimanche').length : 0;
+  const registryTitle = isUniversity
+    ? 'Registre des UE Attribuées'
+    : isProfessional
+      ? 'Registre des Modules Attribués'
+      : 'Registre des Cours Attribués';
+  const showCampusOnRows = Boolean(campuses && campuses.length > 1 && !currentCampusId);
+
   return (
-    <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in duration-500 pb-24">
-      
-      {/* En-tête Compact & Standard International */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        {/* Profil Enseignant & Navigation */}
-        <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-          <button 
-            onClick={() => navigate('/personnel')} 
-            className="p-2 sm:p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded-xl border border-slate-200 shadow-2xs active:scale-95 transition-all shrink-0"
-            title="Retour à la liste du personnel"
+    <div className="max-w-7xl mx-auto space-y-3 sm:space-y-3.5 animate-in fade-in duration-300 pb-8">
+
+      {/* En-tête Exécutif Compact */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
+        {/* Profil & Navigation */}
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate('/personnel')}
+            className="p-2 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded-xl border border-slate-200 active:scale-95 transition-all shrink-0 cursor-pointer"
+            title="Retour au registre RH"
+            aria-label="Retour au registre RH"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={16} />
           </button>
-          
-          <div className="w-11 h-11 sm:w-12 sm:h-12 bg-indigo-600 text-white rounded-xl flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
+
+          <div className="w-10 h-10 bg-indigo-600 text-white rounded-xl flex items-center justify-center font-bold text-base shrink-0">
             {staff?.last_name?.charAt(0) || 'E'}
           </div>
-          
+
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
                 {staff ? formatStudentName(staff.last_name, staff.first_name).fullName : 'Chargement...'}
               </h2>
-              <span className="bg-indigo-50 text-indigo-700 text-[10px] font-bold px-2 py-0.5 rounded-md border border-indigo-100 shrink-0">
-                {staff?.role || 'Enseignant'}
+              <span className="text-[11px] font-semibold text-indigo-700 whitespace-nowrap">
+                {staff?.role || terminology.teacher}
               </span>
               {hasUnsavedChanges && (
-                <span className="bg-amber-50 text-amber-700 text-[10px] font-bold px-2 py-0.5 rounded-md border border-amber-200 flex items-center gap-1 animate-pulse shrink-0">
-                  <AlertTriangle size={10} /> Modifs non enregistrées
+                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md flex items-center gap-1 whitespace-nowrap">
+                  <AlertTriangle size={10} /> Non enregistré
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500 flex-wrap">
+            <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 flex-wrap">
               {staff?.id && (
-                <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5">
-                  <span className="text-[9px] font-bold uppercase text-slate-400">ID :</span>
-                  <span className="font-mono text-slate-700 font-semibold text-[10px]" title={staff.id}>
-                    {staff.id.length > 14 ? `${staff.id.substring(0, 8)}...${staff.id.substring(staff.id.length - 4)}` : staff.id}
-                  </span>
-                  <button 
-                    type="button" 
-                    onClick={() => {
-                      navigator.clipboard.writeText(staff.id);
-                      toast.success("ID copié !");
-                    }}
-                    className="text-slate-400 hover:text-indigo-600 p-0.5 rounded transition-colors cursor-pointer"
-                    title="Copier l'ID complet"
-                  >
-                    <Copy size={10} />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(staff.id);
+                    toast.success("ID copié !");
+                  }}
+                  className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-600 hover:text-indigo-700 transition-colors cursor-pointer"
+                  title={`Copier l'ID complet : ${staff.id}`}
+                >
+                  <span>ID {staff.id.length > 14 ? `${staff.id.substring(0, 8)}...${staff.id.substring(staff.id.length - 4)}` : staff.id}</span>
+                  <Copy size={10} />
+                </button>
               )}
-
-              {currentCampusId && (
-                <span className="bg-slate-100 text-slate-600 text-[10px] font-medium px-2 py-0.5 rounded border border-slate-200 flex items-center gap-1">
-                  <Building2 size={10} className="text-amber-500" /> Annexe Active
-                </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="font-medium text-slate-600 whitespace-nowrap">{schoolTypeLabel}</span>
+              {activeCampusLabel && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="inline-flex items-center gap-1 text-slate-600 whitespace-nowrap">
+                    <Building2 size={10} className="text-amber-600 shrink-0" />
+                    <span className="truncate max-w-[160px]">{activeCampusLabel}</span>
+                  </span>
+                </>
               )}
             </div>
           </div>
         </div>
 
-        {/* Contrôles Côté Droit : KPI Rémunération + Sélecteur d'Année */}
-        <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap lg:flex-nowrap shrink-0">
-          {/* KPI Compact : Salaire & Volume */}
-          <div className="bg-slate-900 text-white px-3.5 py-2 rounded-xl flex items-center gap-3.5 border border-slate-800 shadow-xs">
+        {/* KPI Rémunération + Sélecteur de Session */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+          <div className="bg-slate-900 text-white px-3 py-1.5 rounded-xl flex items-center justify-between sm:justify-start gap-3 border border-slate-800">
             <div>
-              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Salaire Est. / Mois</p>
-              <p className="text-sm font-black font-mono text-emerald-400 leading-tight">
-                {projectedMonthlyIncome.toLocaleString()} <span className="text-[10px] text-slate-400 font-normal uppercase">HTG</span>
+              <p className="text-[9px] font-semibold text-slate-400 tracking-wide">Salaire est. / mois</p>
+              <p className="text-xs sm:text-sm font-extrabold font-mono tabular-nums text-emerald-400 leading-tight whitespace-nowrap">
+                {projectedMonthlyIncome.toLocaleString('fr-FR')} <span className="text-[10px] text-slate-400 font-normal">HTG</span>
               </p>
             </div>
             <div className="h-6 w-px bg-slate-700/80" />
             <div>
-              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Volume</p>
-              <p className="text-xs font-bold text-slate-200 flex items-center gap-1 leading-tight">
-                <Clock size={11} className="text-indigo-400" /> {weeklyHours}h/sem
+              <p className="text-[9px] font-semibold text-slate-400 tracking-wide">Volume</p>
+              <p className="text-xs font-bold font-mono tabular-nums text-slate-100 flex items-center gap-1 leading-tight whitespace-nowrap">
+                <Clock size={11} className="text-indigo-400 shrink-0" /> {weeklyHours}h/sem
               </p>
             </div>
           </div>
 
-          {/* Sélecteur d'Année Académique Harmonisé (Style Pillule) */}
-          <div className="relative min-w-[200px] sm:min-w-[220px]">
+          <div className="min-w-0 sm:min-w-[195px]">
             <AcademicSessionPill
               academicYears={allAcademicYears}
               selectedYearId={selectedYearId || ''}
@@ -1717,746 +1793,807 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
         </div>
       </div>
 
-      {/* Banner d'information en Mode Préparation d'Année */}
+      {/* Bandeau Mode Préparation d'Année */}
       {selectedYearId && (() => {
         const selObj = allAcademicYears.find(y => y.id === selectedYearId);
         if (!selObj) return null;
         const isPrep = selObj.status === 'FUTURE' || selObj.status === 'PREPARATION';
-        if (isPrep) {
-          return (
-            <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl text-amber-900 flex items-center gap-2.5 text-xs font-medium animate-in fade-in">
-              <Sparkles className="text-amber-600 shrink-0" size={16} />
-              <div className="flex-1">
-                <span className="font-bold text-amber-900">Mode Préparation d'Année ({selObj.label}) : </span>
-                <span>Emploi du temps et grille de cours configurés à l'avance pour cette année.</span>
-              </div>
-            </div>
-          );
-        }
-        return null;
+        if (!isPrep) return null;
+        return (
+          <div className="bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl text-amber-900 flex items-center gap-2 text-xs">
+            <Sparkles className="text-amber-600 shrink-0" size={14} />
+            <p className="min-w-0">
+              <span className="font-bold">Mode préparation ({selObj.label}) : </span>
+              <span className="font-medium">Planning configuré à l'avance pour cette {terminology.academicYear.toLowerCase()}.</span>
+            </p>
+          </div>
+        );
       })()}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* Formulaire d'assignation moderne et fluide */}
-        <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-8 self-start">
-           <div className={`p-4 sm:p-5 rounded-2xl shadow-sm border transition-all space-y-3.5 max-h-[calc(100vh-120px)] overflow-y-auto custom-scrollbar ${
-             editingId 
-               ? 'bg-indigo-50/70 border-indigo-300 ring-4 ring-indigo-500/10' 
-               : 'bg-white border-slate-200/90 shadow-slate-200/40'
-           }`}>
-              <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={`p-2 rounded-xl shadow-xs shrink-0 ${editingId ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-600 border border-indigo-100'}`}>
-                    {editingId ? <RefreshCw size={17} className="animate-spin-slow" /> : <Plus size={17} />}
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
-                      {editingId ? 'Modifier l\'assignation' : 'Assigner un nouveau cours'}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 font-medium truncate">
-                      {editingId ? 'Ajustez les paramètres et validez la mise à jour' : 'Remplissez les détails du cours et créneau'}
-                    </p>
+      {/* Alerte explicite si un chargement de données échoue (jamais masqué comme "Non configuré") */}
+      {dataLoadError && (
+        <div className="bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <AlertCircle className="text-rose-600 shrink-0 mt-0.5 sm:mt-0" size={14} />
+            <p className="min-w-0 font-medium">{dataLoadError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => initModule()}
+            className="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-700 font-bold text-[11px] rounded-lg border border-rose-200 flex items-center gap-1.5 shrink-0 self-start sm:self-auto cursor-pointer transition-colors"
+          >
+            <RefreshCw size={12} /> Réessayer
+          </button>
+        </div>
+      )}
+
+      {/* Alerte défensive si des créneaux Dimanche existants sont présents en établissement Classique */}
+      {legacySundayCount > 0 && (
+        <div className="bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl text-amber-900 flex items-center gap-2 text-xs">
+          <AlertTriangle className="text-amber-600 shrink-0" size={14} />
+          <p className="min-w-0">
+            <span className="font-bold">{legacySundayCount} affectation{legacySundayCount > 1 ? 's' : ''} le dimanche détectée{legacySundayCount > 1 ? 's' : ''} : </span>
+            <span className="font-medium">En cycle classique, déplacez-la vers un créneau du lundi au samedi.</span>
+          </p>
+        </div>
+      )}
+
+      {/* Grille Principale 2 Colonnes */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 items-start">
+
+        {/* Colonne Gauche : Formulaire Compact */}
+        <div className="lg:col-span-5 lg:sticky lg:top-4 self-start">
+          <div className={`p-3.5 sm:p-4 rounded-2xl border transition-colors space-y-2.5 ${
+            editingId
+              ? 'bg-indigo-50/60 border-indigo-300 shadow-xs'
+              : 'bg-white border-slate-200/90 shadow-2xs'
+          }`}>
+            {/* Titre du Formulaire */}
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                  editingId ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-600 border border-indigo-100'
+                }`}>
+                  {editingId ? <RefreshCw size={15} /> : <Plus size={16} />}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 tracking-tight truncate">
+                    {editingId ? "Modifier l'affectation" : sessionUnitNew}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    {editingId ? 'Ajustez le créneau puis validez' : `${terminology.class}, ${terminology.subject.toLowerCase()} et horaire`}
+                  </p>
+                </div>
+              </div>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={cancelEdit}
+                  className="px-2 py-1 text-[11px] font-bold text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg border border-slate-200 flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <X size={12} /> Annuler
+                </button>
+              )}
+            </div>
+
+            {/* Alerte unique et compacte en cas de conflit */}
+            {activeConflict && (
+              <div className={`p-2.5 rounded-xl border text-xs space-y-1.5 animate-in fade-in duration-150 ${
+                activeConflict.type === 'teacher'
+                  ? 'bg-rose-50 border-rose-200 text-rose-950'
+                  : activeConflict.type === 'class'
+                  ? 'bg-amber-50 border-amber-200 text-amber-950'
+                  : activeConflict.type === 'time_order' || activeConflict.type === 'duration'
+                  ? 'bg-orange-50 border-orange-200 text-orange-950'
+                  : 'bg-rose-50 border-rose-200 text-rose-950'
+              }`}>
+                <div className="flex items-start gap-2">
+                  <AlertTriangle size={14} className="shrink-0 mt-0.5 text-rose-600" />
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <p className="font-bold text-[11px] leading-snug">{activeConflict.title}</p>
+                    <p className="text-[11px] text-slate-700 leading-snug">{activeConflict.message}</p>
                   </div>
                 </div>
-                {editingId && (
-                  <button 
-                    onClick={cancelEdit} 
-                    className="px-2.5 py-1 text-xs font-bold text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all flex items-center gap-1 border border-slate-200 shrink-0 cursor-pointer"
-                    title="Annuler la modification"
+                {activeConflict.suggestedStart && activeConflict.suggestedEnd && (
+                  <button
+                    type="button"
+                    onClick={() => applySuggestedSlot(activeConflict.suggestedStart!, activeConflict.suggestedEnd!, activeConflict.suggestedDay)}
+                    className="w-full py-1.5 px-2.5 bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-[11px] rounded-lg border border-indigo-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <X size={13} /> Annuler
+                    <Sparkles size={12} />
+                    {activeConflict.type === 'time_order'
+                      ? `Inverser (${activeConflict.suggestedStart} – ${activeConflict.suggestedEnd})`
+                      : `Décaler à ${activeConflict.suggestedStart} – ${activeConflict.suggestedEnd}`}
                   </button>
                 )}
               </div>
+            )}
 
-              {/* BANNIÈRE CONTEXTUELLE D'AVERTISSEMENT IMMÉDIAT EN CAS DE CONFLIT DÉTECTÉ LORS DE LA SAISIE */}
-              {activeConflict && (
-                <div className={`p-3.5 sm:p-4 rounded-2xl border-2 shadow-xs transition-all animate-in fade-in slide-in-from-top-2 duration-200 ${
-                  activeConflict.type === 'teacher'
-                    ? 'bg-rose-50/95 border-rose-300 text-rose-950'
-                    : activeConflict.type === 'class'
-                    ? 'bg-amber-50/95 border-amber-300 text-amber-950'
-                    : activeConflict.type === 'time_order' || activeConflict.type === 'duration'
-                    ? 'bg-orange-50/95 border-orange-300 text-orange-950'
-                    : 'bg-rose-50/95 border-rose-300 text-rose-950'
-                }`}>
-                  <div className="flex items-start gap-3">
-                    <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center shrink-0 shadow-xs mt-0.5 ${
-                      activeConflict.type === 'teacher'
-                        ? 'bg-rose-600 text-white'
-                        : activeConflict.type === 'class'
-                        ? 'bg-amber-600 text-white'
-                        : activeConflict.type === 'time_order' || activeConflict.type === 'duration'
-                        ? 'bg-orange-600 text-white'
-                        : 'bg-rose-600 text-white'
+            {/* Champs du Formulaire */}
+            <div className="space-y-2.5">
+              {/* 1. Classe / Promotion / Formation */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                    <Layers size={12} className="text-indigo-600 shrink-0" />
+                    {terminology.class} <span className="text-rose-500">*</span>
+                  </label>
+                  {availableClasses.length > 0 && (
+                    <span className="text-[10px] font-medium text-slate-500 tabular-nums whitespace-nowrap">
+                      {availableClasses.length} éligible{availableClasses.length > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+                <ClassSelectorPill
+                  classes={classSelectorItems}
+                  selectedClassId={newAssignment.class_id}
+                  onSelectClass={(id) => {
+                    setNewAssignment(prev => ({ ...prev, class_id: id, subject_id: '' }));
+                    setAllowAllSubjects(false);
+                    setFormError(null);
+                  }}
+                  allowAll={false}
+                  emptyLabel={`Choisir un(e) ${terminology.class.toLowerCase()}`}
+                  variant="field"
+                  size="sm"
+                  colorScheme="indigo"
+                  labelPrefix=""
+                  className="w-full"
+                  portal={true}
+                />
+                {availableClasses.length === 0 && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    Aucun(e) {terminology.student.toLowerCase()} inscrit(e) pour cette session.
+                  </p>
+                )}
+              </div>
+
+              {/* 2. Matière / Module / UE */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                    <BookOpen size={12} className="text-indigo-600 shrink-0" />
+                    {terminology.subject} <span className="text-rose-500">*</span>
+                  </label>
+                  {newAssignment.class_id && (
+                    <span className={`text-[10px] font-semibold tabular-nums whitespace-nowrap ${
+                      dataLoadError
+                        ? 'text-rose-700'
+                        : affiliatedSubjects.length > 0
+                          ? 'text-emerald-700'
+                          : 'text-amber-700'
                     }`}>
-                      <AlertTriangle size={17} className="stroke-[2.5]" />
-                    </div>
-                    <div className="flex-1 space-y-1.5 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={`text-[10.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md border ${
-                          activeConflict.type === 'teacher'
-                            ? 'bg-rose-100 text-rose-800 border-rose-200'
-                            : activeConflict.type === 'class'
-                            ? 'bg-amber-100 text-amber-800 border-amber-200'
-                            : activeConflict.type === 'time_order' || activeConflict.type === 'duration'
-                            ? 'bg-orange-100 text-orange-800 border-orange-200'
-                            : 'bg-rose-100 text-rose-800 border-rose-200'
-                        }`}>
-                          {activeConflict.title}
-                        </span>
-                        <span className="text-[9.5px] font-mono font-bold text-slate-500 bg-white/80 px-1.5 py-0.5 rounded border border-slate-200 shrink-0">
-                          Saisie en direct
-                        </span>
+                      {dataLoadError
+                        ? 'Erreur chargement'
+                        : affiliatedSubjects.length > 0
+                          ? `${affiliatedSubjects.length} au programme`
+                          : 'Non configuré'}
+                    </span>
+                  )}
+                </div>
+                <SubjectSelectorPill
+                  subjects={subjectSelectorItems}
+                  selectedSubjectId={newAssignment.subject_id}
+                  onSelectSubject={(id) => {
+                    setNewAssignment(prev => ({ ...prev, subject_id: id }));
+                    setFormError(null);
+                  }}
+                  allowAll={false}
+                  emptyLabel={!newAssignment.class_id
+                    ? `Sélectionnez d'abord un(e) ${terminology.class.toLowerCase()}`
+                    : dataLoadError
+                      ? 'Erreur de chargement'
+                      : affiliatedSubjects.length === 0 && !allowAllSubjects
+                        ? (otherSubjects.length > 0 ? 'Choisir (hors programme)' : `Aucun(e) ${terminology.subject.toLowerCase()} disponible`)
+                        : 'Choisir au programme'}
+                  variant="field"
+                  size="sm"
+                  colorScheme="indigo"
+                  labelPrefix=""
+                  itemLabel={isUniversity ? 'UE' : isProfessional ? 'module' : 'matière'}
+                  itemLabelPlural={isUniversity ? 'UE' : isProfessional ? 'modules' : 'matières'}
+                  coefLabel={terminology.creditsOrCoef}
+                  className="w-full"
+                  disabled={!newAssignment.class_id}
+                  title={!newAssignment.class_id ? `Sélectionnez d'abord un(e) ${terminology.class.toLowerCase()}` : `Choisir un(e) ${terminology.subject.toLowerCase()}`}
+                  portal={true}
+                />
+                {newAssignment.class_id && (
+                  <div className="flex items-center justify-between gap-2 text-[10px] flex-wrap">
+                    {dataLoadError ? (
+                      <button
+                        type="button"
+                        onClick={() => initModule()}
+                        className="text-rose-700 font-semibold hover:underline cursor-pointer"
+                      >
+                        Recharger la liste
+                      </button>
+                    ) : affiliatedSubjects.length === 0 ? (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-amber-700 font-medium truncate">Aucun programme défini.</span>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/classes')}
+                          className="text-indigo-600 font-semibold hover:text-indigo-800 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Configurer
+                        </button>
                       </div>
-
-                      <p className="text-xs font-bold leading-relaxed text-slate-800">
-                        {activeConflict.message}
-                      </p>
-
-                      {activeConflict.details && (
-                        <div className="mt-1.5 bg-white/95 rounded-xl p-2.5 border border-slate-200 shadow-2xs text-[11px] space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-500 font-semibold">Créneau en conflit :</span>
-                            <span className="font-mono font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                              {activeConflict.details.day} • {activeConflict.details.startTime} - {activeConflict.details.endTime}
-                            </span>
-                          </div>
-                          {activeConflict.details.className && (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-slate-500 font-semibold">Classe concernée :</span>
-                              <span className="font-bold text-slate-800">{activeConflict.details.className}</span>
-                            </div>
-                          )}
-                          {activeConflict.details.subjectName && (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-slate-500 font-semibold">Matière programmée :</span>
-                              <span className="font-bold text-slate-800">{activeConflict.details.subjectName}</span>
-                            </div>
-                          )}
-                          {activeConflict.details.teacherName && (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-slate-500 font-semibold">Enseignant :</span>
-                              <span className="font-bold text-slate-800">{activeConflict.details.teacherName}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {activeConflict.recommendation && (
-                        <div className="flex items-start gap-1.5 pt-0.5 text-[10.5px] font-semibold text-slate-600">
-                          <Info size={13} className="shrink-0 mt-0.5 text-indigo-600" />
-                          <span>
-                            {activeConflict.recommendation}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Bouton d'action de résolution rapide */}
-                      {activeConflict.suggestedStart && activeConflict.suggestedEnd && (
-                        <div className="pt-2 flex items-center gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => applySuggestedSlot(activeConflict.suggestedStart!, activeConflict.suggestedEnd!, activeConflict.suggestedDay)}
-                            className="px-3 py-1.5 bg-white hover:bg-slate-50 text-indigo-700 hover:text-indigo-900 font-extrabold text-xs rounded-xl border border-indigo-200 shadow-2xs transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
-                          >
-                            <Sparkles size={13} className="text-indigo-600" />
-                            <span>
-                              {activeConflict.type === 'time_order'
-                                ? `Inverser les horaires (${activeConflict.suggestedStart} - ${activeConflict.suggestedEnd})`
-                                : `Décaler automatiquement à ${activeConflict.suggestedStart} - ${activeConflict.suggestedEnd}`}
-                            </span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                {/* 1. Sélection de la Classe / Promotion (Pillule harmonisée) */}
-                <div className="space-y-1">
-                   <div className="flex items-center justify-between">
-                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                       <Layers size={13} className="text-indigo-600" />
-                       {terminology.class} <span className="text-rose-500 font-bold">*</span>
-                     </label>
-                     {availableClasses.length > 0 && (
-                       <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
-                         {availableClasses.length} éligible{availableClasses.length > 1 ? 's' : ''}
-                       </span>
-                     )}
-                   </div>
-                   <ClassSelectorPill
-                     classes={classSelectorItems}
-                     selectedClassId={newAssignment.class_id}
-                     onSelectClass={(id) => {
-                       setNewAssignment(prev => ({ ...prev, class_id: id, subject_id: '' }));
-                       setAllowAllSubjects(false);
-                       setFormError(null);
-                     }}
-                     allowAll={false}
-                     emptyLabel={`-- Choisir un(e) ${terminology.class.toLowerCase()} --`}
-                     variant="field"
-                     size="sm"
-                     colorScheme="indigo"
-                     labelPrefix=""
-                     className="w-full"
-                     portal={true}
-                   />
-                   {activeConflict?.type === 'class' && (
-                     <p className="mt-1 text-[11px] font-bold text-amber-700 flex items-center gap-1 animate-in fade-in">
-                       <AlertTriangle size={12} className="shrink-0" />
-                       <span>Cette classe a déjà un cours sur ce créneau</span>
-                     </p>
-                   )}
-                   {availableClasses.length === 0 && (
-                     <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs flex items-start gap-2 animate-in fade-in">
-                       <AlertCircle size={14} className="shrink-0 mt-0.5 text-amber-600" />
-                       <div>
-                         <span className="font-bold">Aucune classe éligible :</span> Aucun élève n'est encore inscrit pour cette session.
-                       </div>
-                     </div>
-                   )}
-                </div>
-
-                {/* 2. Sélection de la Matière (Strictement filtrée par la classe) */}
-                <div className="space-y-1">
-                   <div className="flex items-center justify-between">
-                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                       <BookOpen size={13} className="text-indigo-600" />
-                       Matière / Cours <span className="text-rose-500 font-bold">*</span>
-                     </label>
-                     {newAssignment.class_id && (
-                       <div className="flex items-center gap-1.5">
-                         {affiliatedSubjects.length > 0 ? (
-                           <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                             {affiliatedSubjects.length} au programme
-                           </span>
-                         ) : (
-                           <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
-                             Non configuré
-                           </span>
-                         )}
-                       </div>
-                     )}
-                   </div>
-                   <SubjectSelectorPill
-                     subjects={subjectSelectorItems}
-                     selectedSubjectId={newAssignment.subject_id}
-                     onSelectSubject={(id) => {
-                       setNewAssignment(prev => ({ ...prev, subject_id: id }));
-                       setFormError(null);
-                     }}
-                     allowAll={false}
-                     emptyLabel={!newAssignment.class_id 
-                       ? `-- Choisissez d'abord un(e) ${terminology.class.toLowerCase()} --` 
-                       : affiliatedSubjects.length === 0 && !allowAllSubjects
-                         ? `-- Aucune matière au programme --`
-                         : "-- Choisir une matière au programme --"}
-                     variant="field"
-                     size="sm"
-                     colorScheme="indigo"
-                     labelPrefix=""
-                     className="w-full"
-                     disabled={!newAssignment.class_id}
-                     title={!newAssignment.class_id ? `Sélectionnez d'abord un(e) ${terminology.class.toLowerCase()}` : "Choisir une matière"}
-                     portal={true}
-                   />
-
-                   {/* Notification d'aide & verrouillage strict */}
-                   {newAssignment.class_id && (
-                     <div className="flex items-center justify-between pt-0.5 text-[10px]">
-                       {affiliatedSubjects.length === 0 ? (
-                         <div className="text-amber-700 flex items-center gap-1 font-medium">
-                           <span>⚠️ Aucune matière associée à cette classe.</span>
-                           {!allowAllSubjects && (
-                             <button
-                               type="button"
-                               onClick={() => setAllowAllSubjects(true)}
-                               className="font-bold underline text-indigo-700 hover:text-indigo-900 cursor-pointer ml-1"
-                             >
-                               Débloquer catalogue général
-                             </button>
-                           )}
-                         </div>
-                       ) : (
-                         <div className="w-full flex items-center justify-between text-slate-400">
-                           <span className="text-[10px] text-slate-500 font-medium">
-                             🔒 Liste strictement restreinte à cette classe
-                           </span>
-                           <button
-                             type="button"
-                             onClick={() => {
-                               setAllowAllSubjects(prev => !prev);
-                               setNewAssignment(p => ({ ...p, subject_id: '' }));
-                             }}
-                             className="text-[10px] font-medium text-slate-400 hover:text-indigo-600 underline cursor-pointer transition-colors"
-                           >
-                             {allowAllSubjects ? "Restreindre au programme" : "+ Matière hors programme ?"}
-                           </button>
-                         </div>
-                       )}
-                     </div>
-                   )}
-                </div>
-
-                {/* 3. Sélecteur de Jour avec Boutons Tactiles */}
-                <div className="space-y-1">
-                   <div className="flex items-center justify-between">
-                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                       <Calendar size={13} className="text-indigo-600" />
-                       Jour de cours <span className="text-rose-500 font-bold">*</span>
-                     </label>
-                     <span className="text-[11px] font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-md">
-                       {newAssignment.day}
-                     </span>
-                   </div>
-                   
-                   {/* Boutons de sélection rapide du jour */}
-                   <div className="grid grid-cols-6 gap-1">
-                     {DAYS.map(d => {
-                       const isSelected = newAssignment.day === d;
-                       return (
-                         <button
-                           key={d}
-                           type="button"
-                           onClick={() => {
-                              setSlotTouched(true);
-                              setNewAssignment(prev => ({ ...prev, day: d }));
-                              setFormError(null);
-                            }}
-                           className={`py-1.5 text-center text-xs font-bold rounded-xl transition-all border cursor-pointer ${
-                             isSelected 
-                               ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs scale-[1.02]' 
-                               : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
-                           }`}
-                           title={d}
-                         >
-                           {DAYS_SHORT[d] || d.slice(0, 3)}
-                         </button>
-                       );
-                     })}
-                   </div>
-                </div>
-
-                {/* 4. Horaires & Durée Dynamique (Compact et Ergonomique) */}
-                <div className="space-y-2 bg-slate-50/90 p-3 rounded-xl border border-slate-200/80">
-                   <div className="flex items-center justify-between">
-                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                       <Clock size={13} className="text-indigo-600" />
-                       Horaires du cours
-                     </span>
-                     {currentSlotDuration && (
-                       <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-lg border flex items-center gap-1 ${
-                         currentSlotDuration.valid 
-                           ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
-                           : 'bg-rose-50 text-rose-800 border-rose-200 animate-pulse'
-                       }`}>
-                         ⚡ {currentSlotDuration.text}
-                       </span>
-                     )}
-                   </div>
-
-                   {/* Créneaux rapides populaires */}
-                   <div className="flex flex-wrap gap-1">
-                     {QUICK_TIME_SLOTS.map(slot => {
-                       const isSelected = newAssignment.start === slot.start && newAssignment.end === slot.end;
-                       return (
-                         <button
-                           key={slot.label}
-                           type="button"
-                           onClick={() => {
-                              setSlotTouched(true);
-                              setNewAssignment(prev => ({
-                                ...prev,
-                                start: slot.start,
-                                end: slot.end
-                              }));
-                              setFormError(null);
-                            }}
-                           className={`px-2 py-0.5 text-[10px] font-bold rounded-lg border transition-all cursor-pointer ${
-                             isSelected
-                               ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                               : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-indigo-700'
-                           }`}
-                         >
-                           {slot.label}
-                         </button>
-                       );
-                     })}
-                   </div>
-
-                   <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-                      <div className="space-y-1">
-                         <label htmlFor="start" className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Début</label>
-                         <input 
-                           id="start" 
-                           type="time" 
-                           className={`w-full px-2.5 py-1.5 bg-white text-slate-900 border rounded-xl text-xs font-bold outline-none transition-all font-mono shadow-2xs ${
-                             activeConflict?.type === 'teacher' || activeConflict?.type === 'class' || activeConflict?.type === 'time_order'
-                               ? 'border-rose-400 focus:border-rose-600 focus:ring-2 focus:ring-rose-500/10'
-                               : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/10'
-                           }`}
-                           value={newAssignment.start} 
-                           onChange={e => { setSlotTouched(true); setNewAssignment(prev => ({...prev, start: e.target.value})); setFormError(null); }} 
-                         />
-                      </div>
-                      <div className="space-y-1">
-                         <label htmlFor="end" className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Fin</label>
-                         <input 
-                           id="end" 
-                           type="time" 
-                           className={`w-full px-2.5 py-1.5 bg-white text-slate-900 border rounded-xl text-xs font-bold outline-none transition-all font-mono shadow-2xs ${
-                             activeConflict?.type === 'teacher' || activeConflict?.type === 'class' || activeConflict?.type === 'time_order'
-                               ? 'border-rose-400 focus:border-rose-600 focus:ring-2 focus:ring-rose-500/10'
-                               : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/10'
-                           }`}
-                           value={newAssignment.end} 
-                           onChange={e => { setSlotTouched(true); setNewAssignment(prev => ({...prev, end: e.target.value})); setFormError(null); }} 
-                         />
-                      </div>
-                   </div>
-
-                   {/* Alerte contextuelle intégrée dans les horaires */}
-                   {activeConflict && (
-                     <div className="mt-1 flex items-center justify-between gap-2 p-2 bg-rose-50 border border-rose-200 rounded-xl text-rose-950 text-xs animate-in fade-in">
-                       <div className="flex items-center gap-1.5 min-w-0">
-                         <AlertTriangle size={13} className="text-rose-600 shrink-0" />
-                         <span className="font-bold text-[10.5px] truncate">
-                           Conflit sur ce créneau ({newAssignment.day} {newAssignment.start} - {newAssignment.end})
-                         </span>
-                       </div>
-                       {activeConflict.suggestedStart && activeConflict.suggestedEnd && (
-                         <button
-                           type="button"
-                           onClick={() => applySuggestedSlot(activeConflict.suggestedStart!, activeConflict.suggestedEnd!, activeConflict.suggestedDay)}
-                           className="text-[10px] font-extrabold text-indigo-700 bg-white px-2 py-0.5 rounded-md border border-indigo-200 hover:bg-indigo-50 shrink-0 cursor-pointer shadow-2xs transition-all"
-                         >
-                           ⚡ Corriger ({activeConflict.suggestedStart} - {activeConflict.suggestedEnd})
-                         </button>
-                       )}
-                     </div>
-                   )}
-                </div>
-
-                {/* 5. Taux horaire & Rémunération */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="hourly_rate" className="text-[11px] font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
-                      <TrendingUp size={13} className="text-emerald-600" />
-                      Taux Horaire Spécifique
-                    </label>
-                    {staff?.pay_type === 'Horaire' && staff?.amount && Number(staff.amount) > 0 && (
+                    ) : (
+                      <span className="text-slate-500 truncate">
+                        {allowAllSubjects ? 'Catalogue général débloqué' : 'Restreint au programme'}
+                      </span>
+                    )}
+                    {!dataLoadError && otherSubjects.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
-                          setNewAssignment(prev => ({ ...prev, hourly_rate: String(staff.amount) }));
-                          setFormError(null);
+                          setAllowAllSubjects(prev => !prev);
+                          if (affiliatedSubjects.length > 0) {
+                            setNewAssignment(p => ({ ...p, subject_id: '' }));
+                          }
                         }}
-                        className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
+                        className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Taux base ({staff.amount} HTG)
+                        {allowAllSubjects ? 'Restreindre' : '+ Hors programme'}
                       </button>
                     )}
                   </div>
-                  <div className="relative">
-                    <input 
-                      id="hourly_rate" 
-                      type="number" 
-                      step="0.01" 
-                      className="w-full px-3 py-1.5 bg-emerald-50/60 border border-emerald-300 rounded-xl text-xs font-black text-emerald-950 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 transition-all font-mono" 
-                      value={newAssignment.hourly_rate} 
-                      onChange={e => {setNewAssignment(prev => ({...prev, hourly_rate: e.target.value})); setFormError(null);}} 
-                      placeholder={staff?.pay_type === 'Horaire' ? (staff?.amount?.toString() || "0.00") : "0.00"}
-                    />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-emerald-800 pointer-events-none">
-                      HTG/h
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-emerald-800 font-medium px-0.5">
-                    {staff?.pay_type === 'Horaire' 
-                      ? `💡 Laissez vide pour utiliser le taux standard (${staff?.amount || 0} HTG/h).`
-                      : `💡 Laissez à 0 si déjà couvert par le salaire mensuel fixe (${staff?.amount || 0} HTG).`}
-                  </p>
+                )}
+              </div>
+
+              {/* 3. Jour de cours (Lun-Sam Classique / Lun-Dim Pro & Universitaire) */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                    <Calendar size={12} className="text-indigo-600 shrink-0" />
+                    Jour de cours <span className="text-rose-500">*</span>
+                  </label>
+                  <span className={`text-[10px] font-bold whitespace-nowrap ${
+                    newAssignment.day === 'Dimanche' && !allowsSunday ? 'text-amber-700' : 'text-indigo-700'
+                  }`}>
+                    {newAssignment.day}
+                  </span>
                 </div>
 
-                {/* Erreurs de validation classiques supplémentaires si applicable */}
-                {formError && !activeConflict && (
-                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 flex items-start gap-2 animate-in fade-in slide-in-from-top-2">
-                    <AlertTriangle className="text-rose-600 shrink-0 mt-0.5" size={15} />
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-xs font-bold text-rose-900 mb-0.5">{formError.title}</h4>
-                      <p className="text-[11px] text-rose-700 whitespace-pre-line leading-relaxed">
-                        {formError.message}
-                      </p>
-                    </div>
-                  </div>
+                <div className={`grid gap-1 ${allowsSunday ? 'grid-cols-7' : 'grid-cols-6'}`}>
+                  {activeDays.map(d => {
+                    const isSelected = newAssignment.day === d;
+                    const isWeekend = d === 'Dimanche' || d === 'Samedi';
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          setSlotTouched(true);
+                          setNewAssignment(prev => ({ ...prev, day: d }));
+                          setFormError(null);
+                        }}
+                        className={`py-1.5 text-center text-[11px] font-bold rounded-lg transition-colors border whitespace-nowrap cursor-pointer ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : isWeekend
+                              ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                        title={d}
+                      >
+                        {DAYS_SHORT[d] || d.slice(0, 3)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-slate-500 leading-tight">
+                  {allowsSunday
+                    ? `Lun–Dim autorisés (${schoolTypeLabel}).`
+                    : 'Lun–Sam uniquement (dimanche exclu en cycle classique).'}
+                </p>
+                {!allowsSunday && editingId && newAssignment.day === 'Dimanche' && (
+                  <p className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                    Ancien créneau le dimanche : sélectionnez un jour entre Lun et Sam.
+                  </p>
                 )}
-
-                {/* Bouton d'action principal avec sécurité anti-conflit */}
-                <button 
-                  onClick={handleProcessAssignment} 
-                  type="button"
-                  disabled={!!activeConflict || !newAssignment.class_id || !newAssignment.subject_id}
-                  className={`w-full py-2.5 rounded-xl font-black text-xs tracking-tight transition-all flex items-center justify-center gap-2 active:scale-98 shadow-xs ${
-                    activeConflict
-                      ? 'bg-rose-50 text-rose-700 border border-rose-200 cursor-not-allowed shadow-none'
-                      : (!newAssignment.class_id || !newAssignment.subject_id)
-                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none'
-                      : editingId 
-                      ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-600/20 cursor-pointer' 
-                      : 'bg-slate-900 text-white hover:bg-slate-800 shadow-slate-900/20 cursor-pointer'
-                  }`}
-                  title={
-                    activeConflict 
-                      ? "Conflit d'horaire détecté : veuillez ajuster le créneau pour valider" 
-                      : !newAssignment.class_id 
-                      ? `Veuillez sélectionner un(e) ${terminology.class.toLowerCase()}`
-                      : !newAssignment.subject_id
-                      ? `Veuillez sélectionner un(e) ${terminology.subject.toLowerCase()}`
-                      : undefined
-                  }
-                >
-                   {activeConflict ? (
-                     <>
-                       <AlertTriangle size={15} className="text-rose-600" />
-                       <span>Conflit d'horaire détecté - Ajustement requis</span>
-                     </>
-                   ) : !newAssignment.class_id ? (
-                     <>
-                       <Layers size={15} className="text-slate-400" />
-                       <span>Choisir un(e) {terminology.class.toLowerCase()} pour continuer</span>
-                     </>
-                   ) : !newAssignment.subject_id ? (
-                     <>
-                       <BookOpen size={15} className="text-slate-400" />
-                       <span>Choisir un(e) {terminology.subject.toLowerCase()} pour continuer</span>
-                     </>
-                   ) : editingId ? (
-                     <>
-                       <RefreshCw size={15} />
-                       <span>Valider la modification du créneau</span>
-                     </>
-                   ) : (
-                     <>
-                       <Plus size={15} />
-                       <span>Ajouter au planning de cours</span>
-                     </>
-                   )}
-                </button>
               </div>
-           </div>
+
+              {/* 4. Horaires & Durée */}
+              <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                    <Clock size={12} className="text-indigo-600 shrink-0" />
+                    Horaires
+                  </span>
+                  {currentSlotDuration && (
+                    <span className={`text-[10px] font-bold font-mono tabular-nums whitespace-nowrap ${
+                      currentSlotDuration.valid ? 'text-emerald-700' : 'text-rose-700'
+                    }`}>
+                      {currentSlotDuration.text}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_TIME_SLOTS.map(slot => {
+                    const isSelected = newAssignment.start === slot.start && newAssignment.end === slot.end;
+                    return (
+                      <button
+                        key={slot.label}
+                        type="button"
+                        onClick={() => {
+                          setSlotTouched(true);
+                          setNewAssignment(prev => ({ ...prev, start: slot.start, end: slot.end }));
+                          setFormError(null);
+                        }}
+                        className={`px-2 py-1 text-[10px] font-bold rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-indigo-700'
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <div className="space-y-0.5">
+                    <label htmlFor="start" className="text-[10px] font-semibold text-slate-500">Début</label>
+                    <input
+                      id="start"
+                      type="time"
+                      className={`w-full px-2.5 py-1.5 bg-white text-slate-900 border rounded-lg text-xs font-bold outline-none transition-colors font-mono tabular-nums ${
+                        activeConflict?.type === 'teacher' || activeConflict?.type === 'class' || activeConflict?.type === 'time_order'
+                          ? 'border-rose-400 focus:border-rose-600 focus:ring-2 focus:ring-rose-500/10'
+                          : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/10'
+                      }`}
+                      value={newAssignment.start}
+                      onChange={e => { setSlotTouched(true); setNewAssignment(prev => ({ ...prev, start: e.target.value })); setFormError(null); }}
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <label htmlFor="end" className="text-[10px] font-semibold text-slate-500">Fin</label>
+                    <input
+                      id="end"
+                      type="time"
+                      className={`w-full px-2.5 py-1.5 bg-white text-slate-900 border rounded-lg text-xs font-bold outline-none transition-colors font-mono tabular-nums ${
+                        activeConflict?.type === 'teacher' || activeConflict?.type === 'class' || activeConflict?.type === 'time_order'
+                          ? 'border-rose-400 focus:border-rose-600 focus:ring-2 focus:ring-rose-500/10'
+                          : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/10'
+                      }`}
+                      value={newAssignment.end}
+                      onChange={e => { setSlotTouched(true); setNewAssignment(prev => ({ ...prev, end: e.target.value })); setFormError(null); }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 5. Taux Horaire */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="hourly_rate" className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                    <TrendingUp size={12} className="text-emerald-600 shrink-0" />
+                    Taux horaire spécifique
+                  </label>
+                  {staff?.pay_type === 'Horaire' && staff?.amount && Number(staff.amount) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewAssignment(prev => ({ ...prev, hourly_rate: String(staff.amount) }));
+                        setFormError(null);
+                      }}
+                      className="text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 hover:underline whitespace-nowrap cursor-pointer tabular-nums"
+                    >
+                      Base ({Number(staff.amount).toLocaleString('fr-FR')} HTG)
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    id="hourly_rate"
+                    type="number"
+                    step="0.01"
+                    className="w-full px-3 pr-14 py-1.5 bg-emerald-50/50 border border-emerald-200 rounded-lg text-xs font-extrabold text-emerald-950 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 transition-colors font-mono tabular-nums"
+                    value={newAssignment.hourly_rate}
+                    onChange={e => { setNewAssignment(prev => ({ ...prev, hourly_rate: e.target.value })); setFormError(null); }}
+                    placeholder={staff?.pay_type === 'Horaire' ? (staff?.amount?.toString() || '0.00') : '0.00'}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-emerald-800 pointer-events-none">
+                    HTG/h
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-tight">
+                  {staff?.pay_type === 'Horaire'
+                    ? `Vide = taux standard (${Number(staff?.amount || 0).toLocaleString('fr-FR')} HTG/h).`
+                    : `0 si déjà couvert par le salaire fixe (${Number(staff?.amount || 0).toLocaleString('fr-FR')} HTG).`}
+                </p>
+              </div>
+
+              {/* Bouton d'action principal */}
+              <button
+                onClick={handleProcessAssignment}
+                type="button"
+                disabled={!!activeConflict || !newAssignment.class_id || !newAssignment.subject_id || isSaving || (!allowsSunday && newAssignment.day === 'Dimanche')}
+                className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs tracking-tight transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  activeConflict
+                    ? 'bg-rose-50 text-rose-700 border border-rose-200 cursor-not-allowed'
+                    : (!newAssignment.class_id || !newAssignment.subject_id || (!allowsSunday && newAssignment.day === 'Dimanche'))
+                    ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                    : editingId
+                    ? 'bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer'
+                    : 'bg-slate-900 text-white hover:bg-slate-800 cursor-pointer'
+                }`}
+              >
+                {activeConflict ? (
+                  <>
+                    <AlertTriangle size={14} className="shrink-0" />
+                    <span className="truncate">Conflit détecté — ajustez le créneau</span>
+                  </>
+                ) : !newAssignment.class_id ? (
+                  <>
+                    <Layers size={14} className="shrink-0" />
+                    <span className="truncate">Choisir un(e) {terminology.class.toLowerCase()}</span>
+                  </>
+                ) : !newAssignment.subject_id ? (
+                  <>
+                    <BookOpen size={14} className="shrink-0" />
+                    <span className="truncate">Choisir un(e) {terminology.subject.toLowerCase()}</span>
+                  </>
+                ) : editingId ? (
+                  <>
+                    <RefreshCw size={14} className="shrink-0" />
+                    <span>Valider la modification</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus size={14} className="shrink-0" />
+                    <span>Ajouter au planning</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
 
-        {/* Tableau du Registre de Programme */}
-        <div className="lg:col-span-7 space-y-6">
-           <div className="bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden min-h-[500px] flex flex-col">
-              <div className="px-6 py-5 bg-slate-50/80 border-b border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
-                 <div className="flex items-center gap-3">
-                   <div className="p-2 bg-indigo-100 text-indigo-600 rounded-xl">
-                    <Calendar size={18} />
-                   </div>
-                   <div>
-                     <h3 className="font-bold text-slate-900 tracking-tight text-sm">Registre des Cours Attribués</h3>
-                     <p className="text-[11px] text-slate-500">{assignments.length} affectation{assignments.length > 1 ? 's' : ''} active{assignments.length > 1 ? 's' : ''}</p>
-                   </div>
-                 </div>
-                 <div className="flex items-center gap-3">
-                   {canShowImportButton && (
-                     <button
-                       onClick={openImportModal}
-                       disabled={isSaving}
-                       className="px-3.5 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs rounded-xl hover:bg-indigo-100 transition-colors flex items-center gap-1.5 shadow-xs active:scale-95 transition-all"
-                     >
-                       <RefreshCw size={13} className={isSaving ? "animate-spin" : ""} />
-                       Importer année préc.
-                     </button>
-                   )}
-                   <div className="bg-slate-900 px-3.5 py-1.5 rounded-xl text-white font-black text-[10px] tracking-wider uppercase shadow-md shadow-slate-900/10 flex items-center gap-1.5">
-                      <Clock size={12} className="text-indigo-400" />
-                      {weeklyHours} H / SEMAINE
-                   </div>
-                 </div>
+        {/* Colonne Droite : Registre des Affectations */}
+        <div className="lg:col-span-7 min-w-0">
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
+            {/* En-tête Registre */}
+            <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-slate-50/70 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-lg flex items-center justify-center shrink-0">
+                  <Calendar size={15} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-slate-900 tracking-tight text-sm truncate">{registryTitle}</h3>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    {assignments.length} affectation{assignments.length > 1 ? 's' : ''} · {weeklyHours}h/semaine
+                  </p>
+                </div>
               </div>
 
-              <div className="flex-1 overflow-x-auto custom-scrollbar">
-                 <table className="w-full text-left min-w-[580px]">
-                   <thead>
-                     <tr className="bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider border-b border-slate-800">
-                       <th scope="col" className="px-5 py-3">Planning</th>
-                       <th scope="col" className="px-5 py-3">Cours & Classe</th>
-                       <th scope="col" className="px-4 py-3 text-center">Volume</th>
-                       <th scope="col" className="px-4 py-3 text-center">Taux/h</th>
-                       <th scope="col" className="px-5 py-3 text-center">Actions</th>
-                     </tr>
-                   </thead>
-                   <tbody className="divide-y divide-slate-100">
-                     {assignments.map((a) => {
-                       const isBeingEdited = editingId === String(a.id);
-                       return (
-                         <tr 
-                           key={String(a.id)} 
-                           className={`group transition-colors duration-200 ${isBeingEdited ? 'bg-indigo-50/70 font-semibold' : 'hover:bg-slate-50/70'}`}
-                         >
-                           <td className="px-5 py-3.5">
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100 mb-0.5">
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
+                {canShowImportButton && (
+                  <button
+                    type="button"
+                    onClick={openImportModal}
+                    disabled={isSaving}
+                    className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-[11px] rounded-lg hover:bg-indigo-100 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw size={12} className={isSaving ? 'animate-spin' : ''} />
+                    Importer session préc.
+                  </button>
+                )}
+                <span className="bg-slate-900 text-white px-2.5 py-1 rounded-lg font-mono tabular-nums font-bold text-[11px] flex items-center gap-1 whitespace-nowrap">
+                  <Clock size={11} className="text-indigo-400" />
+                  {weeklyHours}h / sem
+                </span>
+              </div>
+            </div>
+
+            {/* Vue Mobile & Tablette (Cartes Denses) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {assignments.map((a) => {
+                const isBeingEdited = editingId === String(a.id);
+                const isInvalidSunday = !allowsSunday && a.day_of_week === 'Dimanche';
+                const matchedClass = showCampusOnRows ? allClasses.find(c => String(c.id) === String(a.class_id)) : null;
+                const rowCampus = matchedClass?.campus_id ? campusNameById.get(matchedClass.campus_id) : null;
+                const rateValue = Number(a.hourly_rate || (staff?.pay_type === 'Horaire' ? staff?.amount : 0) || 0);
+                return (
+                  <div
+                    key={String(a.id)}
+                    className={`p-3 space-y-2 transition-colors ${isBeingEdited ? 'bg-indigo-50/70' : isInvalidSunday ? 'bg-amber-50/50' : 'bg-white'}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">{a.subject_name}</p>
+                        <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+                          <Layers size={11} className="text-slate-400 shrink-0" />
+                          <span>{a.class_name}{rowCampus ? ` · ${rowCampus}` : ''}</span>
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono tabular-nums font-bold text-slate-700 shrink-0">
+                        {a.duration_hours}h
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 text-[11px] text-slate-600 flex-wrap">
+                        <span className={`font-bold ${isInvalidSunday ? 'text-amber-700' : 'text-indigo-700'}`}>
+                          {a.day_of_week}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="font-mono tabular-nums">
+                          {(a.start_time || '').substring(0, 5)} – {(a.end_time || '').substring(0, 5)}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                          {rateValue.toLocaleString('fr-FR')} HTG/h
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEdit(a)}
+                          className={`p-2 rounded-lg border transition-colors cursor-pointer ${
+                            isBeingEdited
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200/70'
+                          }`}
+                          aria-label={`Modifier ${a.subject_name}`}
+                        >
+                          <Edit2 size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cloneAssignment(a)}
+                          className="p-2 text-indigo-600 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/70 rounded-lg transition-colors cursor-pointer"
+                          aria-label={`Dupliquer ${a.subject_name}`}
+                        >
+                          <Copy size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeAssignment(String(a.id))}
+                          className="p-2 text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/70 rounded-lg transition-colors cursor-pointer"
+                          aria-label={`Supprimer ${a.subject_name}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isInvalidSunday && (
+                      <p className="text-[10px] font-semibold text-amber-800 flex items-center gap-1">
+                        <AlertTriangle size={11} /> Hors calendrier classique — à déplacer (Lun–Sam)
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+
+              {assignments.length === 0 && (
+                <div className="px-4 py-10 text-center space-y-1.5">
+                  <BookOpen size={30} className="mx-auto text-slate-300" />
+                  <p className="font-bold text-slate-700 text-xs">Aucune affectation enregistrée</p>
+                  <p className="text-[11px] text-slate-500">Utilisez le formulaire ci-dessus pour ajouter un créneau.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Vue Desktop (Tableau Responsive avec Scroll Automatique) */}
+            <div className="hidden md:block">
+              <ResponsiveTableWrapper
+                minWidth="min-w-[560px]"
+                maxHeight="max-h-[60vh]"
+                defaultScrollHeight
+                className="rounded-none border-0"
+              >
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 z-10 bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider">
+                    <tr>
+                      <th scope="col" className="px-3.5 py-2.5">Planning</th>
+                      <th scope="col" className="px-3.5 py-2.5">{terminology.subject} & {terminology.class}</th>
+                      <th scope="col" className="px-3 py-2.5 text-center">Volume</th>
+                      <th scope="col" className="px-3 py-2.5 text-right">Taux/h</th>
+                      <th scope="col" className="px-3.5 py-2.5 text-center">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {assignments.map((a) => {
+                      const isBeingEdited = editingId === String(a.id);
+                      const isInvalidSunday = !allowsSunday && a.day_of_week === 'Dimanche';
+                      const matchedClass = showCampusOnRows ? allClasses.find(c => String(c.id) === String(a.class_id)) : null;
+                      const rowCampus = matchedClass?.campus_id ? campusNameById.get(matchedClass.campus_id) : null;
+                      const rateValue = Number(a.hourly_rate || (staff?.pay_type === 'Horaire' ? staff?.amount : 0) || 0);
+                      return (
+                        <tr
+                          key={String(a.id)}
+                          className={`group transition-colors ${
+                            isBeingEdited
+                              ? 'bg-indigo-50/70'
+                              : isInvalidSunday
+                                ? 'bg-amber-50/40 hover:bg-amber-50/70'
+                                : 'hover:bg-slate-50/70'
+                          }`}
+                        >
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-xs font-bold ${isInvalidSunday ? 'text-amber-700' : 'text-indigo-700'}`}>
                                 {a.day_of_week}
                               </span>
-                              <div className="flex items-center gap-1 text-xs text-slate-500 font-medium font-mono mt-0.5">
-                                <Clock size={12} className="text-slate-400" /> {a.start_time} - {a.end_time}
-                              </div>
-                           </td>
-                           <td className="px-5 py-3.5">
-                              <p className="text-xs font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
-                                {a.subject_name}
-                              </p>
-                              <span className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                                <Layers size={12} className="text-slate-400"/> {a.class_name}
-                              </span>
-                           </td>
-                           <td className="px-4 py-3.5 text-center">
-                             <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black bg-slate-100 text-slate-700 font-mono">
-                               {a.duration_hours}h
-                             </span>
-                           </td>
-                           <td className="px-4 py-3.5 text-center">
-                             <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black border font-mono ${
-                               a.hourly_rate > 0 || staff?.pay_type === 'Horaire' 
-                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                                 : 'bg-slate-50 text-slate-400 border-slate-200'
-                             }`}>
-                               {a.hourly_rate || (staff?.pay_type === 'Horaire' ? staff?.amount : 0) || 0} <span className="ml-1 text-[9px] opacity-70">HTG</span>
-                             </span>
-                           </td>
-                           <td className="px-5 py-3.5">
-                              <div className="flex items-center justify-center gap-1.5">
-                                 <button 
-                                  onClick={() => startEdit(a)} 
-                                  className={`p-1.5 rounded-lg transition-colors active:scale-95 ${
-                                    isBeingEdited 
-                                      ? 'bg-indigo-600 text-white shadow-xs' 
-                                      : 'text-amber-700 bg-amber-50 hover:bg-amber-500 hover:text-white border border-amber-200/60'
-                                  }`}
-                                  title="Modifier cette ligne"
-                                  aria-label={`Modifier l'assignation pour ${a.subject_name}`}
-                                 >
-                                    <Edit2 size={15} />
-                                 </button>
-                                 <button 
-                                  onClick={() => cloneAssignment(a)} 
-                                  className="p-1.5 text-indigo-600 bg-indigo-50 hover:bg-indigo-600 hover:text-white rounded-lg transition-colors active:scale-95 border border-indigo-200/60"
-                                  title="Dupliquer dans le formulaire"
-                                  aria-label={`Dupliquer l'assignation pour ${a.subject_name}`}
-                                 >
-                                    <Copy size={15} />
-                                 </button>
-                                 <button 
-                                  onClick={() => removeAssignment(String(a.id))} 
-                                  type="button"
-                                  className="p-1.5 text-rose-600 bg-rose-50 hover:bg-rose-600 hover:text-white rounded-lg transition-colors active:scale-95 border border-rose-200/60"
-                                  title="Supprimer cette ligne"
-                                  aria-label={`Supprimer l'assignation pour ${a.subject_name}`}
-                                 >
-                                    <Trash2 size={15} />
-                                 </button>
-                              </div>
-                           </td>
-                         </tr>
-                       );
-                     })}
-                     {assignments.length === 0 && (
-                       <tr>
-                         <td colSpan={5} className="px-10 py-24 text-center text-slate-400 font-semibold text-xs leading-relaxed">
-                           <BookOpen size={40} className="mx-auto mb-3 text-slate-300" />
-                           <p className="font-bold text-slate-600 mb-1">Aucune affectation enregistrée</p>
-                           <p className="text-[11px] text-slate-400">Utilisez le formulaire ci-contre pour ajouter les cours de cet enseignant.</p>
-                         </td>
-                       </tr>
-                     )}
-                   </tbody>
-                 </table>
+                              {isInvalidSunday && (
+                                <span
+                                  className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded"
+                                  title="Le dimanche n'est pas autorisé en cycle classique"
+                                >
+                                  Hors cycle
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                              {(a.start_time || '').substring(0, 5)} – {(a.end_time || '').substring(0, 5)}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2.5">
+                            <p className="text-xs font-bold text-slate-900 group-hover:text-indigo-700 transition-colors">
+                              {a.subject_name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                              <Layers size={11} className="text-slate-400 shrink-0" />
+                              <span className="truncate">{a.class_name}{rowCampus ? ` · ${rowCampus}` : ''}</span>
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <span className="text-xs font-bold text-slate-700 font-mono tabular-nums">
+                              {a.duration_hours}h
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <span className={`text-xs font-bold font-mono tabular-nums ${
+                              rateValue > 0 ? 'text-emerald-700' : 'text-slate-400'
+                            }`}>
+                              {rateValue.toLocaleString('fr-FR')} <span className="text-[10px] font-normal opacity-75">HTG</span>
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => startEdit(a)}
+                                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                                  isBeingEdited
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : 'text-amber-700 bg-amber-50 hover:bg-amber-500 hover:text-white border-amber-200/70'
+                                }`}
+                                title="Modifier"
+                                aria-label={`Modifier ${a.subject_name}`}
+                              >
+                                <Edit2 size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => cloneAssignment(a)}
+                                className="p-1.5 text-indigo-600 bg-indigo-50 hover:bg-indigo-600 hover:text-white border border-indigo-200/70 rounded-lg transition-colors cursor-pointer"
+                                title="Dupliquer dans le formulaire"
+                                aria-label={`Dupliquer ${a.subject_name}`}
+                              >
+                                <Copy size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeAssignment(String(a.id))}
+                                className="p-1.5 text-rose-600 bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200/70 rounded-lg transition-colors cursor-pointer"
+                                title="Supprimer"
+                                aria-label={`Supprimer ${a.subject_name}`}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {assignments.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-6 py-12 text-center">
+                          <BookOpen size={32} className="mx-auto mb-2 text-slate-300" />
+                          <p className="font-bold text-slate-700 text-xs mb-0.5">Aucune affectation enregistrée</p>
+                          <p className="text-[11px] text-slate-500">Utilisez le formulaire ci-contre pour ajouter un créneau.</p>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </ResponsiveTableWrapper>
+            </div>
+
+            {/* Pied de page Registre */}
+            <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-slate-50/70 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-h-[20px]">
+                {saveStatus === 'success' && (
+                  <span className="text-emerald-700 font-bold text-xs flex items-center gap-1.5">
+                    <CheckCircle2 size={14} /> Enregistré avec succès
+                  </span>
+                )}
+                {saveStatus === 'error' && (
+                  <span className="text-rose-600 font-bold text-xs flex items-center gap-1.5">
+                    <AlertTriangle size={14} /> Échec de l'enregistrement
+                  </span>
+                )}
+                {saveStatus === 'idle' && hasUnsavedChanges && (
+                  <span className="text-amber-700 font-semibold text-xs">
+                    Modifications en attente de sauvegarde
+                  </span>
+                )}
               </div>
 
-              <div className="px-6 py-5 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
-                 <div className="flex items-center gap-2">
-                   {saveStatus === 'success' && (
-                     <div className="text-emerald-700 font-black text-xs uppercase tracking-wider bg-emerald-50 px-3.5 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1.5">
-                       <CheckCircle2 size={14} /> Synchronisé avec succès
-                     </div>
-                   )}
-                   {saveStatus === 'error' && (
-                     <div className="text-rose-600 font-black text-xs uppercase tracking-wider bg-rose-50 px-3.5 py-1.5 rounded-xl border border-rose-200 flex items-center gap-1.5">
-                       <AlertTriangle size={14} /> Échec de synchronisation
-                     </div>
-                   )}
-                 </div>
-
-                 <button 
-                  disabled={isSaving || (!hasUnsavedChanges && assignments.length > 0 && saveStatus !== 'error')} 
-                  onClick={handleSaveAll} 
-                  type="button"
-                  className={`w-full sm:w-auto px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 active:scale-95 shadow-md ${
-                    hasUnsavedChanges 
-                      ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-600/20 animate-pulse' 
-                      : 'bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 disabled:pointer-events-none'
-                  }`}
-                 >
-                    {isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                    {isSaving ? 'Enregistrement en cours...' : hasUnsavedChanges ? 'Finaliser les Affectations (*)' : 'Affectations Enregistrées'}
-                 </button>
-              </div>
-           </div>
+              <button
+                disabled={isSaving || (!hasUnsavedChanges && assignments.length > 0 && saveStatus !== 'error')}
+                onClick={handleSaveAll}
+                type="button"
+                className={`w-full sm:w-auto px-5 py-2.5 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
+                  hasUnsavedChanges
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 disabled:pointer-events-none'
+                }`}
+              >
+                {isSaving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                <span>
+                  {isSaving
+                    ? 'Enregistrement...'
+                    : hasUnsavedChanges
+                      ? 'Enregistrer les affectations'
+                      : 'Affectations enregistrées'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Modal d'Importation Intelligente des Cours */}
+      {/* Modal d'Importation des Cours / Modules / UE */}
       <Modal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         title={
-          <div className="flex items-center gap-3 text-slate-900">
-            <div className="p-3 bg-indigo-100 text-indigo-600 rounded-2xl">
-              <Copy size={22} />
+          <div className="flex items-center gap-2.5 text-slate-900">
+            <div className="p-2 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl">
+              <Copy size={18} />
             </div>
             <div className="text-left">
-              <h3 className="text-lg font-black tracking-tight">Importation des Cours</h3>
-              <p className="text-xs font-medium text-slate-500">
-                Copie vérifiée d'une session/année vers l'année en préparation
+              <h3 className="text-sm sm:text-base font-extrabold tracking-tight">Importation de {sessionUnitPlural}</h3>
+              <p className="text-[11px] font-medium text-slate-500">
+                Copie vérifiée d'une session vers une autre
               </p>
             </div>
           </div>
         }
         hideDefaultActions
-        containerClassName="rounded-[2.5rem] max-w-2xl"
-        contentClassName="p-8"
+        containerClassName="rounded-2xl max-w-2xl"
+        contentClassName="p-4 sm:p-5"
       >
-        <div className="space-y-6 text-left">
-          {/* Cartes d'Information Cible & Source */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Année Cible (Destination) */}
-            <div className="p-4 bg-indigo-50/60 rounded-2xl border border-indigo-100">
-              <label htmlFor="modal_target_year" className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider block mb-1">
-                🎯 Année Cible (Destination)
+        <div className="space-y-3.5 text-left">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 space-y-1.5">
+              <label htmlFor="modal_target_year" className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider block">
+                Session cible
               </label>
               <select
                 id="modal_target_year"
-                value={selectedYearId}
+                value={selectedYearId || ''}
                 onChange={(e) => {
                   const newTargetId = e.target.value;
                   setSelectedYearId(newTargetId);
                   setActiveYearId(newTargetId);
                   const otherOpts = allAcademicYears.filter(y => y.id !== newTargetId);
-                  let newSrcId = otherOpts.find(y => y.id === sourceYearId)?.id || otherOpts[0]?.id;
+                  const newSrcId = otherOpts.find(y => y.id === sourceYearId)?.id || otherOpts[0]?.id;
                   if (newSrcId) {
                     setSourceYearId(newSrcId);
                     analyzeSourceAssignments(newSrcId, newTargetId);
                   }
                 }}
-                className="w-full bg-white text-slate-900 text-xs font-bold px-3 py-2 rounded-xl border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                className="w-full bg-white text-slate-900 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
               >
                 {allAcademicYears.map(y => {
                   const isAct = y.is_active || y.status === 'ACTIVE';
@@ -2469,26 +2606,23 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
                   );
                 })}
               </select>
-              <div className="flex items-center gap-2 mt-2">
-                <span className="text-[10px] bg-indigo-100 text-indigo-700 font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
-                  <ShieldCheck size={10} /> Multi-Tenant Sécurisé
-                </span>
-              </div>
+              <p className="text-[10px] text-indigo-700 font-medium flex items-center gap-1">
+                <ShieldCheck size={11} /> Isolé par établissement
+              </p>
             </div>
 
-            {/* Sélecteur d'Année Source */}
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200">
-              <label htmlFor="modal_source_year" className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                📚 Année Source (Origine)
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+              <label htmlFor="modal_source_year" className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                Session source
               </label>
               <select
                 id="modal_source_year"
                 value={sourceYearId}
                 onChange={(e) => {
                   setSourceYearId(e.target.value);
-                  analyzeSourceAssignments(e.target.value, selectedYearId);
+                  analyzeSourceAssignments(e.target.value, selectedYearId || undefined);
                 }}
-                className="w-full bg-white text-slate-900 text-xs font-bold px-3 py-2 rounded-xl border border-slate-300 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                className="w-full bg-white text-slate-900 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
               >
                 {allAcademicYears
                   .filter(y => y.id !== selectedYearId)
@@ -2503,53 +2637,49 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
                     );
                   })}
               </select>
+              <p className="text-[10px] text-slate-500 font-medium">
+                Calendrier cible : {allowsSunday ? 'Lun–Dim' : 'Lun–Sam'}
+              </p>
             </div>
           </div>
 
-          {/* Analyse & Pré-Vérification */}
           {importLoading ? (
-            <div className="py-12 flex flex-col items-center justify-center gap-3">
-              <Loader2 size={32} className="animate-spin text-indigo-600" />
-              <p className="text-xs font-bold text-slate-500">Vérification des cours et détection des doublons...</p>
+            <div className="py-10 flex flex-col items-center justify-center gap-2.5">
+              <Loader2 size={28} className="animate-spin text-indigo-600" />
+              <p className="text-xs font-semibold text-slate-500">Vérification des créneaux et doublons...</p>
             </div>
           ) : importAnalysis.length === 0 ? (
-            <div className="p-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-4 text-center">
-              <div className="flex justify-center text-slate-400">
-                <Info size={32} />
-              </div>
+            <div className="p-5 bg-slate-50 rounded-xl border border-dashed border-slate-200 space-y-3 text-center">
+              <Info size={26} className="mx-auto text-slate-400" />
               <div>
                 <p className="text-xs font-bold text-slate-700">
-                  Aucun cours trouvé pour ce professeur dans l'année source <span className="font-mono text-indigo-600 font-black">{allAcademicYears.find(y => y.id === sourceYearId)?.label}</span>.
+                  Aucune affectation trouvée dans la session <span className="font-mono text-indigo-600">{allAcademicYears.find(y => y.id === sourceYearId)?.label}</span>.
                 </p>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Vérifiez que le professeur avait des cours attribués dans cette année, ou inversez la source et la destination ci-dessous.
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Vous pouvez inverser la source et la destination ci-dessous.
                 </p>
               </div>
-
-              {/* Bouton d'inversion intelligente */}
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const newTargetId = sourceYearId;
-                    const newSrcId = selectedYearId;
-                    setSelectedYearId(newTargetId);
-                    setActiveYearId(newTargetId);
-                    setSourceYearId(newSrcId);
-                    analyzeSourceAssignments(newSrcId, newTargetId);
-                  }}
-                  className="mx-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <ArrowRightLeft size={14} />
-                  Inverser : Définir {allAcademicYears.find(y => y.id === sourceYearId)?.label} comme Cible et {allAcademicYears.find(y => y.id === selectedYearId)?.label} comme Source
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const newTargetId = sourceYearId;
+                  const newSrcId = selectedYearId || '';
+                  setSelectedYearId(newTargetId);
+                  setActiveYearId(newTargetId);
+                  setSourceYearId(newSrcId);
+                  analyzeSourceAssignments(newSrcId, newTargetId);
+                }}
+                className="mx-auto px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowRightLeft size={13} />
+                Inverser source et cible
+              </button>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-slate-600">
-                  Cours détectés dans l'année source : <span className="font-mono">{importAnalysis.length}</span>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <p className="font-bold text-slate-600 tabular-nums">
+                  {importAnalysis.length} élément{importAnalysis.length > 1 ? 's' : ''} détecté{importAnalysis.length > 1 ? 's' : ''}
                 </p>
                 <div className="flex items-center gap-2">
                   <button
@@ -2558,23 +2688,22 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
                       const readyIds = importAnalysis.filter(a => a.status === 'ready').map(a => a.source.id);
                       setSelectedImportIds(readyIds);
                     }}
-                    className="text-[11px] text-indigo-600 font-bold hover:underline"
+                    className="text-[11px] text-indigo-600 font-bold hover:underline cursor-pointer"
                   >
-                    Sélectionner prêts
+                    Tout prêts
                   </button>
-                  <span className="text-slate-300">|</span>
+                  <span className="text-slate-300">·</span>
                   <button
                     type="button"
                     onClick={() => setSelectedImportIds([])}
-                    className="text-[11px] text-slate-500 font-bold hover:underline"
+                    className="text-[11px] text-slate-500 font-bold hover:underline cursor-pointer"
                   >
-                    Tout désélectionner
+                    Aucun
                   </button>
                 </div>
               </div>
 
-              {/* Liste interactive des cours */}
-              <div className="max-h-60 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+              <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
                 {importAnalysis.map((item) => {
                   const src = item.source;
                   const isChecked = selectedImportIds.includes(src.id);
@@ -2585,60 +2714,41 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
                       key={src.id}
                       onClick={() => {
                         if (!isReady) return;
-                        setSelectedImportIds(prev => 
+                        setSelectedImportIds(prev =>
                           prev.includes(src.id) ? prev.filter(id => id !== src.id) : [...prev, src.id]
                         );
                       }}
-                      className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
-                        !isReady 
-                          ? 'bg-slate-50/70 border-slate-200 opacity-60 cursor-not-allowed'
+                      className={`p-2.5 rounded-xl border transition-colors flex items-center justify-between gap-2.5 ${
+                        !isReady
+                          ? 'bg-slate-50/70 border-slate-200 opacity-70 cursor-not-allowed'
                           : isChecked
-                            ? 'bg-indigo-50/80 border-indigo-200 shadow-sm cursor-pointer'
+                            ? 'bg-indigo-50/70 border-indigo-200 cursor-pointer'
                             : 'bg-white border-slate-200 hover:border-slate-300 cursor-pointer'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <input
                           type="checkbox"
                           checked={isChecked}
                           disabled={!isReady}
                           onChange={() => {}}
-                          className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                          className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
                         />
-                        <div>
-                          <p className="text-xs font-bold text-slate-900">{src.subject_name}</p>
-                          <p className="text-[11px] text-slate-500 font-medium">
-                            {src.class_name} • {src.day_of_week} ({src.start_time.substring(0,5)} - {src.end_time.substring(0,5)})
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">{src.subject_name}</p>
+                          <p className="text-[11px] text-slate-500 font-medium truncate">
+                            {src.class_name} · {src.day_of_week} ({(src.start_time || '').substring(0, 5)}–{(src.end_time || '').substring(0, 5)})
                           </p>
                         </div>
                       </div>
 
-                      <div className="text-right">
-                        {item.status === 'ready' && (
-                          <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2.5 py-1 rounded-full border border-emerald-200">
-                            🟢 Importable
-                          </span>
-                        )}
-                        {item.status === 'invalid_tenant' && (
-                          <span className="text-[10px] bg-red-100 text-red-800 font-bold px-2.5 py-1 rounded-full border border-red-200" title={item.statusMessage}>
-                            ⛔ Autre Établissement
-                          </span>
-                        )}
-                        {item.status === 'duplicate' && (
-                          <span className="text-[10px] bg-slate-200 text-slate-700 font-bold px-2.5 py-1 rounded-full">
-                            ⚪ Déjà attribué
-                          </span>
-                        )}
-                        {item.status === 'time_conflict' && (
-                          <span className="text-[10px] bg-rose-100 text-rose-800 font-bold px-2.5 py-1 rounded-full border border-rose-200" title={item.statusMessage}>
-                            ⚠️ Conflit d'horaire
-                          </span>
-                        )}
-                        {item.status === 'class_missing' && (
-                          <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-2.5 py-1 rounded-full border border-amber-200">
-                            ⚠️ Classe absente
-                          </span>
-                        )}
+                      <div className="text-right shrink-0 text-[10px] font-bold whitespace-nowrap">
+                        {item.status === 'ready' && <span className="text-emerald-700">Importable</span>}
+                        {item.status === 'invalid_tenant' && <span className="text-rose-700" title={item.statusMessage}>Autre école</span>}
+                        {item.status === 'invalid_day' && <span className="text-amber-700" title={item.statusMessage}>Dimanche exclu</span>}
+                        {item.status === 'duplicate' && <span className="text-slate-500">Déjà présent</span>}
+                        {item.status === 'time_conflict' && <span className="text-rose-700" title={item.statusMessage}>Conflit horaire</span>}
+                        {item.status === 'class_missing' && <span className="text-amber-700">{terminology.class} absente</span>}
                       </div>
                     </div>
                   );
@@ -2647,12 +2757,11 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
             </div>
           )}
 
-          {/* Boutons d'Action */}
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setIsImportModalOpen(false)}
-              className="px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-all"
+              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Annuler
             </button>
@@ -2660,10 +2769,47 @@ const StaffAssignmentView: React.FC<StaffAssignmentViewProps> = ({ user }) => {
               type="button"
               disabled={selectedImportIds.length === 0 || importLoading}
               onClick={handleExecuteImport}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-lg shadow-indigo-600/20 disabled:opacity-40 flex items-center gap-2 active:scale-95"
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
             >
-              <Copy size={14} />
-              Lancer l'importation ({selectedImportIds.length} cours)
+              <Copy size={13} />
+              Importer ({selectedImportIds.length})
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal de Confirmation Changement de Session sans window.confirm */}
+      <Modal
+        isOpen={Boolean(pendingYearSwitchId)}
+        onClose={() => setPendingYearSwitchId(null)}
+        title={
+          <div className="flex items-center gap-2 text-amber-800">
+            <AlertTriangle size={18} className="text-amber-600 shrink-0" />
+            <h3 className="text-sm font-extrabold">Modifications non enregistrées</h3>
+          </div>
+        }
+        hideDefaultActions
+        containerClassName="rounded-2xl max-w-md"
+        contentClassName="p-4 sm:p-5"
+      >
+        <div className="space-y-4 text-left">
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Vous avez des affectations modifiées sur la session actuelle. Changer de {terminology.academicYear.toLowerCase()} maintenant annulera ces modifications locales.
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setPendingYearSwitchId(null)}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              Rester ici
+            </button>
+            <button
+              type="button"
+              onClick={() => pendingYearSwitchId && applyYearSwitch(pendingYearSwitchId)}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              Changer sans enregistrer
             </button>
           </div>
         </div>

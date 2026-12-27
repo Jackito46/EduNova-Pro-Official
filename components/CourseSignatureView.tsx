@@ -10,7 +10,7 @@ import { supabase } from '../supabase';
 import { UserProfile, SchoolType } from '../types';
 import { toast } from 'sonner';
 import { AuditLogger } from '../utils/auditLogger';
-import { formatStudentName } from '../utils/formatters';
+import { formatStudentName, formatLocalDate } from '../utils/formatters';
 import { useSchool } from '../contexts/SchoolContext';
 import { DatePickerPill } from './DatePickerPill';
 import { SelectPill } from './SelectPill';
@@ -1084,44 +1084,41 @@ const CourseSignatureView: React.FC<{ user: UserProfile }> = ({ user }) => {
   }, [isAdmin, targetStaffId, allStaff, currentStaffProfile, user]);
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto pb-10">
-      
-      {/* Header Banner - International & Modern Multi-Tenant */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-4 sm:p-5 rounded-2xl shadow-lg border border-slate-800 relative z-20">
-        <div className="absolute top-0 right-0 -mt-10 -mr-10 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
-          
-          {/* Title & Institutional Scope */}
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shadow-inner shrink-0 mt-0.5 sm:mt-0">
-              <PenTool className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
+    <div className="space-y-3 sm:space-y-3.5 max-w-7xl mx-auto pb-6">
+
+      {/* Header Banner compact */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-md border border-slate-800/80 relative z-20">
+        <div className="absolute -top-12 -right-12 w-56 h-56 bg-indigo-500/15 rounded-full blur-2xl pointer-events-none" />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
+
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
+              <PenTool className="w-5 h-5" />
             </div>
-            
-            <div className="space-y-0.5 min-w-0">
+
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg sm:text-xl font-black tracking-tight text-white">
+                <h1 className="text-lg sm:text-xl font-black tracking-tight text-white leading-tight">
                   {terms.title}
                 </h1>
-                
-                {/* Institutional Category Badge */}
-                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold shrink-0 ${schoolCategoryBadge.color}`}>
-                  <schoolCategoryBadge.icon size={13} className="shrink-0" />
+
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${schoolCategoryBadge.color}`}>
+                  <schoolCategoryBadge.icon size={11} className="shrink-0" />
                   <span>{schoolCategoryBadge.label}</span>
                 </span>
               </div>
-              
-              <p className="text-slate-300 text-xs font-normal leading-relaxed max-w-3xl line-clamp-2 sm:line-clamp-none">
-                {terms.subtitle}
+
+              <p className="text-slate-300 text-[11px] sm:text-xs font-medium truncate mt-0.5">
+                {selectedStaffName} • {schoolCategoryBadge.teacherRole}
               </p>
             </div>
           </div>
 
-          {/* Multi-Campus / Annexe Selector & Teacher Switcher (Admins) */}
+          {/* Multi-Campus / Annexe Selector & Teacher Switcher */}
           <div className="flex items-center gap-2 flex-wrap self-start lg:self-center w-full lg:w-auto justify-start lg:justify-end">
-            
-            {/* Campus Switcher */}
-            {campuses && campuses.length > 0 && (
+
+            {campuses && campuses.length > 1 && (
               <div className="min-w-0 max-w-full">
                 <SelectPill
                   options={[
@@ -1161,74 +1158,54 @@ const CourseSignatureView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   colorScheme="indigo"
                   icon={ShieldCheck}
                   searchable={true}
-                  placeholder="Choisir l'enseignant..."
+                  placeholder={`Choisir ${schoolCategoryBadge.teacherRole.toLowerCase()}...`}
                   className="text-xs max-w-full sm:max-w-[260px]"
                 />
               </div>
             )}
           </div>
         </div>
-
-        {/* Selected Teacher Profile Context Pill */}
-        <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between gap-2.5 text-xs flex-wrap">
-          <div className="flex items-center gap-2 text-slate-300">
-            <div className="w-5 h-5 rounded-full bg-indigo-500/30 border border-indigo-400/40 flex items-center justify-center font-black text-[9px] text-white">
-              {selectedStaffName.charAt(0)}
-            </div>
-            <span className="font-medium text-[11px] sm:text-xs">
-              Titulaire actif : <strong className="text-white font-bold">{selectedStaffName}</strong>
-            </span>
-            <span className="bg-indigo-500/20 text-indigo-300 text-[10px] font-bold px-2 py-0.5 rounded-md border border-indigo-400/20">
-              {schoolCategoryBadge.teacherRole}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-slate-400">
-            <Clock size={12} className="text-indigo-400" />
-            <span>Signature Numérique Certifiée SHA-256</span>
-          </div>
-        </div>
       </div>
 
-      {/* Modern KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5 sm:gap-3">
-          <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold shrink-0 border border-indigo-100">
-            <CheckSquare size={16} />
+      {/* KPIs Compacts */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-100">
+            <CheckSquare size={15} />
           </div>
-          <div>
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{terms.title.includes('Universitaire') ? 'Séances Signées' : 'Cours Émargés'}</p>
-            <p className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{kpis.totalSessions}</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5 sm:gap-3">
-          <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shrink-0 border border-emerald-100">
-            <Clock size={16} />
-          </div>
-          <div>
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Volume Horaire</p>
-            <p className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{kpis.totalHours} <span className="text-xs font-bold text-slate-500">heures</span></p>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">{terms.title.includes('Universitaire') ? 'Séances Signées' : 'Cours Émargés'}</p>
+            <p className="text-base sm:text-lg font-black text-slate-900 leading-tight">{kpis.totalSessions}</p>
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5 sm:gap-3">
-          <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold shrink-0 border border-amber-100">
-            <ShieldCheck size={16} />
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100">
+            <Clock size={15} />
           </div>
-          <div>
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Validation Admin</p>
-            <p className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{kpis.validatedSessions} <span className="text-xs font-bold text-slate-400">/ {kpis.totalSessions}</span></p>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">Volume Horaire</p>
+            <p className="text-base sm:text-lg font-black text-slate-900 leading-tight">{kpis.totalHours} <span className="text-[11px] font-bold text-slate-500">h</span></p>
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5 sm:gap-3">
-          <div className="w-9 h-9 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center font-bold shrink-0 border border-purple-100">
-            <Users size={16} />
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-100">
+            <ShieldCheck size={15} />
           </div>
-          <div>
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Taux de Validation</p>
-            <p className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{kpis.avgAttendancePercent}%</p>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">Validation Admin</p>
+            <p className="text-base sm:text-lg font-black text-slate-900 leading-tight">{kpis.validatedSessions} <span className="text-xs font-bold text-slate-400">/ {kpis.totalSessions}</span></p>
+          </div>
+        </div>
+
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200/90 shadow-2xs flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-100">
+            <Users size={15} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">Taux de Validation</p>
+            <p className="text-base sm:text-lg font-black text-slate-900 leading-tight">{kpis.avgAttendancePercent}%</p>
           </div>
         </div>
       </div>
@@ -1629,13 +1606,13 @@ const CourseSignatureView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               </form>
             ) : (
-              <div className="py-10 sm:py-12 text-center px-4 space-y-2">
-                <div className="w-12 h-12 bg-indigo-50 text-indigo-500 rounded-xl flex items-center justify-center mx-auto border border-indigo-100 shadow-2xs">
-                  <PenTool className="w-6 h-6" />
+              <div className="py-7 sm:py-8 text-center px-4 space-y-1.5">
+                <div className="w-10 h-10 bg-indigo-50 text-indigo-500 rounded-xl flex items-center justify-center mx-auto border border-indigo-100">
+                  <PenTool className="w-5 h-5" />
                 </div>
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900">Sélectionnez une séance pour commencer</h3>
+                <h3 className="text-sm font-extrabold text-slate-900">Sélectionnez un créneau pour commencer</h3>
                 <p className="text-slate-500 text-xs max-w-sm mx-auto leading-relaxed">
-                  Cliquez sur l'un de vos cours dans le planning de gauche pour renseigner le contenu pédagogique et valider l'émargement.
+                  Cliquez sur un créneau dans le planning de gauche pour renseigner le contenu et émarger.
                 </p>
               </div>
             )}
@@ -1717,7 +1694,7 @@ const CourseSignatureView: React.FC<{ user: UserProfile }> = ({ user }) => {
                               {sig.subject_name}
                             </span>
                             <span className="text-[10px] font-medium text-slate-400">
-                              • {new Date(sig.date + 'T00:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}
+                              • {formatLocalDate(sig.date, { day: 'numeric', month: 'short' })}
                             </span>
                             {campusName && (
                               <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.2 rounded">

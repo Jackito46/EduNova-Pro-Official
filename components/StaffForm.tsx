@@ -9,7 +9,7 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../supabase';
 import { AuditLogger } from '../utils/auditLogger';
-import { formatStudentName } from '../utils/formatters';
+import { formatStudentName, formatLocalDate, getHaitiISODate } from '../utils/formatters';
 import { UserProfile, StaffRole, SchoolType } from '../types';
 import { useSchool } from '../contexts/SchoolContext';
 import { staffSchema } from '../utils/validation';
@@ -540,46 +540,46 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
   ];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-4 md:space-y-5 animate-in fade-in duration-300 pb-12">
-      
-      {/* Top Banner & Institutional Header Fluide & Moderne */}
-      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-3.5 sm:p-4 md:p-5 relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5 relative z-10">
-          
-          <div className="flex items-center gap-3 min-w-0">
-            <button 
+    <div className="max-w-5xl mx-auto space-y-3 animate-in fade-in duration-300 pb-6">
+
+      {/* En-tête compact & stepper intégré */}
+      <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 px-3.5 py-2.5 sm:px-4 sm:py-3 relative overflow-hidden">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 relative z-10">
+
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
               type="button"
               onClick={() => navigate(-1)}
               aria-label="Retour"
-              className="p-2 sm:p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl border border-slate-200/80 shadow-2xs transition-all active:scale-95 shrink-0"
+              className="p-2 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl border border-slate-200/80 transition-all active:scale-95 shrink-0 cursor-pointer"
             >
-              <ArrowLeft size={16} />
+              <ArrowLeft size={15} />
             </button>
-            
-            <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shadow-xs shrink-0 ${
+
+            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shadow-2xs shrink-0 ${
               isEdit ? 'bg-amber-600 text-white' : 'bg-blue-600 text-white'
             }`}>
-              {isEdit ? <Edit2 size={18} /> : <User size={20} />}
+              {isEdit ? <Edit2 size={16} /> : <User size={18} />}
             </div>
-            
+
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100/80 truncate max-w-[170px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-100 truncate max-w-[180px]">
                   {school?.name || 'Ressources Humaines'}
                 </span>
                 {hasMultipleCampuses && (
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80 flex items-center gap-1">
+                  <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200/80 flex items-center gap-1">
                     <Building2 size={10} /> {selectedCampusName}
                   </span>
                 )}
               </div>
-              <h1 className="text-base sm:text-lg md:text-xl font-extrabold text-slate-900 tracking-tight leading-snug truncate">
+              <h1 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-tight truncate">
                 {isEdit ? 'Édition Dossier Collaborateur' : 'Recrutement RH'}
               </h1>
-              <p className="text-slate-500 font-medium text-[11px] sm:text-xs truncate">
-                {isEdit 
-                  ? `Mise à jour des clauses administratives • ID #${id?.slice(0, 8)}` 
-                  : 'Création du profil collaborateur, contrat & modalités de paie'
+              <p className="text-slate-500 font-medium text-[11px] truncate">
+                {isEdit
+                  ? `Mise à jour administrative • ID #${id?.slice(0, 8)}`
+                  : 'Profil collaborateur, contrat & modalités de paie'
                 }
               </p>
             </div>
@@ -626,12 +626,12 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
         </div>
 
         {/* Dynamic step progress line */}
-        <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
-          <motion.div 
+        <div className="w-full bg-slate-100 h-1 rounded-full mt-2 overflow-hidden">
+          <motion.div
             className="h-full bg-blue-600"
             initial={{ width: '33%' }}
             animate={{ width: `${(step / 3) * 100}%` }}
-            transition={{ duration: 0.25 }}
+            transition={{ duration: 0.2 }}
           />
         </div>
       </div>
@@ -659,47 +659,44 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
       )}
 
       {/* Main Form Container - Compact & Ergonomique */}
-      <form onSubmit={handleSubmit} className="bg-white rounded-2xl shadow-xs border border-slate-200/90 overflow-hidden">
-        <div className="p-4 sm:p-5 md:p-6">
+      <form onSubmit={handleSubmit} className="bg-white rounded-2xl shadow-2xs border border-slate-200/90 overflow-hidden">
+        <div className="p-3.5 sm:p-4">
           <AnimatePresence mode="wait">
-            
+
             {/* STEP 1: IDENTITÉ & COORDONNÉES */}
             {step === 1 && (
-              <motion.div 
+              <motion.div
                 key="step1"
-                initial={{ opacity: 0, x: 15 }}
+                initial={{ opacity: 0, x: 12 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -15 }}
-                transition={{ duration: 0.2 }}
-                className="space-y-4 sm:space-y-5"
+                exit={{ opacity: 0, x: -12 }}
+                transition={{ duration: 0.16 }}
+                className="space-y-3"
               >
                 {/* Section Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
-                      <Contact size={18} />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
+                      <Contact size={16} />
                     </div>
                     <div>
-                      <h2 className="text-sm sm:text-base font-bold text-slate-900">1. Identité Civile & Coordonnées</h2>
-                      <p className="text-[11px] text-slate-500">Renseignez les données administratives certifiées du collaborateur</p>
+                      <h2 className="text-sm font-bold text-slate-900 leading-tight">1. Identité Civile & Coordonnées</h2>
+                      <p className="text-[11px] text-slate-500">Données administratives du collaborateur</p>
                     </div>
                   </div>
-                  
+
                   {/* Dynamic Avatar Preview Compact */}
-                  <div className="flex items-center gap-2.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200/70 self-start sm:self-auto">
-                    <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-[11px] flex items-center justify-center shadow-2xs">
+                  <div className="flex items-center gap-2 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200/70 self-start sm:self-auto">
+                    <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-[10px] flex items-center justify-center">
                       {initials}
                     </div>
-                    <div className="text-left">
-                      <p className="text-xs font-bold text-slate-800 leading-tight">
-                        {formData.firstName || formData.lastName ? `${formData.firstName} ${formData.lastName}` : 'Nouveau Collaborateur'}
-                      </p>
-                      <p className="text-[10px] text-slate-400 font-medium">Aperçu badge RH</p>
-                    </div>
+                    <p className="text-xs font-bold text-slate-800 leading-tight">
+                      {formData.firstName || formData.lastName ? `${formData.firstName} ${formData.lastName}` : 'Nouveau Collaborateur'}
+                    </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
                   
                   {/* Nom de famille */}
                   <div className="space-y-1">
@@ -776,7 +773,7 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                       isBirthDate={true}
                       minYear={1940}
                       maxYear={new Date().getFullYear()}
-                      maxDate={new Date().toISOString().split('T')[0]}
+                      maxDate={getHaitiISODate()}
                       showShortcuts={true}
                       showQuickArrows={false}
                       placeholder="Ex : 12/01/1988 ou choisir..."
@@ -820,34 +817,34 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                   </div>
 
                   {/* Email Pro */}
-                  <div className="space-y-1 md:col-span-2">
+                  <div className="space-y-1">
                     <label htmlFor="email" className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1">
                       <Mail size={12} className="text-slate-400" /> Email Professionnel
                     </label>
-                    <input 
-                      id="email" 
-                      name="email" 
-                      type="email" 
-                      placeholder="nom.prenom@edunova.pro" 
-                      className="w-full px-3 py-2 bg-slate-50/70 hover:bg-slate-50 focus:bg-white text-slate-900 border border-slate-200/90 rounded-xl text-xs sm:text-sm font-medium outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-50 transition-all shadow-2xs" 
-                      value={formData.email} 
-                      onChange={handleChange} 
+                    <input
+                      id="email"
+                      name="email"
+                      type="email"
+                      placeholder="nom.prenom@ecole.edu"
+                      className="w-full px-3 py-1.5 sm:py-2 bg-slate-50/70 hover:bg-slate-50 focus:bg-white text-slate-900 border border-slate-200/90 rounded-xl text-xs sm:text-sm font-medium outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-50 transition-all shadow-2xs"
+                      value={formData.email}
+                      onChange={handleChange}
                     />
                   </div>
 
                   {/* Adresse */}
-                  <div className="md:col-span-2 space-y-1">
+                  <div className="space-y-1">
                     <label htmlFor="address" className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1">
                       <MapPin size={12} className="text-slate-400" /> Adresse de Résidence
                     </label>
-                    <textarea 
-                      id="address" 
-                      name="address" 
-                      rows={2} 
-                      placeholder="Numéro, Rue, Commune, Département..."
-                      className="w-full px-3 py-2 bg-slate-50/70 hover:bg-slate-50 focus:bg-white text-slate-900 border border-slate-200/90 rounded-xl text-xs sm:text-sm font-medium outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-50 transition-all resize-none shadow-2xs" 
-                      value={formData.address} 
-                      onChange={handleChange} 
+                    <input
+                      id="address"
+                      name="address"
+                      type="text"
+                      placeholder="Numéro, Rue, Commune..."
+                      className="w-full px-3 py-1.5 sm:py-2 bg-slate-50/70 hover:bg-slate-50 focus:bg-white text-slate-900 border border-slate-200/90 rounded-xl text-xs sm:text-sm font-medium outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-50 transition-all shadow-2xs"
+                      value={formData.address}
+                      onChange={handleChange}
                     />
                   </div>
                 </div>
@@ -1182,7 +1179,7 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
                             {formData.lastName.toUpperCase()} {formData.firstName}
                           </h3>
                           <p className="text-[11px] text-slate-500 font-semibold">
-                            {formData.gender === 'M' ? 'Monsieur' : formData.gender === 'F' ? 'Madame' : 'Collaborateur'} • {detectedAge ? `${detectedAge} ans` : ''} {formData.dob ? `(Né(e) le ${new Date(formData.dob).toLocaleDateString('fr-FR')})` : ''}
+                            {formData.gender === 'M' ? 'Monsieur' : formData.gender === 'F' ? 'Madame' : 'Collaborateur'} • {detectedAge ? `${detectedAge} ans` : ''} {formData.dob ? `(Né(e) le ${formatLocalDate(formData.dob)})` : ''}
                           </p>
                         </div>
                       </div>
@@ -1322,7 +1319,7 @@ const StaffForm: React.FC<StaffFormProps> = ({ user }) => {
         </div>
 
         {/* Bottom Navigation & Controls Compact & Fluide */}
-        <div className="px-4 sm:px-6 py-3 bg-slate-50/80 border-t border-slate-200/80 flex flex-col sm:flex-row justify-between items-center gap-3">
+        <div className="px-4 sm:px-5 py-2.5 bg-slate-50/80 border-t border-slate-200/80 flex flex-col sm:flex-row justify-between items-center gap-2.5">
           <button 
             type="button" 
             disabled={step === 1 || isSubmitting} 

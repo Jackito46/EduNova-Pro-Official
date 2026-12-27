@@ -9,7 +9,7 @@ import {
 import { supabase } from '../supabase';
 import { StaffMember, StaffAssignment, StaffAttendance, UserProfile, SchoolType } from '../types';
 import { AuditLogger } from '../utils/auditLogger';
-import { formatStudentName } from '../utils/formatters';
+import { formatStudentName, formatLocalDate } from '../utils/formatters';
 import { useSchool } from '../contexts/SchoolContext';
 import { DatePickerPill } from './DatePickerPill';
 import { SelectPill } from './SelectPill';
@@ -1104,25 +1104,25 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
   }, [assignments, attendances]);
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="space-y-3 sm:space-y-3.5 max-w-7xl mx-auto pb-6">
       {/* Toast Notification */}
       {toast && (
-        <div className={`fixed bottom-6 right-6 px-5 py-3 rounded-2xl text-white shadow-2xl transition-all z-50 flex items-center gap-3 font-semibold text-sm ${
+        <div className={`fixed bottom-4 right-4 px-4 py-2.5 rounded-xl text-white shadow-xl transition-all z-50 flex items-center gap-2.5 font-semibold text-xs ${
           toast.type === 'success' ? 'bg-emerald-600' : 'bg-rose-600'
         }`}>
-          {toast.type === 'success' ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
+          {toast.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
           {toast.message}
         </div>
       )}
 
-      {/* Header Banner */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl shadow-xl relative z-20">
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        
+      {/* Header Banner compact */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-md relative z-20">
+        <div className="absolute -top-10 -right-10 w-56 h-56 bg-indigo-500/15 rounded-full blur-2xl pointer-events-none" />
+
         <div className="relative z-10 flex items-center justify-between gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
-              <UserCheck className="w-5 h-5 sm:w-6 sm:h-6" />
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
+              <UserCheck className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -1136,8 +1136,8 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
                   <span>{schoolCategoryBadge.label}</span>
                 </div>
 
-                {/* Multi-Campus / Annexe Badge or Switcher */}
-                {campuses && campuses.length > 0 && (
+                {/* Multi-Campus / Annexe Badge or Switcher (affiché seulement en multi-campus ou compte verrouillé) */}
+                {campuses && (campuses.length > 1 || Boolean(user.campus_id)) && (
                   <div className="min-w-0 max-w-full">
                     {!canAccessAllCampuses(user, campuses) && user.campus_id ? (
                       <div className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md px-2.5 py-1 rounded-xl border border-white/15 text-[11px] text-indigo-200">
@@ -1187,13 +1187,13 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
         </div>
       </div>
 
-      {/* KPI Cards - Compact and Balanced for 14-inch Displays */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between hover:border-slate-300 transition-colors">
+      {/* KPI Cards - Compact */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5">
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between hover:border-slate-300 transition-colors">
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider truncate">Séances du Jour</p>
             <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-xl sm:text-2xl font-black text-slate-900">{stats.totalCourses}</span>
+              <span className="text-lg sm:text-xl font-black text-slate-900">{stats.totalCourses}</span>
               <span className="text-[10px] font-bold text-slate-400">cours</span>
             </div>
           </div>
@@ -1202,55 +1202,55 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-emerald-100 shadow-xs flex items-center justify-between hover:border-emerald-200 transition-colors">
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-emerald-100 shadow-2xs flex items-center justify-between hover:border-emerald-200 transition-colors">
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-emerald-600 uppercase tracking-wider truncate">Présents</p>
             <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-xl sm:text-2xl font-black text-emerald-700">{stats.present}</span>
+              <span className="text-lg sm:text-xl font-black text-emerald-700">{stats.present}</span>
               <span className="text-[10px] font-bold text-emerald-600/70">émargés</span>
             </div>
           </div>
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
-            <CheckCircle2 size={17} />
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
+            <CheckCircle2 size={16} />
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-amber-100 shadow-xs flex items-center justify-between hover:border-amber-200 transition-colors">
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-amber-100 shadow-2xs flex items-center justify-between hover:border-amber-200 transition-colors">
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-amber-600 uppercase tracking-wider truncate">Retards</p>
             <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-xl sm:text-2xl font-black text-amber-700">{stats.late}</span>
+              <span className="text-lg sm:text-xl font-black text-amber-700">{stats.late}</span>
               <span className="text-[10px] font-bold text-amber-600/70">signalés</span>
             </div>
           </div>
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center shrink-0">
-            <Clock size={17} />
+          <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center shrink-0">
+            <Clock size={16} />
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-rose-100 shadow-xs flex items-center justify-between hover:border-rose-200 transition-colors">
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-rose-100 shadow-2xs flex items-center justify-between hover:border-rose-200 transition-colors">
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-rose-600 uppercase tracking-wider truncate">Absents</p>
             <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-xl sm:text-2xl font-black text-rose-700">{stats.absent}</span>
+              <span className="text-lg sm:text-xl font-black text-rose-700">{stats.absent}</span>
               <span className="text-[10px] font-bold text-rose-600/70">non justifiés</span>
             </div>
           </div>
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-rose-50 text-rose-600 border border-rose-100 flex items-center justify-center shrink-0">
-            <XCircle size={17} />
+          <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 border border-rose-100 flex items-center justify-center shrink-0">
+            <XCircle size={16} />
           </div>
         </div>
 
-        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-indigo-100 shadow-xs flex items-center justify-between col-span-2 sm:col-span-1 hover:border-indigo-200 transition-colors">
+        <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-indigo-100 shadow-2xs flex items-center justify-between col-span-2 sm:col-span-1 hover:border-indigo-200 transition-colors">
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider truncate">Taux Assiduité</p>
             <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-xl sm:text-2xl font-black text-indigo-700">{stats.rate}%</span>
+              <span className="text-lg sm:text-xl font-black text-indigo-700">{stats.rate}%</span>
               <span className="text-[10px] font-bold text-indigo-600/70">global</span>
             </div>
           </div>
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
-            <PieChart size={17} />
+          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
+            <PieChart size={16} />
           </div>
         </div>
       </div>
@@ -1382,9 +1382,9 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
       </div>
 
       {/* Main Content Card */}
-      <div className="bg-white rounded-3xl shadow-sm border border-slate-200 relative z-10">
+      <div className="bg-white rounded-2xl shadow-2xs border border-slate-200 relative z-10 overflow-hidden">
         {/* Search & Toolbar Header */}
-        <div className="p-4 sm:p-6 border-b border-slate-100 bg-slate-50/50 flex flex-col md:flex-row gap-3 justify-between items-stretch md:items-center">
+        <div className="p-3 sm:p-3.5 border-b border-slate-100 bg-slate-50/50 flex flex-col md:flex-row gap-2.5 justify-between items-stretch md:items-center">
           {activeTab === 'calendar' ? (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 w-full">
               {/* Month Navigation */}
@@ -1989,9 +1989,9 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
             </div>
           ) : activeTab === 'assignments' ? (
             filteredAssignments.length === 0 ? (
-              <div className="text-center py-12 sm:py-16 px-4 max-w-xl mx-auto">
-                <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-3 bg-indigo-50 text-indigo-600 border border-indigo-200/70 shadow-xs">
-                  <CalendarDays className="w-7 h-7" />
+              <div className="text-center py-7 sm:py-9 px-4 max-w-xl mx-auto">
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center mx-auto mb-2.5 bg-indigo-50 text-indigo-600 border border-indigo-200/70">
+                  <CalendarDays className="w-5 h-5" />
                 </div>
 
                 {/* Institutional Type Tag */}
@@ -2501,7 +2501,7 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
             <div className="p-6 space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
                 <div>
-                  <h3 className="font-bold text-slate-900 text-sm">Rapport de Présence du {new Date(selectedDate + 'T00:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</h3>
+                  <h3 className="font-bold text-slate-900 text-sm">Rapport de Présence du {formatLocalDate(selectedDate, { day: 'numeric', month: 'long', year: 'numeric' })}</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Synthèse globale des émargements pour l'administration.</p>
                 </div>
                 <button
@@ -2536,7 +2536,7 @@ const StaffAttendanceView: React.FC<StaffAttendanceViewProps> = ({ user }) => {
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
                 <div className="p-4 bg-slate-900 text-white font-bold text-xs flex justify-between items-center">
                   <span>REGISTRE OFFICIEL DE POINTAGE - {selectedDate}</span>
-                  <span className="text-[10px] text-slate-300 font-normal">Généré le {new Date().toLocaleDateString('fr-FR')}</span>
+                  <span className="text-[10px] text-slate-300 font-normal">Généré le {formatLocalDate(new Date())}</span>
                 </div>
                 <div className="p-4">
                   <table className="w-full text-left text-xs">

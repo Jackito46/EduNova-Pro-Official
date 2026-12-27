@@ -28,6 +28,9 @@ export interface SubjectSelectorPillProps {
   showIcon?: boolean;
   title?: string;
   portal?: boolean;
+  itemLabel?: string;
+  itemLabelPlural?: string;
+  coefLabel?: string;
 }
 
 export const SubjectSelectorPill: React.FC<SubjectSelectorPillProps> = ({
@@ -47,7 +50,10 @@ export const SubjectSelectorPill: React.FC<SubjectSelectorPillProps> = ({
   disabled = false,
   showIcon = true,
   title = 'Filtrer par matière',
-  portal = true
+  portal = true,
+  itemLabel = 'matière',
+  itemLabelPlural = 'matières',
+  coefLabel = 'Coef'
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -157,10 +163,10 @@ export const SubjectSelectorPill: React.FC<SubjectSelectorPillProps> = ({
 
   const isAllSelected = allowAll && (!selectedSubjectId || selectedSubjectId === 'ALL' || selectedSubjectId === 'all');
   const selectedSubject = (!isAllSelected && selectedSubjectId) 
-    ? subjects.find(s => s.id === selectedSubjectId) 
+    ? subjects.find(s => String(s.id) === String(selectedSubjectId)) 
     : null;
 
-  const defaultAllLabel = allLabel || `Toutes les matières (${subjects.length})`;
+  const defaultAllLabel = allLabel || `Toutes les ${itemLabelPlural} (${subjects.length})`;
 
   // Color mappings
   const colorMap = {
@@ -271,10 +277,10 @@ export const SubjectSelectorPill: React.FC<SubjectSelectorPillProps> = ({
       <div className="px-2.5 py-1.5 border-b border-slate-100 mb-2 flex items-center justify-between">
         <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
           <Layers size={12} className={scheme.iconText} />
-          {labelPrefix ? labelPrefix.replace(':', '').trim() : 'Matières'}
+          {labelPrefix ? labelPrefix.replace(':', '').trim() : itemLabelPlural}
         </span>
         <span className="text-[10px] font-bold text-slate-400">
-          {subjects.length} matière{subjects.length > 1 ? 's' : ''}
+          {subjects.length} {subjects.length > 1 ? itemLabelPlural : itemLabel}
         </span>
       </div>
 
@@ -287,7 +293,7 @@ export const SubjectSelectorPill: React.FC<SubjectSelectorPillProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Rechercher une matière..."
+            placeholder={`Rechercher (${itemLabel})...`}
             className="w-full pl-8 pr-7 py-1.5 bg-slate-50 hover:bg-slate-100/80 focus:bg-white text-xs font-semibold text-slate-800 placeholder:text-slate-400 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none transition-all"
           />
           {searchQuery && (
@@ -346,11 +352,11 @@ export const SubjectSelectorPill: React.FC<SubjectSelectorPillProps> = ({
         {/* Subject Items */}
         {filteredSubjects.length === 0 ? (
           <div className="p-3 text-center text-slate-400 text-xs font-medium">
-            Aucune matière trouvée
+            Aucun élément ({itemLabel}) trouvé
           </div>
         ) : (
           filteredSubjects.map((s) => {
-            const isSelected = selectedSubjectId === s.id;
+            const isSelected = String(selectedSubjectId) === String(s.id);
 
             return (
               <button
@@ -379,10 +385,12 @@ export const SubjectSelectorPill: React.FC<SubjectSelectorPillProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 text-[10px] font-medium text-slate-400">
-                      {s.coefficient !== undefined && <span>Coef : {s.coefficient}</span>}
-                      {s.maxScore !== undefined && <span>• Sur {s.maxScore} pts</span>}
-                    </div>
+                    {(s.coefficient !== undefined || s.maxScore !== undefined) && (
+                      <div className="flex items-center gap-2 text-[10px] font-medium text-slate-400">
+                        {s.coefficient !== undefined && <span>{coefLabel} : {s.coefficient}</span>}
+                        {s.maxScore !== undefined && <span>• Sur {s.maxScore} pts</span>}
+                      </div>
+                    )}
                   </div>
                 </div>
 

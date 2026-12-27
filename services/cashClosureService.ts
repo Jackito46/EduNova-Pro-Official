@@ -1,5 +1,39 @@
 import { supabase, isValidUuid } from '../supabase';
 import { getLocalTodayString } from '../utils/dateUtils';
+import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { parseCancellationInfo } from './cancellationWorkflowService';
+import { formatStudentName } from '../utils/formatters';
+
+export interface CashClosureComputeOptions {
+  studentLabel?: string;
+  tuitionLabel?: string;
+}
+
+const formatTxTime = (raw?: string | null): string => {
+  if (!raw) return '--:--';
+  const d = new Date(raw);
+  return isNaN(d.getTime()) ? '--:--' : d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+};
+
+const formatReceiptRef = (rawRef: string | null | undefined, id: string | undefined, fallbackPrefix: 'RCP' | 'FOU' | 'EXP' | 'PAY' = 'RCP'): string => {
+  if (rawRef && String(rawRef).trim()) {
+    const clean = String(rawRef).trim().toUpperCase();
+    if (
+      fallbackPrefix === 'RCP' &&
+      !clean.startsWith('RCP-') &&
+      !clean.startsWith('FOU-') &&
+      !clean.startsWith('POS-') &&
+      !clean.startsWith('MNC') &&
+      !clean.startsWith('TC-') &&
+      !clean.includes('-')
+    ) {
+      return `RCP-${clean}`;
+    }
+    return clean;
+  }
+  return id ? `${fallbackPrefix}-${String(id).slice(0, 8).toUpperCase()}` : '--';
+};
+
 
 export interface CashClosureBreakdown {
   scolarite_htg: number;
@@ -214,10 +248,13 @@ const getStorageKey = (schoolId: string) => `${LOCAL_STORAGE_KEY}_${schoolId}`;
  * Fetch raw daily transaction totals & breakdown for a specific date (YYYY-MM-DD)
  */
 export async function computeDailyTransactions(
-  schoolId: string, 
-  campusId: string | null | undefined, 
-  dateString: string
+  schoolId: string,
+  campusId: string | null | undefined,
+  dateString: string,
+  options?: CashClosureComputeOptions
 ) {
+  const defaultStudentLabel = options?.studentLabel || 'Élève';
+  const defaultTuitionLabel = options?.tuitionLabel || 'Scolarité';
   let collectionsHTG = 0;
   let collectionsUSD = 0;
 
@@ -244,20 +281,25 @@ export async function computeDailyTransactions(
   };
 
   // Helper student map cache
-  const studentMap: Record<string, { full_name: string; code?: string; campus_id?: string }> = {};
+  const studentMap: Record<string, { full_name: string; reference_number?: string; campus_id?: string }> = {};
 
   // 1. Fetch Students to resolve student names reliably without join failures
   try {
-    const { data: studentsData } = await supabase
+    const { data: studentsData, error: sErr } = await supabase
       .from('students')
-      .select('id, first_name, last_name, code, campus_id')
+      .select('id, first_name, last_name, reference_number, campus_id')
       .eq('school_id', schoolId);
+
+    if (sErr) {
+      console.warn("Erreur requête élèves pour clôture:", sErr.message);
+    }
 
     if (studentsData) {
       studentsData.forEach((s: any) => {
+        const formatted = formatStudentName(s.last_name, s.first_name).fullName;
         studentMap[s.id] = {
-          full_name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Élève',
-          code: s.code,
+          full_name: formatted || defaultStudentLabel,
+          reference_number: s.reference_number,
           campus_id: s.campus_id
         };
       });
@@ -278,14 +320,14 @@ export async function computeDailyTransactions(
     }
 
     if (paymentsData && paymentsData.length > 0) {
-      // Filter by date and campus
+      // Filter by status (strictly completed, non-cancelled, non-wallet-deposit), date and campus
       const datePayments = paymentsData.filter((p: any) => {
-        // Exclude cancelled / rejected
-        if (p.status === 'ANNULE' || p.status === 'REJETE' || p.moncash_status === 'REJECTED') return false;
-        if (p.payment_method?.includes('REJETÉ') || p.payment_method?.includes('ANNULÉ')) return false;
-        
+        if (!isPaymentCompleted(p)) return false;
+        if (parseCancellationInfo(p).isCancelled) return false;
+        if (isWalletDeposit(p)) return false;
+
         // Date check matching any date column
-        const isMatched = 
+        const isMatched =
           matchDateString(p.payment_date, dateString) ||
           matchDateString(p.deposit_date, dateString) ||
           matchDateString(p.created_at, dateString) ||
@@ -331,11 +373,15 @@ export async function computeDailyTransactions(
         trackMethod(method, p.currency || 'HTG', rawAmt);
 
         const studentInfo = p.student_id ? studentMap[p.student_id] : null;
-        const studentName = studentInfo ? studentInfo.full_name : (p.student_name || 'Élève');
+        const studentName = studentInfo ? studentInfo.full_name : (p.student_name || defaultStudentLabel);
 
-        let displayNature = p.nature || p.type || p.fee_type || 'Frais scolaire';
-        if (p.fee_type === 'SCOLARITE' || displayNature === 'SCOLARITE') displayNature = 'Scolarité';
-        else if (p.fee_type === 'INSCRIPTION' || displayNature === 'INSCRIPTION') displayNature = 'Inscription';
+        let displayNature = p.nature || p.type || p.fee_type || defaultTuitionLabel;
+        const upperNature = String(displayNature).toUpperCase().trim();
+        if (p.fee_type === 'SCOLARITE' || upperNature === 'SCOLARITE' || upperNature === 'TUITION') {
+          displayNature = defaultTuitionLabel;
+        } else if (p.fee_type === 'INSCRIPTION' || upperNature === 'INSCRIPTION') {
+          displayNature = 'Inscription';
+        }
 
         transactions.push({
           id: p.id,
@@ -345,8 +391,8 @@ export async function computeDailyTransactions(
           amount: rawAmt,
           currency: p.currency || 'HTG',
           payment_method: method,
-          reference: p.reference_number || p.moncash_order_id || p.id.slice(0, 8),
-          time: p.created_at ? new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--',
+          reference: formatReceiptRef(p.receipt_number || p.moncash_order_id, p.id, 'RCP'),
+          time: formatTxTime(p.created_at || p.payment_date),
           created_at: p.created_at || p.payment_date
         });
       });
@@ -364,7 +410,10 @@ export async function computeDailyTransactions(
 
     if (supplyData && supplyData.length > 0) {
       const dateSupplies = supplyData.filter((s: any) => {
-        const isMatched = 
+        if (!isPaymentCompleted(s)) return false;
+        if (parseCancellationInfo(s).isCancelled) return false;
+
+        const isMatched =
           matchDateString(s.payment_date, dateString) ||
           matchDateString(s.created_at, dateString) ||
           matchDateString(s.date, dateString);
@@ -372,7 +421,9 @@ export async function computeDailyTransactions(
         if (!isMatched) return false;
 
         if (campusId && isValidUuid(campusId)) {
+          const studentInfo = s.student_id ? studentMap[s.student_id] : null;
           if (s.campus_id && s.campus_id !== campusId) return false;
+          if (!s.campus_id && studentInfo?.campus_id && studentInfo.campus_id !== campusId) return false;
         }
 
         return true;
@@ -398,16 +449,19 @@ export async function computeDailyTransactions(
 
         trackMethod(method, s.currency || 'HTG', amt);
 
+        const studentInfo = s.student_id ? studentMap[s.student_id] : null;
+        const studentName = studentInfo ? studentInfo.full_name : (s.student_name || 'Vente Économat');
+
         transactions.push({
           id: s.id,
           type: 'FOURNITURE',
           nature: s.item_name ? `Économat: ${s.item_name}` : 'Vente Fourniture',
-          student_name: s.student_name || 'Vente Économat',
+          student_name: studentName,
           amount: amt,
           currency: s.currency || 'HTG',
           payment_method: method,
-          reference: s.id.slice(0, 8),
-          time: s.created_at ? new Date(s.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--',
+          reference: formatReceiptRef(s.receipt_number, s.id, 'FOU'),
+          time: formatTxTime(s.created_at || s.payment_date),
           created_at: s.created_at || s.payment_date
         });
       });
@@ -484,8 +538,8 @@ export async function computeDailyTransactions(
           amount: amt,
           currency: e.currency || 'HTG',
           payment_method: e.payment_method || 'Cash',
-          reference: e.voucher_number || e.id.slice(0, 8),
-          time: e.created_at ? new Date(e.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--',
+          reference: formatReceiptRef(e.voucher_number, e.id, 'EXP'),
+          time: formatTxTime(e.created_at || e.expense_date),
           created_at: e.created_at || e.expense_date
         });
       });
@@ -540,8 +594,8 @@ export async function computeDailyTransactions(
           amount: amt,
           currency: slip.currency || 'HTG',
           payment_method: method,
-          reference: slip.id.slice(0, 8),
-          time: slip.created_at ? new Date(slip.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--',
+          reference: formatReceiptRef(null, slip.id, 'PAY'),
+          time: formatTxTime(slip.created_at || slip.payment_date),
           created_at: slip.payment_date || slip.created_at
         });
       });
@@ -587,9 +641,10 @@ export async function computeDailyTransactions(
  * Get or compute closure report for a date
  */
 export async function getCashClosureReport(
-  schoolId: string, 
-  campusId: string | null | undefined, 
-  dateString: string
+  schoolId: string,
+  campusId: string | null | undefined,
+  dateString: string,
+  options?: CashClosureComputeOptions
 ): Promise<CashClosureRecord> {
   const resourceKey = `CASH_CLOSURE_${campusId || 'ALL'}_${dateString}`;
   let existingReport: CashClosureRecord | null = null;
@@ -639,7 +694,7 @@ export async function getCashClosureReport(
   }
 
   // 3. Otherwise (status OPEN, PENDING, or REOPENED), compute live real-time metrics
-  const computed = await computeDailyTransactions(schoolId, campusId, dateString);
+  const computed = await computeDailyTransactions(schoolId, campusId, dateString, options);
 
   return {
     school_id: schoolId,
