@@ -360,3 +360,128 @@ export function calculateEnrollmentPricing(
     }
   };
 }
+
+const CANCELLED_ENROLLMENT_STATUSES = new Set([
+  'ANNULE',
+  'ANNULÉ',
+  'CANCELLED',
+  'CANCELED',
+  'REJETE',
+  'REJETÉ',
+  'REJECTED',
+  'DELETED'
+]);
+
+const extractYearStartTimestamp = (yearObj: any): number | null => {
+  if (!yearObj?.start_date) return null;
+  const ts = new Date(yearObj.start_date).getTime();
+  return Number.isFinite(ts) ? ts : null;
+};
+
+const extractYearStartNumber = (yearObj: any): number | null => {
+  const label = String(yearObj?.label || yearObj?.name || '');
+  const match = label.match(/\b(19|20)\d{2}\b/);
+  if (match) return Number(match[0]);
+  if (yearObj?.start_date) {
+    const dt = new Date(yearObj.start_date);
+    if (Number.isFinite(dt.getTime())) return dt.getUTCFullYear();
+  }
+  return null;
+};
+
+const isAcademicYearStrictlyEarlier = (candidateYear: any, targetYear: any): boolean => {
+  if (!candidateYear || !targetYear) return false;
+  if (candidateYear.id && targetYear.id && candidateYear.id === targetYear.id) return false;
+
+  const candTs = extractYearStartTimestamp(candidateYear);
+  const targetTs = extractYearStartTimestamp(targetYear);
+  if (candTs !== null && targetTs !== null && candTs !== targetTs) {
+    return candTs < targetTs;
+  }
+
+  const candNum = extractYearStartNumber(candidateYear);
+  const targetNum = extractYearStartNumber(targetYear);
+  if (candNum !== null && targetNum !== null && candNum !== targetNum) {
+    return candNum < targetNum;
+  }
+
+  return false;
+};
+
+/**
+ * Détermine si un élève possède au moins une inscription valide sur une session
+ * académique strictement antérieure à celle du paiement examiné.
+ */
+export function hasEarlierEnrollmentForYear(
+  studentId: string | null | undefined,
+  paymentYearId: string | null | undefined,
+  enrollments: any[],
+  yearsMap?: Map<string, any>
+): boolean {
+  if (!paymentYearId || !Array.isArray(enrollments) || enrollments.length === 0) return false;
+
+  const relevantEnrollments = enrollments.filter((e: any) => {
+    if (!e?.academic_year_id) return false;
+    if (studentId && e.student_id && e.student_id !== studentId) return false;
+    const statusUp = String(e.status || '').toUpperCase().trim();
+    return !CANCELLED_ENROLLMENT_STATUSES.has(statusUp);
+  });
+
+  if (relevantEnrollments.length === 0) return false;
+
+  const resolveYearObj = (yearId: string, enrollment?: any) =>
+    yearsMap?.get(yearId) ||
+    enrollment?.academic_year ||
+    relevantEnrollments.find((item: any) => item.academic_year_id === yearId && item.academic_year)?.academic_year ||
+    null;
+
+  const targetYearObj = resolveYearObj(paymentYearId);
+  if (!targetYearObj) return false;
+
+  return relevantEnrollments.some((e: any) => {
+    if (e.academic_year_id === paymentYearId) return false;
+    const candidateYearObj = resolveYearObj(e.academic_year_id, e);
+    return isAcademicYearStrictlyEarlier(candidateYearObj, targetYearObj);
+  });
+}
+
+/**
+ * Détecte de manière fiable si un paiement d'admission (fee_type = 'INSCRIPTION')
+ * correspond en réalité à une réinscription (par ses libellés/références ou par
+ * l'historique d'inscription antérieur de l'élève).
+ */
+export function isReenrollmentPayment(
+  payment: any,
+  hasEarlierEnrollment: boolean = false
+): boolean {
+  if (!payment) return false;
+  if (payment.is_reenrollment === true) return true;
+
+  const textFields = [
+    payment.nature,
+    payment.type,
+    payment.label
+  ]
+    .filter(Boolean)
+    .map((v) => String(v));
+
+  if (textFields.some((txt) => /r[eé]inscrip/i.test(txt))) {
+    return true;
+  }
+
+  const refFields = [
+    payment.reference_number,
+    payment.receipt_number,
+    payment.moncash_order_id,
+    payment.ref
+  ]
+    .filter(Boolean)
+    .map((v) => String(v).toUpperCase());
+
+  if (refFields.some((ref) => ref.includes('REC-REINSC') || ref.includes('MC-REINSC'))) {
+    return true;
+  }
+
+  return Boolean(hasEarlierEnrollment);
+}
+

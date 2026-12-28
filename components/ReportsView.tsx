@@ -26,6 +26,7 @@ import { AcademicSessionPill } from './AcademicSessionPill';
 import { getAcademicYearScope, getStudentYearDiscount, emitFinanceDataUpdated, sortAcademicYearsChronologically } from '../utils/academicYearScope';
 import { canSuperviseAllCampuses, isValidCampusUuid } from '../utils/campusScope';
 import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { isReenrollmentPayment, hasEarlierEnrollmentForYear } from '../utils/enrollmentFeeCalculator';
 
 interface ReportsViewProps {
   user: UserProfile;
@@ -283,7 +284,11 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
       setLocalAcademicYears(allYears);
 
       const yearsLabelMap = new Map<string, string>();
-      allYears.forEach((y: any) => yearsLabelMap.set(y.id, y.label || y.name || 'Session'));
+      const yearsMap = new Map<string, any>();
+      allYears.forEach((y: any) => {
+        yearsLabelMap.set(y.id, y.label || y.name || 'Session');
+        yearsMap.set(y.id, y);
+      });
 
       const targetFilterYearObj = selectedYearFilter !== 'all'
         ? allYears.find((y: any) => y.id === selectedYearFilter) || null
@@ -381,7 +386,13 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
       });
 
       const enrollmentClassMap = new Map<string, string>();
+      const enrollmentsByStudent = new Map<string, any[]>();
       (enrollmentsData || []).forEach((e: any) => {
+        if (e?.student_id) {
+          const list = enrollmentsByStudent.get(e.student_id);
+          if (list) list.push(e);
+          else enrollmentsByStudent.set(e.student_id, [e]);
+        }
         if (e.student_id && e.academic_year_id && e.class_id) {
           const cName = classesMap.get(e.class_id);
           if (cName) {
@@ -437,8 +448,25 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user }) => {
                 ? String(p.nature).replace(/^campagne\s*:\s*/i, '').trim()
                 : '');
           resolvedType = campaignName ? `Campagne: ${campaignName}` : 'Frais de Campagne';
-        } else if (rawFeeType === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === 'Inscription' || p.nature === "Frais d'inscription" || rawNatureLower.includes('inscription')) {
-          resolvedType = 'Inscription';
+        } else if (
+          rawFeeType === 'INSCRIPTION' ||
+          p.nature === 'INSCRIPTION' ||
+          p.nature === 'Inscription' ||
+          p.nature === "Frais d'inscription" ||
+          rawNatureLower.includes('reinscrip') ||
+          rawNatureLower.includes('réinscrip') ||
+          rawNatureLower.includes('inscription')
+        ) {
+          const isReenrollTx = isReenrollmentPayment(
+            p,
+            hasEarlierEnrollmentForYear(
+              p.student_id,
+              p.academic_year_id,
+              enrollmentsByStudent.get(p.student_id) || [],
+              yearsMap
+            )
+          );
+          resolvedType = isReenrollTx ? 'Réinscription' : 'Inscription';
         } else if (rawFeeType === 'FOURNITURES' || rawNatureLower.includes('fourniture')) {
           resolvedType = 'Fournitures';
         } else if (rawFeeType === 'SCOLARITE' || p.nature === 'Scolarité' || p.nature === 'Scolarite' || rawNatureLower.includes('scolarit') || rawNatureLower.includes('académique')) {

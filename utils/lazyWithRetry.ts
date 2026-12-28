@@ -9,7 +9,8 @@ const isDynamicImportFetchError = (error: any): boolean => {
     errorMsg.includes('importing a module script failed') ||
     errorMsg.includes('error loading dynamically imported module') ||
     errorMsg.includes('loading chunk') ||
-    errorMsg.includes('loading css chunk')
+    errorMsg.includes('loading css chunk') ||
+    errorMsg.includes('module dynamique indisponible')
   );
 };
 
@@ -60,13 +61,21 @@ export const safePreloadModule = (factory: () => Promise<any>): Promise<void> =>
     });
 };
 
-// Robust dynamic import wrapper: fails fast when offline, retries transient drops briefly online, never reloads while offline
+// Robust dynamic import wrapper: fails fast when offline, retries transient drops briefly online,
+// validates module default export so React.lazy never receives `undefined`, and never reloads while offline.
 export const lazyWithRetry = <T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T } | any>
 ) =>
   React.lazy(async () => {
     try {
-      return await importWithRetry(factory);
+      const mod = await importWithRetry(async () => {
+        const loaded = await factory();
+        if (!loaded || typeof loaded !== 'object' || !('default' in loaded) || !loaded.default) {
+          throw new Error('Module dynamique indisponible (error loading dynamically imported module).');
+        }
+        return loaded;
+      });
+      return mod;
     } catch (finalError: any) {
       console.warn('Échec définitif du chargement dynamique:', finalError?.message || finalError);
       if (isDynamicImportFetchError(finalError) && typeof window !== 'undefined' && navigator.onLine) {

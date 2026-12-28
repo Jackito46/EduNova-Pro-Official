@@ -1019,9 +1019,14 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
            paymentCurrency = 'HTG';
         }
 
+        const admNature = isReenroll ? 'Frais de réinscription' : "Frais d'inscription";
+        const admType = isReenroll ? 'Réinscription' : 'Inscription';
+        const admRefPrefix = isReenroll ? 'REC-REINSC' : 'REC-INSC';
+        const admMonCashPrefix = isReenroll ? 'MC-REINSC' : 'MC-INSC';
+
         // --- CAS 1 : MONCASH EN LIGNE (Passerelle avec vérification de débit réel) ---
         if (inscriptionPaymentMethod === 'MonCash' && moncashMode === 'online') {
-          const orderId = `MC-REINSC-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+          const orderId = `${admMonCashPrefix}-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
           // 1. Insertion du paiement en statut EN_ATTENTE (non validé tant que l'argent n'est pas prélevé)
           const { data: pendingPayment, error: payErr } = await supabase.from('payments').insert({
@@ -1034,8 +1039,8 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             amount_htg_equivalent: equivalentHtgToSave,
             exchange_rate_applied: actualExchangeRate || 140,
             currency: 'HTG',
-            nature: "Frais d'inscription",
-            type: 'Inscription',
+            nature: admNature,
+            type: admType,
             fee_type: 'INSCRIPTION',
             method: 'MonCash',
             payment_method: 'MonCash',
@@ -1056,7 +1061,7 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             redirectUrl = await MonCashService.initiatePayment(user.school_id, {
               amount: amountToSave,
               orderId,
-              description: `Réinscription • ${formData.firstName} ${formData.lastName}`
+              description: `${admType} • ${formData.firstName} ${formData.lastName}`
             });
           } catch (initErr) {
             console.warn('Initialisation MonCash warning:', initErr);
@@ -1070,7 +1075,7 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             currency: 'HTG',
             studentName: `${formData.firstName} ${formData.lastName}`.trim(),
             studentCode: targetStudentId.substring(0, 8).toUpperCase(),
-            studentClass: selectedClass?.name || 'Réinscription',
+            studentClass: selectedClass?.name || admType,
             feeTypeLabel: isReenroll ? 'Frais de Réinscription' : "Frais d'Inscription",
             redirectUrl,
             payerPhone: moncashPayerPhone || formData.parentPhone || formData.phone,
@@ -1087,7 +1092,7 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
 
         // --- CAS 2 : MONCASH MANUEL / GUICHET OU AUTRES MODES DE RÈGLEMENT ---
-        let transactionRef = `REC-INSC-${Date.now().toString(36).toUpperCase()}`;
+        let transactionRef = `${admRefPrefix}-${Date.now().toString(36).toUpperCase()}`;
 
         if (inscriptionPaymentMethod === 'MonCash') {
           if (!moncashManualRef || moncashManualRef.trim().length < 4) {
@@ -1108,8 +1113,8 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
           amount_htg_equivalent: equivalentHtgToSave,
           exchange_rate_applied: actualExchangeRate || 140,
           currency: paymentCurrency,
-          nature: "Frais d'inscription",
-          type: 'Inscription',
+          nature: admNature,
+          type: admType,
           fee_type: 'INSCRIPTION',
           method: inscriptionPaymentMethod,
           payment_method: inscriptionPaymentMethod,
@@ -1133,8 +1138,8 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             currency: paymentCurrency,
             payment_method: inscriptionPaymentMethod,
             method: inscriptionPaymentMethod,
-            nature: "Frais d'inscription",
-            type: 'Inscription',
+            nature: admNature,
+            type: admType,
             fee_type: 'INSCRIPTION',
             status: 'VALIDE',
             reference_number: transactionRef
@@ -1376,113 +1381,116 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   return (
     <div className="max-w-5xl mx-auto space-y-3.5 sm:space-y-4 pb-12 px-2 sm:px-4 lg:px-6">
-      {/* Modern Compact Header Banner */}
-      <motion.div 
-        initial={{ opacity: 0, y: -10 }}
+      {/* Modern Compact Dark Header Banner */}
+      <motion.div
+        initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="bg-white p-3 sm:p-4 rounded-2xl shadow-2xs border border-slate-200/90 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3"
+        className="rounded-2xl overflow-hidden shadow-sm border border-slate-200/80 bg-white"
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 border transition-all ${
-            isFinanciallyLocked 
-              ? 'bg-rose-50 text-rose-600 border-rose-200' 
-              : isReenroll && dispensation.enabled
-                ? 'bg-amber-50 text-amber-700 border-amber-300'
-                : isReenroll 
-                  ? 'bg-indigo-50 text-indigo-600 border-indigo-100' 
-                  : 'bg-blue-50 text-blue-600 border-blue-100'
-          }`}>
-            {isFinanciallyLocked ? <Ban size={20} /> : isReenroll ? <ArrowUpCircle size={20} /> : <Fingerprint size={20} />}
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">
-                {isReenroll ? `Promotion & Réinscription de l'${terminology.student}` : isEdit ? `Édition Dossier ${terminology.student}` : `${terminology.enrollment} Administrative`}
-              </h2>
-              {/* Type Badge */}
-              <span className={`px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider border ${
-                isUniversity ? 'bg-purple-50 text-purple-700 border-purple-200' :
-                isProfessional ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                'bg-blue-50 text-blue-700 border-blue-200'
-              }`}>
-                {isUniversity ? 'Universitaire' : isProfessional ? 'Professionnel' : 'Scolaire'}
-              </span>
-
-              {isReenroll && (
-                <span className={`px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black uppercase tracking-wider border ${
-                  dispensation.enabled
-                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                    : isFinanciallyLocked
-                      ? 'bg-rose-100 text-rose-900 border-rose-300'
-                      : reenrollEvaluation.academicStatus === 'NOTES_EN_ATTENTE'
-                        ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
-                        : 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                }`}>
-                  {dispensation.enabled 
-                    ? 'Dérogation Active' 
-                    : isFinanciallyLocked 
-                      ? 'Arriérés Dûs' 
-                      : reenrollEvaluation.academicStatus === 'NOTES_EN_ATTENTE'
-                        ? 'Notes en attente'
-                        : 'Quitus & Notes OK'}
+        <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950 px-3.5 sm:px-5 py-3 text-white">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider">
+                <span className="inline-flex items-center gap-1 text-indigo-300">
+                  {isFinanciallyLocked ? <Ban size={11} className="text-rose-400" /> : isReenroll ? <ArrowUpCircle size={11} /> : <Fingerprint size={11} />}
+                  {isUniversity ? 'Universitaire' : isProfessional ? 'Professionnel' : 'Scolaire'}
                 </span>
-              )}
+                {school?.name && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-slate-100 border border-white/15 truncate max-w-[200px]">
+                    <Building2 size={10} className="text-indigo-300 shrink-0" />
+                    <span className="truncate">{school.name}</span>
+                  </span>
+                )}
+                {campuses && campuses.length > 1 && (
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-500/25 text-indigo-100 border border-indigo-400/30 truncate max-w-[160px]">
+                    {activeCampusObj?.name || 'Multi-Annexes'}
+                  </span>
+                )}
+                {isReenroll && (
+                  <span className={`px-2 py-0.5 rounded-full border ${
+                    dispensation.enabled
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                      : isFinanciallyLocked
+                        ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                        : reenrollEvaluation.academicStatus === 'NOTES_EN_ATTENTE'
+                          ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
+                          : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                  }`}>
+                    {dispensation.enabled
+                      ? 'Dérogation active'
+                      : isFinanciallyLocked
+                        ? 'Arriérés dûs'
+                        : reenrollEvaluation.academicStatus === 'NOTES_EN_ATTENTE'
+                          ? 'Notes en attente'
+                          : 'Éligible'}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 mt-1">
+                <h2 className="text-base sm:text-lg font-black tracking-tight text-white">
+                  {isReenroll ? `Promotion & Réinscription` : isEdit ? `Édition Dossier ${terminology.student}` : `${terminology.enrollment} Administrative`}
+                </h2>
+                {formData.lastName || formData.firstName ? (
+                  <span className="text-xs font-semibold text-slate-300 truncate">
+                    {[formData.lastName, formData.firstName].filter(Boolean).join(' ')}
+                  </span>
+                ) : null}
+              </div>
             </div>
-            
-            <div className="flex flex-wrap items-center gap-2 mt-1">
-              {/* Academic Year Selector */}
-              <AcademicSessionPill
-                academicYears={academicYears}
-                selectedYearId={targetYearId}
-                onSelectYear={(yearId) => setTargetYearId(yearId)}
-                size="sm"
-                colorScheme="indigo"
-              />
 
-              {/* Multi-Campus / Annexe Badge if exists */}
-              {campuses && campuses.length > 1 && (
-                <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-600">
-                  <Building2 size={12} className="text-slate-400" />
-                  <span>{activeCampusObj?.name || 'Multi-Annexes'}</span>
+            {/* Right: Live Arrears Pill + Compact Stepper */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {studentDebt > 0 && (
+                <div className="px-2.5 py-1 rounded-xl bg-rose-500/15 border border-rose-400/35 text-right">
+                  <div className="text-[9px] font-bold uppercase tracking-wider text-rose-200 leading-none">Arriérés</div>
+                  <div className="text-xs sm:text-sm font-black text-rose-300 tabular-nums leading-tight mt-0.5">
+                    {Math.round(studentDebt).toLocaleString('fr-FR')} <span className="text-[10px] font-bold">HTG</span>
+                  </div>
                 </div>
               )}
-
-              {studentDebt > 0 && (
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1">
-                  <Coins size={12} /> Arriérés : {studentDebt.toLocaleString()} G
-                </span>
-              )}
+              <div className="flex items-center gap-1 bg-white/10 p-1 rounded-xl border border-white/10">
+                {stepsConfig.map((s) => {
+                  const isPassed = activeStep > s.number;
+                  const isCurrent = activeStep === s.number;
+                  return (
+                    <button
+                      key={s.number}
+                      type="button"
+                      onClick={() => isPassed && setActiveStep(s.number)}
+                      disabled={!isPassed}
+                      title={`${s.number}. ${s.title}`}
+                      className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                        isCurrent
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : isPassed
+                            ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 cursor-pointer'
+                            : 'text-slate-400 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className="w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9.5px] font-black shrink-0">
+                        {isPassed ? <Check size={10} className="stroke-[3]" /> : s.number}
+                      </span>
+                      <span className="hidden md:inline">{s.title.split(' ')[0]}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Responsive Stepper Progress Indicator */}
-        <div className="flex items-center gap-1 sm:gap-1.5 self-stretch lg:self-auto justify-between border-t lg:border-t-0 pt-2.5 lg:pt-0 border-slate-100">
-          {stepsConfig.map((s) => {
-            const isPassed = activeStep > s.number;
-            const isCurrent = activeStep === s.number;
-            return (
-              <button
-                key={s.number}
-                type="button"
-                onClick={() => isPassed && setActiveStep(s.number)}
-                disabled={!isPassed}
-                title={`${s.number}. ${s.title}`}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  isCurrent 
-                    ? 'bg-indigo-600 text-white shadow-2xs' 
-                    : isPassed 
-                      ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/60 cursor-pointer' 
-                      : 'bg-slate-50 text-slate-400 border border-slate-200/60 cursor-not-allowed opacity-75'
-                }`}
-              >
-                <span className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-black shrink-0">
-                  {isPassed ? <Check size={11} className="stroke-[3]" /> : s.number}
-                </span>
-                <span className="hidden md:inline">{s.title.split(' ')[0]}</span>
-              </button>
-            );
-          })}
+        {/* Unified Compact Session Bar */}
+        <div className="px-3.5 sm:px-5 py-2 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <AcademicSessionPill
+            academicYears={academicYears}
+            selectedYearId={targetYearId}
+            onSelectYear={(yearId) => setTargetYearId(yearId)}
+            size="sm"
+            colorScheme="indigo"
+          />
+          <span className="text-[11px] font-semibold text-slate-500">
+            Étape {activeStep}/{stepsConfig.length} • {stepsConfig.find(s => s.number === activeStep)?.title}
+          </span>
         </div>
       </motion.div>
 
@@ -1951,12 +1959,12 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </div>
                     )}
 
-                    {/* Sélection Directe de Classe / Promotion en Style 'Pillule' (Harmonisé avec Feuille de Présence) */}
-                    <div className="bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white p-3 rounded-xl border border-blue-200/90 shadow-2xs space-y-1.5">
+                    {/* Sélection Directe de Classe / Promotion */}
+                    <div className="bg-gradient-to-r from-blue-50/60 via-indigo-50/30 to-white p-2.5 rounded-xl border border-blue-200/80 shadow-2xs space-y-1">
                       <div className="flex items-center justify-between">
-                        <label className="text-[11px] sm:text-xs font-black text-slate-800 flex items-center gap-1.5">
-                          <GraduationCap size={14} className="text-blue-600" />
-                          <span>{terminology.class} de Destination (Sélecteur Pillule)</span>
+                        <label className="text-[11px] font-black text-slate-800 flex items-center gap-1.5">
+                          <GraduationCap size={13} className="text-blue-600" />
+                          <span>{terminology.class} de Destination</span>
                         </label>
                         {formData.selectedClassId ? (
                           <span className="text-[9px] sm:text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
@@ -2118,49 +2126,58 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
 
                   {/* Right Column: Dynamic Pricing Card */}
                   <div className="lg:col-span-5">
-                    <div className="bg-slate-50/80 rounded-xl p-3.5 sm:p-4 border border-slate-200/80 h-full flex flex-col justify-between space-y-3">
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between pb-2 border-b border-slate-200/70">
+                    <div className="bg-slate-50/80 rounded-xl p-3 sm:p-3.5 border border-slate-200/80 flex flex-col gap-2.5">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between pb-1.5 border-b border-slate-200/70">
                           <div className="flex items-center gap-2">
                             <div className="p-1 bg-indigo-100 text-indigo-600 rounded-lg">
-                              <Wallet size={15} />
+                              <Wallet size={14} />
                             </div>
-                            <h4 className="text-xs sm:text-sm font-black text-slate-900">Bilan Financier Prévisionnel</h4>
+                            <h4 className="text-xs font-black text-slate-900">Bilan Financier Prévisionnel</h4>
                           </div>
-                          <InfoTooltip content="Tarifs officiels définis pour cette classe à l'économat." />
+                          <InfoTooltip content="Tarifs officiels définis à l'économat pour cette classe." />
                         </div>
 
                         {currentPricing.exists ? (
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-center text-xs py-1 border-b border-slate-200/60">
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between items-center text-xs py-0.5 border-b border-slate-200/50">
                               <span className="text-slate-600 font-medium">{terminology.tuition} Annuelle :</span>
-                              <span className="font-bold text-slate-900 font-mono">
-                                {currentPricing.tuition.amount.toLocaleString()} {currentPricing.tuition.currency}
+                              <span className="font-bold text-slate-900 font-mono tabular-nums">
+                                {currentPricing.tuition.amount.toLocaleString('fr-FR')} {currentPricing.tuition.currency}
                               </span>
                             </div>
 
-                            <div className="flex justify-between items-center text-xs py-1 border-b border-slate-200/60">
+                            <div className="flex justify-between items-center text-xs py-0.5 border-b border-slate-200/50">
                               <span className="text-slate-600 font-medium">{isReenroll ? 'Frais de Réinscription :' : "Frais d'Inscription :"}</span>
-                              <span className={`font-bold font-mono ${isReenroll && currentPricing.inscription.amount === 0 ? 'text-emerald-600' : 'text-slate-900'}`}>
-                                {isReenroll && currentPricing.inscription.amount === 0 ? 'OFFERT (0 HTG)' : `${currentPricing.inscription.amount.toLocaleString()} ${currentPricing.inscription.currency}`}
+                              <span className={`font-bold font-mono tabular-nums ${isReenroll && currentPricing.inscription.amount === 0 ? 'text-emerald-600' : 'text-slate-900'}`}>
+                                {isReenroll && currentPricing.inscription.amount === 0 ? 'OFFERT (0 HTG)' : `${currentPricing.inscription.amount.toLocaleString('fr-FR')} ${currentPricing.inscription.currency}`}
                               </span>
                             </div>
 
                             {currentPricing.miscFee.amount > 0 && (
-                              <div className="flex justify-between items-center text-xs py-1 border-b border-slate-200/60">
+                              <div className="flex justify-between items-center text-xs py-0.5 border-b border-slate-200/50">
                                 <div>
                                   <span className="text-slate-600 font-medium">Frais Accessoires :</span>
-                                  {currentPricing.isMiscMandatory && <span className="ml-1 text-[9px] font-bold text-indigo-600 uppercase">Obligatoire</span>}
+                                  {currentPricing.isMiscMandatory && <span className="ml-1 text-[9px] font-bold text-indigo-600 uppercase">Oblig.</span>}
                                 </div>
-                                <span className="font-bold text-slate-900 font-mono">
-                                  {currentPricing.miscFee.amount.toLocaleString()} {currentPricing.miscFee.currency}
+                                <span className="font-bold text-slate-900 font-mono tabular-nums">
+                                  {currentPricing.miscFee.amount.toLocaleString('fr-FR')} {currentPricing.miscFee.currency}
+                                </span>
+                              </div>
+                            )}
+
+                            {isReenroll && studentDebt > 0 && (
+                              <div className="flex justify-between items-center text-xs py-1 px-2 -mx-0.5 rounded-lg bg-rose-50/80 border border-rose-200/70 text-rose-800">
+                                <span className="font-bold">Arriérés antérieurs :</span>
+                                <span className="font-black font-mono tabular-nums">
+                                  +{Math.round(studentDebt).toLocaleString('fr-FR')} HTG
                                 </span>
                               </div>
                             )}
 
                             {/* Total Net Card */}
-                            <div className="p-2.5 sm:p-3 bg-white rounded-xl border border-slate-200/80 text-center space-y-0.5 mt-1.5">
-                              <span className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+                            <div className="p-2.5 bg-white rounded-xl border border-slate-200/80 text-center space-y-0.5 mt-1">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
                                 Total Annuel Prévu
                               </span>
                               {(() => {
@@ -2170,17 +2187,22 @@ const StudentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                                 const usdTotal = (currentPricing.tuition.currency === 'USD' ? currentPricing.tuition.amount : 0) +
                                                  (currentPricing.inscription.currency === 'USD' ? currentPricing.inscription.amount : 0) +
                                                  (currentPricing.isMiscMandatory && currentPricing.miscFee.currency === 'USD' ? currentPricing.miscFee.amount : 0);
-                                
+
                                 return (
                                   <div className="flex flex-col items-center gap-0.5">
                                     {htgTotal > 0 && (
-                                      <p className="text-xl sm:text-2xl font-black text-slate-900 font-mono">
-                                        {htgTotal.toLocaleString()} <span className="text-xs font-bold text-indigo-600">HTG</span>
+                                      <p className="text-xl font-black text-slate-900 font-mono tabular-nums">
+                                        {htgTotal.toLocaleString('fr-FR')} <span className="text-xs font-bold text-indigo-600">HTG</span>
                                       </p>
                                     )}
                                     {usdTotal > 0 && (
-                                      <p className="text-xl sm:text-2xl font-black text-slate-900 font-mono">
-                                        {usdTotal.toLocaleString()} <span className="text-xs font-bold text-emerald-600">USD</span>
+                                      <p className="text-xl font-black text-slate-900 font-mono tabular-nums">
+                                        {usdTotal.toLocaleString('fr-FR')} <span className="text-xs font-bold text-emerald-600">USD</span>
+                                      </p>
+                                    )}
+                                    {isReenroll && studentDebt > 0 && htgTotal > 0 && (
+                                      <p className="text-[10.5px] font-bold text-rose-700 tabular-nums">
+                                        Global avec arriérés : {Math.round(htgTotal + studentDebt).toLocaleString('fr-FR')} HTG
                                       </p>
                                     )}
                                   </div>

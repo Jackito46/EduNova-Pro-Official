@@ -33,6 +33,7 @@ import { useSchool } from '../contexts/SchoolContext';
 import StudentDocumentStatusModal from './StudentDocumentStatusModal';
 import StudentSolvencySummary, { SolvencyData } from './StudentSolvencySummary';
 import { isWalletPaymentActive, isMonCashPaymentActive } from '../lib/paymentMethods';
+import { isReenrollmentPayment, hasEarlierEnrollmentForYear } from '../utils/enrollmentFeeCalculator';
 import { 
   getDocumentDefinitionsForSchoolType, 
   normalizeStudentDocuments,
@@ -250,6 +251,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
       const normalizedPayments: any[] = [
         ...rawPayments.map((p: any) => {
           let tLabel = p.nature || p.type || p.fee_type || 'Frais Divers';
+          let isReenrollTx = false;
           if (p.campaign?.name) {
             tLabel = `Campagne: ${p.campaign.name}`;
           } else if (p.ad_hoc_campaign_id) {
@@ -258,8 +260,17 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
               : `Campagne (${p.nature || 'Ad-Hoc'})`;
           } else if (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE' || p.nature === 'Scolarité'))) {
             tLabel = terminology.tuition || 'Scolarité';
-          } else if (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription") {
-            tLabel = terminology.enrollment || 'Inscription';
+          } else if (
+            p.fee_type === 'INSCRIPTION' ||
+            p.nature === 'INSCRIPTION' ||
+            p.nature === "Frais d'inscription" ||
+            /r[eé]inscrip/i.test(String(p.nature || p.type || ''))
+          ) {
+            isReenrollTx = isReenrollmentPayment(
+              p,
+              hasEarlierEnrollmentForYear(p.student_id || studentId, p.academic_year_id, rawEnrollments)
+            );
+            tLabel = isReenrollTx ? 'Réinscription' : (terminology.enrollment || 'Inscription');
           }
           const isUSD = p.currency === 'USD';
           const rawAmt = Number(p.amount || 0);
@@ -289,6 +300,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
             payment_method: p.payment_method || p.method || 'Cash',
             nature: p.nature || tLabel,
             fee_type: p.fee_type || 'AUTRE',
+            is_reenrollment: isReenrollTx,
             academic_year_id: p.academic_year_id || null,
             campus_id: p.campus_id || null
           };
@@ -656,9 +668,11 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
       ft === 'INSCRIPTION' ||
       natUp === 'INSCRIPTION' ||
       natRaw.toLowerCase() === "frais d'inscription" ||
-      p.label === 'Inscription'
+      /r[eé]inscrip/i.test(natRaw) ||
+      p.label === 'Inscription' ||
+      p.label === 'Réinscription'
     ) {
-      return terminology.enrollment || 'Inscription';
+      return isReenrollmentPayment(p) ? 'Réinscription' : (terminology.enrollment || 'Inscription');
     }
     return p.label || p.nature || 'Frais Divers';
   }, [terminology.tuition, terminology.enrollment]);
@@ -2237,7 +2251,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                                 : p.fee_type === 'SCOLARITE'
                                   ? terminology.tuition
                                   : p.fee_type === 'INSCRIPTION'
-                                    ? terminology.enrollment
+                                    ? (isReenrollmentPayment(p) ? 'Réinscription' : terminology.enrollment)
                                     : p.fee_type}
                             </div>
                           </div>
@@ -2313,7 +2327,7 @@ const StudentDetailView: React.FC<{ user: UserProfile }> = ({ user }) => {
                                   </div>
                                   {p.fee_type && (
                                     <span className="text-[9.5px] uppercase tracking-wider text-slate-400 font-semibold">
-                                      {p.fee_type === 'SCOLARITE' ? terminology.tuition : p.fee_type === 'INSCRIPTION' ? terminology.enrollment : p.fee_type}
+                                      {p.fee_type === 'SCOLARITE' ? terminology.tuition : p.fee_type === 'INSCRIPTION' ? (isReenrollmentPayment(p) ? 'Réinscription' : terminology.enrollment) : p.fee_type}
                                     </span>
                                   )}
                                 </div>

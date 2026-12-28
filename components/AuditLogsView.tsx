@@ -882,7 +882,7 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
               <span>Période</span>
             </div>
 
-            <div className="w-[140px] sm:w-40 shrink-0">
+            <div className="flex-1 min-w-[160px] sm:flex-none sm:w-[196px]">
               <DatePickerPill
                 selectedDate={dateFrom}
                 onSelectDate={(newDate) => {
@@ -905,7 +905,7 @@ export const AuditLogsView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
             <span className="text-slate-400 text-[11px] font-medium shrink-0">—</span>
 
-            <div className="w-[140px] sm:w-40 shrink-0">
+            <div className="flex-1 min-w-[160px] sm:flex-none sm:w-[196px]">
               <DatePickerPill
                 selectedDate={dateTo}
                 onSelectDate={(newDate) => {

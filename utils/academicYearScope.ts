@@ -1,3 +1,5 @@
+import { isWalletDeposit, isWalletPaymentMethod } from '../src/utils/payment';
+
 export interface AcademicYearScope {
   allowUntaggedLegacy: boolean;
   earliestYearId: string | null;
@@ -877,6 +879,8 @@ export interface DailyCashTransactionItem {
   academicYearLabel: string;
   isOtherSession: boolean;
   isSupply: boolean;
+  isWallet?: boolean;
+  isWalletSettlement?: boolean;
   itemCount?: number;
 }
 
@@ -886,6 +890,9 @@ export interface DailyCashDrawerSummary {
   totalAmountHTGEquivalent: number;
   totalHTG: number;
   totalUSD: number;
+  walletTotalHTG?: number;
+  walletCount?: number;
+  walletSettledHTG?: number;
   otherSessionCount: number;
   sessionBreakdown: { yearId: string; label: string; count: number; isOtherSession: boolean }[];
   transactions: DailyCashTransactionItem[];
@@ -942,6 +949,9 @@ export function buildDailyCashDrawerSummary(params: {
   let totalAmountHTGEquivalent = 0;
   let totalHTG = 0;
   let totalUSD = 0;
+  let walletTotalHTG = 0;
+  let walletCount = 0;
+  let walletSettledHTG = 0;
 
   paymentsById.forEach((p: any) => {
     const pDateKey = toLocalDateKey(p.created_at) || toLocalDateKey(p.payment_date);
@@ -959,18 +969,31 @@ export function buildDailyCashDrawerSummary(params: {
       amtHtg = cur === 'USD' ? origAmt * exchangeRate : origAmt;
     }
 
-    totalAmountHTGEquivalent += amtHtg;
-    if (cur === 'USD') totalUSD += origAmt;
-    else totalHTG += origAmt;
+    const walletDeposit = isWalletDeposit(p);
+    const walletSettlement = !walletDeposit && isWalletPaymentMethod(p);
+
+    if (walletSettlement) {
+      walletSettledHTG += amtHtg;
+    } else {
+      totalAmountHTGEquivalent += amtHtg;
+      if (cur === 'USD') totalUSD += origAmt;
+      else totalHTG += origAmt;
+      if (walletDeposit) {
+        walletTotalHTG += amtHtg;
+        walletCount += 1;
+      }
+    }
 
     const st = p.student_id ? studentsById.get(p.student_id) : null;
-    const feeLabel = pCampObj?.name
-      ? `Campagne : ${pCampObj.name}`
-      : (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE')))
-        ? tuitionLabel
-        : (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription")
-          ? 'Inscription'
-          : (p.fee_type || p.nature || 'Frais Divers');
+    const feeLabel = walletDeposit
+      ? 'Recharge Portefeuille'
+      : pCampObj?.name
+        ? `Campagne : ${pCampObj.name}`
+        : (p.fee_type === 'SCOLARITE' || (!p.fee_type && (!p.nature || p.nature === 'SCOLARITE')))
+          ? tuitionLabel
+          : (p.fee_type === 'INSCRIPTION' || p.nature === 'INSCRIPTION' || p.nature === "Frais d'inscription")
+            ? 'Inscription'
+            : (p.fee_type || p.nature || 'Frais Divers');
 
     transactions.push({
       key: `pay-${p.id}`,
@@ -987,7 +1010,9 @@ export function buildDailyCashDrawerSummary(params: {
       academicYearId: yrId,
       academicYearLabel: yrLabel,
       isOtherSession,
-      isSupply: false
+      isSupply: false,
+      isWallet: walletDeposit,
+      isWalletSettlement: walletSettlement
     });
   });
 
@@ -1130,6 +1155,9 @@ export function buildDailyCashDrawerSummary(params: {
     totalAmountHTGEquivalent,
     totalHTG,
     totalUSD,
+    walletTotalHTG,
+    walletCount,
+    walletSettledHTG,
     otherSessionCount: transactions.filter(t => t.isOtherSession).length,
     sessionBreakdown,
     transactions

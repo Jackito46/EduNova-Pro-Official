@@ -176,9 +176,7 @@ export async function computeCertifiedStudentArrears({
         supabase
           .from('exchange_rates')
           .select('*')
-          .eq('school_id', effectiveSchoolId)
-          .order('effective_date', { ascending: false })
-          .limit(1),
+          .eq('school_id', effectiveSchoolId),
         supabase
           .from('schools')
           .select('global_settings')
@@ -219,7 +217,13 @@ export async function computeCertifiedStudentArrears({
     const yearsMap = new Map<string, any>();
     allYears.forEach((y: any) => yearsMap.set(y.id, y));
 
-    const rateRow = rateRes.data?.[0];
+    const sortedRates = [...(rateRes.data || [])].sort((a: any, b: any) => {
+      const dateA = new Date(a.effective_date || a.created_at || 0).getTime();
+      const dateB = new Date(b.effective_date || b.created_at || 0).getTime();
+      if (dateB !== dateA) return dateB - dateA;
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
+    const rateRow = sortedRates[0];
     const parsedRate = Number(rateRow?.rate_usd_to_htg ?? rateRow?.rate ?? safeFallbackRate);
     const currentExchangeRate = Number.isFinite(parsedRate) && parsedRate > 1 ? parsedRate : safeFallbackRate;
 

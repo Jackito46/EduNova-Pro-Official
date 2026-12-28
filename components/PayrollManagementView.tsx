@@ -12,8 +12,15 @@ import { evaluatePayrollSensitivity } from '../utils/payrollSensitivity';
 import { isAutonomousAccount, AUTONOMOUS_RESTRICTION_MESSAGE } from '../utils/autonomousAdminGuard';
 import { DoubleRegardSubmitModal } from './DoubleRegardSubmitModal';
 import { AuditLogger } from '../utils/auditLogger';
-import { getAcademicYearScope, emitFinanceDataUpdated } from '../utils/academicYearScope';
-import { canAccessAllCampuses } from '../utils/campusScope';
+import {
+  getAcademicYearScope,
+  emitFinanceDataUpdated,
+  sortAcademicYearsChronologically,
+  isPayrollPeriodInAcademicYear,
+  isPayrollSlipInAcademicYear
+} from '../utils/academicYearScope';
+import { canAccessAllCampuses, shouldIncludeUntaggedCampusRows } from '../utils/campusScope';
+import { AcademicSessionPill } from './AcademicSessionPill';
 import {
   fetchStaffYearRenewalState,
   evaluateStaffForAcademicYear,
@@ -26,7 +33,8 @@ import {
   HandCoins, Check, Ban, Info, RefreshCcw, BarChart3, Trash2,
   Download, Building2, ChevronDown, ChevronUp, Award, Sparkles, Filter, Users, CheckCircle2,
   LayoutGrid, Table, ArrowUpDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CreditCard,
-  Zap, Landmark, ShieldCheck, AlertTriangle, UserCheck, UserX, CheckSquare, History, ShieldAlert
+  Zap, Landmark, ShieldCheck, AlertTriangle, UserCheck, UserX, CheckSquare, History, ShieldAlert,
+  CalendarClock, Printer
 } from 'lucide-react';
 
 interface PayrollManagementViewProps {
@@ -37,6 +45,43 @@ const MONTHS = [
   'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 
   'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
 ];
+
+const fmtPayrollHTG = (val: number | null | undefined): string =>
+  Math.round(Number(val) || 0).toLocaleString('fr-FR');
+
+const toLocalDayStart = (val: any): Date | null => {
+  if (!val) return null;
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+};
+
+const formatShortDateFR = (val: any): string => {
+  const d = toLocalDayStart(val);
+  return d ? d.toLocaleDateString('fr-FR') : '—';
+};
+
+const getPeriodStatusMeta = (status?: string) => {
+  if (status === 'DRAFT') {
+    return { label: 'Brouillon', className: 'bg-slate-100 text-slate-700 border border-slate-200' };
+  }
+  if (status === 'VALIDATED') {
+    return { label: 'Validée', className: 'bg-blue-50 text-blue-700 border border-blue-200' };
+  }
+  if (status === 'CLOSED') {
+    return { label: 'Clôturée', className: 'bg-emerald-50 text-emerald-700 border border-emerald-200' };
+  }
+  return { label: status || '—', className: 'bg-slate-100 text-slate-700 border border-slate-200' };
+};
 
 interface StaffPayrollRowProps {
   member: StaffMember;
@@ -438,21 +483,29 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
     ? user.campus_id 
     : (!selectedCampusFilter || selectedCampusFilter === 'ALL' || selectedCampusFilter === 'all' || selectedCampusFilter === 'GLOBAL' ? null : selectedCampusFilter);
 
+  const includeUntaggedCampus = shouldIncludeUntaggedCampusRows(effectiveCampusId, campuses);
+
   const [newPeriodCampusId, setNewPeriodCampusId] = useState<string>(() => {
     if (isAnnexeAdmin && user.campus_id) return user.campus_id;
     return 'ALL';
   });
 
+  const [academicYears, setAcademicYears] = useState<any[]>([]);
+  const [selectedYearId, setSelectedYearId] = useState<string>('all');
+  const hasInitializedYearRef = React.useRef(false);
+
   const getCampusName = (campusId?: string | null, staffMember?: StaffMember | null) => {
     const cId = campusId || staffMember?.campus_id;
-    if (!cId) return 'Toutes les Annexes (Réseau)';
+    if (!cId) return 'Toutes les Annexes';
     const found = campuses?.find(c => c.id === cId);
     return found ? found.name : 'Annexe';
   };
 
   const isSlipInCampus = (s: PayrollSlip, campusId: string | null) => {
     if (!campusId) return true;
-    return s.campus_id === campusId || (!s.campus_id && s.staff?.campus_id === campusId);
+    if (s.campus_id) return s.campus_id === campusId;
+    if (s.staff?.campus_id) return s.staff.campus_id === campusId;
+    return includeUntaggedCampus;
   };
 
   const [activeTab, setActiveTab] = useState<'periods' | 'preparation' | 'arrears' | 'history' | 'advances' | 'reports' | 'audit'>('periods');
@@ -481,6 +534,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
   const [pendingReconductionCount, setPendingReconductionCount] = useState(0);
   const [academicYearsCount, setAcademicYearsCount] = useState(0);
   const [preparationStatusFilter, setPreparationStatusFilter] = useState<'ALL' | 'PREPARED' | 'MISSING' | 'DUPLICATE'>('ALL');
+  const [advanceStatusFilter, setAdvanceStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'PAID' | 'DEDUCTED' | 'REJECTED'>('ALL');
   const [periods, setPeriods] = useState<PayrollPeriod[]>([]);
   const [slips, setSlips] = useState<PayrollSlip[]>([]);
   const [advances, setAdvances] = useState<SalaryAdvance[]>([]);
@@ -742,8 +796,12 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
   useEffect(() => {
     if (isAnnexeAdmin && user.campus_id) {
       setSelectedCampusFilter(user.campus_id);
-    } else if (!isAnnexeAdmin && currentCampusId && currentCampusId !== 'GLOBAL' && selectedCampusFilter === 'ALL') {
-      setSelectedCampusFilter(currentCampusId);
+    } else if (!isAnnexeAdmin) {
+      if (currentCampusId && currentCampusId !== 'GLOBAL' && currentCampusId !== 'ALL') {
+        setSelectedCampusFilter(currentCampusId);
+      } else {
+        setSelectedCampusFilter('ALL');
+      }
     }
   }, [user.campus_id, isAnnexeAdmin, currentCampusId]);
 
@@ -754,7 +812,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
     setSearchTerm('');
     setArrearsCurrentPage(1);
     setHistoryCurrentPage(1);
-  }, [user.school_id, effectiveCampusId]);
+  }, [user.school_id, effectiveCampusId, selectedYearId]);
 
   useEffect(() => {
     if (selectedPeriodId) {
@@ -796,14 +854,31 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
 
       // Fetch academic years with chronological fields
       const { data: years } = await supabase.from('academic_years').select('*').eq('school_id', user.school_id);
-      const allYears = years || [];
-      setAcademicYearsCount(allYears.length);
+      const sortedYears = sortAcademicYearsChronologically(years || []);
+      setAcademicYears(sortedYears);
+      setAcademicYearsCount(sortedYears.length);
+
+      let effectiveSelectedYearId = selectedYearId;
+      if (!hasInitializedYearRef.current) {
+        hasInitializedYearRef.current = true;
+        const initYear =
+          (selectedAcademicYear && sortedYears.find(y => y.id === selectedAcademicYear.id)) ||
+          (activeAcademicYear && sortedYears.find(y => y.id === activeAcademicYear.id)) ||
+          sortedYears.find(y => y.is_active || y.status === 'ACTIVE') ||
+          sortedYears[0];
+        if (initYear) {
+          effectiveSelectedYearId = initYear.id;
+          setSelectedYearId(initYear.id);
+        }
+      }
+
       const activeYear =
-        (selectedAcademicYear && allYears.find(y => y.id === selectedAcademicYear.id)) ||
-        (activeAcademicYear && allYears.find(y => y.id === activeAcademicYear.id)) ||
-        allYears.find(y => y.is_active || y.status === 'ACTIVE') ||
-        allYears[0];
-      const yearScope = activeYear ? getAcademicYearScope(allYears, activeYear) : null;
+        (effectiveSelectedYearId !== 'all' ? sortedYears.find(y => y.id === effectiveSelectedYearId) : null) ||
+        (selectedAcademicYear && sortedYears.find(y => y.id === selectedAcademicYear.id)) ||
+        (activeAcademicYear && sortedYears.find(y => y.id === activeAcademicYear.id)) ||
+        sortedYears.find(y => y.is_active || y.status === 'ACTIVE') ||
+        sortedYears[0];
+      const yearScope = activeYear ? getAcademicYearScope(sortedYears, activeYear) : null;
 
       // Fetch all assignments for school to detect prior-year teaching roles & isolate target year hours
       const { data: allAssignmentsData } = await supabase
@@ -894,9 +969,13 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         .eq('school_id', user.school_id);
       
       if (isAnnexeAdmin && user.campus_id) {
-        periodsQuery = periodsQuery.or(`campus_id.eq.${user.campus_id},campus_id.is.null`);
+        periodsQuery = includeUntaggedCampus
+          ? periodsQuery.or(`campus_id.eq.${user.campus_id},campus_id.is.null`)
+          : periodsQuery.eq('campus_id', user.campus_id);
       } else if (activeCampusId) {
-        periodsQuery = periodsQuery.or(`campus_id.is.null,campus_id.eq.${activeCampusId}`);
+        periodsQuery = includeUntaggedCampus
+          ? periodsQuery.or(`campus_id.is.null,campus_id.eq.${activeCampusId}`)
+          : periodsQuery.eq('campus_id', activeCampusId);
       }
       
       const { data: periodsData, error: periodsError } = await periodsQuery
@@ -925,31 +1004,41 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         setSelectedPeriodId('');
       }
 
-      // 3. Fetch Slips
-      let slipsQuery = supabase
-        .from('payroll_slips')
-        .select(`
-          *,
-          staff:staff(*),
-          period:payroll_periods(*),
-          paid_by_user:profiles!payroll_slips_paid_by_fkey(*)
-        `)
-        .in('period_id', (periodsData || []).map(p => p.id));
-      
-      if (isAnnexeAdmin && user.campus_id) {
-        slipsQuery = slipsQuery.or(`campus_id.eq.${user.campus_id},campus_id.is.null`);
-      } else if (activeCampusId) {
-        slipsQuery = slipsQuery.or(`campus_id.is.null,campus_id.eq.${activeCampusId}`);
-      }
+      // 3. Fetch Slips (guard empty periodIds & enforce school_id multi-tenant filter)
+      const fetchedPeriodIds = (periodsData || []).map(p => p.id).filter(Boolean);
+      let slipsResult: any[] = [];
+      if (fetchedPeriodIds.length > 0) {
+        let slipsQuery = supabase
+          .from('payroll_slips')
+          .select(`
+            *,
+            staff:staff(*),
+            period:payroll_periods(*),
+            paid_by_user:profiles!payroll_slips_paid_by_fkey(*)
+          `)
+          .eq('school_id', user.school_id)
+          .in('period_id', fetchedPeriodIds);
 
-      const { data: slipsData, error: slipsError } = await slipsQuery;
-      if (slipsError) throw slipsError;
-      
-      let slipsResult = slipsData || [];
-      if (isAnnexeAdmin && user.campus_id) {
-        slipsResult = slipsResult.filter(s => s.campus_id === user.campus_id || (!s.campus_id && (!s.staff || s.staff.campus_id === user.campus_id)));
-      } else if (activeCampusId) {
-        slipsResult = slipsResult.filter(s => s.campus_id === activeCampusId || (!s.campus_id && (!s.staff || s.staff.campus_id === activeCampusId)));
+        if (isAnnexeAdmin && user.campus_id) {
+          slipsQuery = includeUntaggedCampus
+            ? slipsQuery.or(`campus_id.eq.${user.campus_id},campus_id.is.null`)
+            : slipsQuery.eq('campus_id', user.campus_id);
+        } else if (activeCampusId) {
+          slipsQuery = includeUntaggedCampus
+            ? slipsQuery.or(`campus_id.is.null,campus_id.eq.${activeCampusId}`)
+            : slipsQuery.eq('campus_id', activeCampusId);
+        }
+
+        const { data: slipsData, error: slipsError } = await slipsQuery;
+        if (slipsError) throw slipsError;
+
+        slipsResult = slipsData || [];
+        if (activeCampusId) {
+          slipsResult = slipsResult.filter(s =>
+            s.campus_id === activeCampusId ||
+            (!s.campus_id && (s.staff?.campus_id === activeCampusId || (includeUntaggedCampus && !s.staff?.campus_id)))
+          );
+        }
       }
       setSlips(slipsResult);
 
@@ -966,17 +1055,24 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         .order('created_at', { ascending: false });
       
       if (isAnnexeAdmin && user.campus_id) {
-        advancesQuery = advancesQuery.or(`campus_id.eq.${user.campus_id},campus_id.is.null`);
+        advancesQuery = includeUntaggedCampus
+          ? advancesQuery.or(`campus_id.eq.${user.campus_id},campus_id.is.null`)
+          : advancesQuery.eq('campus_id', user.campus_id);
+      } else if (activeCampusId) {
+        advancesQuery = includeUntaggedCampus
+          ? advancesQuery.or(`campus_id.is.null,campus_id.eq.${activeCampusId}`)
+          : advancesQuery.eq('campus_id', activeCampusId);
       }
 
       const { data: advancesData, error: advancesError } = await advancesQuery;
       if (advancesError && advancesError.code !== '42P01') throw advancesError;
       
       let advancesFiltered = advancesData || [];
-      if (isAnnexeAdmin && user.campus_id) {
-        advancesFiltered = advancesFiltered.filter(adv => adv.campus_id === user.campus_id || (!adv.campus_id && (!adv.staff || adv.staff.campus_id === user.campus_id)));
-      } else if (activeCampusId) {
-        advancesFiltered = advancesFiltered.filter(adv => !adv.staff || adv.staff.campus_id === activeCampusId || adv.campus_id === activeCampusId);
+      if (activeCampusId) {
+        advancesFiltered = advancesFiltered.filter(adv =>
+          adv.campus_id === activeCampusId ||
+          (!adv.campus_id && (adv.staff?.campus_id === activeCampusId || (includeUntaggedCampus && !adv.staff?.campus_id)))
+        );
       }
       setAdvances(advancesFiltered);
 
@@ -1014,6 +1110,7 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       
       setPeriods([data, ...periods]);
       setSelectedPeriodId(data.id);
+      emitFinanceDataUpdated(user.school_id);
       setModalSuccess(true);
       
       // We don't close immediately to let the user see the success
@@ -2118,61 +2215,170 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
     return `${MONTHS[period.month - 1]} ${period.year}`;
   };
 
+  const academicYearLabel = terminology?.academicYear || 'Session scolaire';
+
+  const selectedYearObj = React.useMemo(
+    () => (selectedYearId !== 'all' ? academicYears.find(y => y.id === selectedYearId) || null : null),
+    [selectedYearId, academicYears]
+  );
+
+  const yearScope = React.useMemo(
+    () => (selectedYearObj ? getAcademicYearScope(academicYears, selectedYearObj) : null),
+    [academicYears, selectedYearObj]
+  );
+
+  const hasAnyTaggedSlips = React.useMemo(
+    () => slips.some((s: any) => Boolean(s.academic_year_id || (s.period as any)?.academic_year_id)),
+    [slips]
+  );
+
+  const scopedPeriods = React.useMemo(() => {
+    if (!selectedYearObj || !yearScope) return periods;
+    return periods.filter((p: any) => {
+      if (p.academic_year_id) return p.academic_year_id === selectedYearObj.id;
+      return isPayrollPeriodInAcademicYear(p, selectedYearObj, yearScope);
+    });
+  }, [periods, selectedYearObj, yearScope]);
+
+  const scopedPeriodIds = React.useMemo(
+    () => new Set(scopedPeriods.map(p => p.id)),
+    [scopedPeriods]
+  );
+
+  const scopedSlips = React.useMemo(() => {
+    const campusFiltered = slips.filter(s => isSlipInCampus(s, effectiveCampusId));
+    if (!selectedYearObj || !yearScope) return campusFiltered;
+    return campusFiltered.filter(s =>
+      isPayrollSlipInAcademicYear(s, selectedYearObj, yearScope, user.school_id, {
+        schoolGlobalSettings: globalSettings,
+        hasAnyTaggedSlips
+      })
+    );
+  }, [slips, effectiveCampusId, selectedYearObj, yearScope, user.school_id, globalSettings, hasAnyTaggedSlips, includeUntaggedCampus]);
+
+  const scopedAdvances = React.useMemo(() => {
+    const campusFiltered = advances.filter(a => {
+      if (!effectiveCampusId) return true;
+      if (a.campus_id) return a.campus_id === effectiveCampusId;
+      if (a.staff?.campus_id) return a.staff.campus_id === effectiveCampusId;
+      return includeUntaggedCampus;
+    });
+    if (!selectedYearObj) return campusFiltered;
+    const startDay = toLocalDayStart(selectedYearObj.start_date);
+    const endDay = toLocalDayStart(selectedYearObj.end_date);
+    return campusFiltered.filter(a => {
+      if ((a as any).deduction_period_id && scopedPeriodIds.has((a as any).deduction_period_id)) return true;
+      const rawDate = a.approved_at || a.requested_at || a.created_at;
+      const d = toLocalDayStart(rawDate);
+      if (!d) return false;
+      if (startDay && d.getTime() < startDay.getTime()) return false;
+      if (endDay && d.getTime() > endDay.getTime()) return false;
+      return true;
+    });
+  }, [advances, effectiveCampusId, includeUntaggedCampus, selectedYearObj, scopedPeriodIds]);
+
+  const payrollAuditMetrics = React.useMemo(() => {
+    const paidSlips = scopedSlips.filter(s => s.status === 'PAID');
+    const unpaidSlips = scopedSlips.filter(s => s.status === 'UNPAID');
+    const totalPaid = paidSlips.reduce((sum, s) => sum + (Number(s.net_salary) || 0), 0);
+    const totalUnpaid = unpaidSlips.reduce((sum, s) => sum + (Number(s.net_salary) || 0), 0);
+    const totalAdvances = scopedAdvances
+      .filter(a => ['APPROVED', 'PAID', 'DEDUCTED'].includes(a.status))
+      .reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
+    const pendingAdvancesCount = scopedAdvances.filter(a => a.status === 'PENDING').length;
+
+    const untaggedSlipsCount = selectedYearObj
+      ? scopedSlips.filter((s: any) => !s.academic_year_id && !(s.period as any)?.academic_year_id).length
+      : 0;
+    const otherYearSlipsCount = selectedYearObj
+      ? slips.filter(s => isSlipInCampus(s, effectiveCampusId) && (s as any).academic_year_id && (s as any).academic_year_id !== selectedYearObj.id).length
+      : 0;
+    const outOfSessionPeriodsCount = selectedYearObj
+      ? periods.length - scopedPeriods.length
+      : 0;
+
+    return {
+      totalPaid,
+      totalUnpaid,
+      paidCount: paidSlips.length,
+      unpaidCount: unpaidSlips.length,
+      totalAdvances,
+      pendingAdvancesCount,
+      untaggedSlipsCount,
+      otherYearSlipsCount,
+      outOfSessionPeriodsCount
+    };
+  }, [scopedSlips, scopedAdvances, selectedYearObj, slips, effectiveCampusId, periods.length, scopedPeriods.length]);
+
+  const activeCampusBadgeLabel = hasMultipleCampuses
+    ? (isAnnexeAdmin ? getCampusName(user.campus_id) : (effectiveCampusId ? getCampusName(effectiveCampusId) : 'Toutes les Annexes'))
+    : (campuses?.[0]?.name || school?.name || 'Établissement');
+
   const renderPeriodsTab = () => (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h2 className="text-xl font-bold text-slate-800">Périodes de Paie</h2>
+    <div className="space-y-3">
+      <div className="flex flex-wrap justify-between items-center gap-2 bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-sm sm:text-base font-black text-slate-900 truncate">Périodes de Paie</h2>
+          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-black tabular-nums">
+            {scopedPeriods.length}
+          </span>
+          {selectedYearObj && (
+            <span className="hidden sm:inline text-[11px] font-semibold text-slate-500">
+              • Session {selectedYearObj.label}
+            </span>
+          )}
+        </div>
         <button
+          type="button"
           onClick={() => setShowPeriodModal(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer active:scale-95"
         >
-          <Plus className="w-4 h-4" />
-          Nouvelle Période
+          <Plus className="w-3.5 h-3.5" />
+          <span>Nouvelle Période</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {periods.map(period => {
-          const periodSlips = slips.filter(s => s.period_id === period.id && isSlipInCampus(s, effectiveCampusId));
-          const totalToPay = periodSlips.reduce((sum, s) => sum + s.net_salary, 0);
-          const totalPaid = periodSlips.filter(s => s.status === 'PAID').reduce((sum, s) => sum + s.net_salary, 0);
-          const progress = totalToPay > 0 ? (totalPaid / totalToPay) * 100 : 0;
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {scopedPeriods.map(period => {
+          const periodSlips = scopedSlips.filter(s => s.period_id === period.id);
+          const totalToPay = periodSlips.reduce((sum, s) => sum + (Number(s.net_salary) || 0), 0);
+          const totalPaid = periodSlips.filter(s => s.status === 'PAID').reduce((sum, s) => sum + (Number(s.net_salary) || 0), 0);
+          const progress = totalToPay > 0 ? Math.min(100, (totalPaid / totalToPay) * 100) : 0;
+          const statusMeta = getPeriodStatusMeta(period.status);
 
           return (
-            <div key={period.id} className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
-              <div className="flex justify-between items-start mb-4">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-800">{getPeriodName(period)}</h3>
+            <div key={period.id} className="bg-white rounded-xl shadow-2xs border border-slate-200/90 hover:border-indigo-200 transition-colors p-4 flex flex-col justify-between gap-3">
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-slate-900 leading-tight truncate">{getPeriodName(period)}</h3>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                      period.status === 'DRAFT' ? 'bg-slate-100 text-slate-800' :
-                      period.status === 'VALIDATED' ? 'bg-blue-100 text-blue-800' :
-                      'bg-emerald-100 text-emerald-800'
-                    }`}>
-                      {period.status}
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide ${statusMeta.className}`}>
+                      {statusMeta.label}
                     </span>
                     {hasMultipleCampuses && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100">
-                        <Building2 className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                        <Building2 className="w-2.5 h-2.5" />
                         {getCampusName(period.campus_id)}
                       </span>
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button 
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
                     onClick={() => {
                       setSelectedPeriodId(period.id);
                       setActiveTab('preparation');
                     }}
-                    className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors border border-transparent hover:border-blue-100"
+                    className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
                     title="Préparer la paie"
                   >
-                    <FileText className="w-5 h-5" />
+                    <FileText className="w-4 h-4" />
                   </button>
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => setPeriodToDelete(period)}
-                    className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors border border-transparent hover:border-rose-100"
+                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                     title="Supprimer la période"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -2180,71 +2386,99 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
                 </div>
               </div>
 
-              <div className="space-y-3">
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Employés préparés:</span>
-                  <span className="font-medium">
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-medium">Employés préparés</span>
+                  <span className="font-bold text-slate-800 tabular-nums">
                     {periodSlips.length} / {Math.max(periodSlips.length, staff.length)}
                   </span>
                 </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Total à payer:</span>
-                  <span className="font-bold text-slate-800">{totalToPay.toLocaleString()} HTG</span>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-medium">Total à payer</span>
+                  <span className="font-black text-slate-900 font-mono tabular-nums">{fmtPayrollHTG(totalToPay)} HTG</span>
                 </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Total payé:</span>
-                  <span className="font-bold text-emerald-600">{totalPaid.toLocaleString()} HTG</span>
-                </div>
-                
-                <div className="w-full bg-slate-100 rounded-full h-2.5 mt-2">
-                  <div className="bg-emerald-500 h-2.5 rounded-full" style={{ width: `${progress}%` }}></div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-medium">Total payé</span>
+                  <span className="font-black text-emerald-600 font-mono tabular-nums">{fmtPayrollHTG(totalPaid)} HTG</span>
                 </div>
 
-                <div className="pt-4 flex gap-2">
-                  {period.status === 'DRAFT' && periodSlips.length > 0 && canValidate && (
+                <div className="pt-1 space-y-1">
+                  <div className="flex justify-between text-[10px] font-bold text-slate-500 tabular-nums">
+                    <span>Progression</span>
+                    <span className={progress >= 100 ? 'text-emerald-600' : 'text-slate-700'}>{Math.round(progress)}%</span>
+                  </div>
+                  <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                    <div
+                      className={`h-2 rounded-full transition-all duration-300 ${progress >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'}`}
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {(period.status === 'DRAFT' || period.status === 'VALIDATED') && canValidate && (
+                <div className="pt-2 border-t border-slate-100 flex gap-2">
+                  {period.status === 'DRAFT' && periodSlips.length > 0 && (
                     <button
+                      type="button"
                       onClick={() => handleUpdatePeriodStatus(period.id, 'VALIDATED')}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-xs font-bold transition-all border border-blue-100"
+                      className="flex-1 flex items-center justify-center gap-1.5 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-[11px] font-bold transition-all border border-indigo-100 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" /> Valider la période
                     </button>
                   )}
-                  {period.status === 'VALIDATED' && progress < 100 && canValidate && (
+                  {period.status === 'VALIDATED' && progress < 100 && (
                     <button
+                      type="button"
                       onClick={() => handlePayAllSlips(period.id)}
                       disabled={loading}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg text-xs font-bold transition-all disabled:opacity-50"
+                      className="flex-1 flex items-center justify-center gap-1.5 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
                       title="Paiement groupé de toutes les fiches en attente"
                     >
                       <DollarSign className="w-3.5 h-3.5" /> {loading ? 'Paiement...' : 'Payer tout en bloc'}
                     </button>
                   )}
-                  {period.status === 'VALIDATED' && progress === 100 && canValidate && (
+                  {period.status === 'VALIDATED' && progress === 100 && (
                     <button
+                      type="button"
                       onClick={() => handleUpdatePeriodStatus(period.id, 'CLOSED')}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 rounded-lg text-xs font-bold transition-all border border-emerald-100"
+                      className="flex-1 flex items-center justify-center gap-1.5 py-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-[11px] font-bold transition-all border border-emerald-100 cursor-pointer"
                     >
                       <CheckCircle className="w-3.5 h-3.5" /> Clôturer
                     </button>
                   )}
-                  {period.status === 'VALIDATED' && canValidate && (
+                  {period.status === 'VALIDATED' && (
                     <button
+                      type="button"
                       onClick={() => handleUpdatePeriodStatus(period.id, 'DRAFT')}
-                      className="px-3 py-2 bg-slate-50 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-bold transition-all border border-slate-100"
-                      title="Déverrouiller"
+                      className="px-2.5 py-1.5 bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg text-[11px] font-bold transition-all border border-slate-200 cursor-pointer"
+                      title="Déverrouiller (repasser en brouillon)"
                     >
                       <RefreshCcw className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
-              </div>
+              )}
             </div>
           );
         })}
-        {periods.length === 0 && (
-          <div className="col-span-full text-center py-12 bg-slate-50 rounded-xl border border-dashed border-slate-300">
-            <Calendar className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-            <p className="text-slate-500">Aucune période de paie n'a été créée.</p>
+        {scopedPeriods.length === 0 && (
+          <div className="col-span-full text-center py-10 px-4 bg-white rounded-xl border border-dashed border-slate-300">
+            <Calendar className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+            <p className="text-xs font-bold text-slate-700">
+              {selectedYearObj
+                ? `Aucune période de paie pour la session ${selectedYearObj.label}.`
+                : "Aucune période de paie n'a été créée."}
+            </p>
+            {selectedYearObj && periods.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedYearId('all')}
+                className="mt-2.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold cursor-pointer"
+              >
+                Voir toutes les sessions ({periods.length})
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -2254,14 +2488,16 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
   const renderPreparationTab = () => {
     if (!selectedPeriodId) {
       return (
-        <div className="text-center py-12 bg-white rounded-xl shadow-sm border border-slate-200">
-          <p className="text-slate-500">Veuillez sélectionner ou créer une période de paie d'abord.</p>
+        <div className="text-center py-10 bg-white rounded-2xl shadow-2xs border border-slate-200/80">
+          <p className="text-xs sm:text-sm font-bold text-slate-600">Veuillez sélectionner ou créer une période de paie d'abord.</p>
         </div>
       );
     }
 
-    const currentPeriod = periods.find(p => p.id === selectedPeriodId);
-    const periodSlips = slips.filter(s => s.period_id === selectedPeriodId);
+    const currentPeriod = scopedPeriods.find(p => p.id === selectedPeriodId) || periods.find(p => p.id === selectedPeriodId);
+    const periodSlips = (scopedSlips.some(s => s.period_id === selectedPeriodId) ? scopedSlips : slips).filter(s => s.period_id === selectedPeriodId);
+    const isPeriodLocked = currentPeriod?.status === 'VALIDATED' || currentPeriod?.status === 'CLOSED';
+    const periodStatusMeta = currentPeriod ? getPeriodStatusMeta(currentPeriod.status) : null;
     const slipCountByStaff: Record<string, number> = {};
     periodSlips.forEach(s => {
       slipCountByStaff[s.staff_id] = (slipCountByStaff[s.staff_id] || 0) + 1;
@@ -2269,11 +2505,19 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
     const duplicateStaffIds = new Set(
       Object.keys(slipCountByStaff).filter(id => slipCountByStaff[id] > 1)
     );
+    const preparedCount = staff.filter(s => (slipCountByStaff[s.id] || 0) > 0).length;
+    const missingCount = staff.filter(s => (slipCountByStaff[s.id] || 0) === 0).length;
+    const totalPeriodBase = periodSlips.reduce((sum, s) => sum + Number(s.base_salary || 0), 0);
+    const totalPeriodBonuses = periodSlips.reduce((sum, s) => sum + Number(s.bonuses || 0), 0);
+    const totalPeriodDeductions = periodSlips.reduce((sum, s) => sum + Number(s.deductions || 0), 0);
+    const totalPeriodNet = periodSlips.reduce((sum, s) => sum + Number(s.net_salary || 0), 0);
 
     const filteredStaff = staff.filter(s => {
-      const matchesSearch = s.first_name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        s.last_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.role && s.role.toLowerCase().includes(searchTerm.toLowerCase()));
+      const q = searchTerm.toLowerCase();
+      const matchesSearch = !q ||
+        s.first_name.toLowerCase().includes(q) ||
+        s.last_name.toLowerCase().includes(q) ||
+        (s.role && s.role.toLowerCase().includes(q));
       if (!matchesSearch) return false;
 
       const memberSlipCount = slipCountByStaff[s.id] || 0;
@@ -2284,57 +2528,156 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
     });
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80">
-          <div>
-            <h2 className="text-xl font-black text-slate-900 tracking-tight">
-              Préparation : {currentPeriod ? getPeriodName(currentPeriod) : ''}
-            </h2>
-            <p className="text-xs sm:text-sm font-semibold text-slate-600 mt-0.5">Générez les fiches de paie pour chaque employé.</p>
+      <div className="space-y-3">
+        {/* Compact Period Summary KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Effectifs Préparés</p>
+            <p className="text-base sm:text-lg font-black text-slate-900 tabular-nums mt-0.5">
+              {preparedCount} <span className="text-xs font-bold text-slate-400">/ {staff.length}</span>
+            </p>
           </div>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
-            <div className="relative w-full sm:w-64 md:w-72 lg:w-80">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-700 pointer-events-none" />
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Base + Primes</p>
+            <p className="text-base sm:text-lg font-black text-slate-900 tabular-nums mt-0.5">
+              {fmtPayrollHTG(totalPeriodBase + totalPeriodBonuses)} <span className="text-[10px] font-bold text-slate-400">HTG</span>
+            </p>
+          </div>
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs">
+            <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">Déductions</p>
+            <p className="text-base sm:text-lg font-black text-rose-600 tabular-nums mt-0.5">
+              {totalPeriodDeductions > 0 ? `-${fmtPayrollHTG(totalPeriodDeductions)}` : '0'} <span className="text-[10px] font-bold text-rose-400">HTG</span>
+            </p>
+          </div>
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs">
+            <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider">Net Période</p>
+            <p className="text-base sm:text-lg font-black text-emerald-700 tabular-nums mt-0.5">
+              {fmtPayrollHTG(totalPeriodNet)} <span className="text-[10px] font-bold text-emerald-500">HTG</span>
+            </p>
+          </div>
+        </div>
+
+        {/* Unified Compact Control Bar */}
+        <div className="bg-white p-3 rounded-2xl shadow-2xs border border-slate-200/80 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <h2 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
+                Préparation : {currentPeriod ? getPeriodName(currentPeriod) : ''}
+              </h2>
+              {periodStatusMeta && (
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${periodStatusMeta.className}`}>
+                  {periodStatusMeta.label}
+                </span>
+              )}
+              {isPeriodLocked && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  <Info className="w-3 h-3" />
+                  Modifications verrouillées
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {academicYearsCount > 1 && (isSuperUser || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR) && (
+                <button
+                  type="button"
+                  onClick={() => setIsReconductionModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 font-bold text-xs transition-all shadow-2xs active:scale-95 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCcw className="w-3.5 h-3.5" />
+                  <span>Reconduire</span>
+                  {pendingReconductionCount > 0 && (
+                    <span className="px-1.5 py-0.5 bg-white/20 text-white rounded-full text-[10px] font-black leading-none">
+                      {pendingReconductionCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <button
+                onClick={handlePrepareAll}
+                disabled={loading || !currentPeriod || isPeriodLocked}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 font-bold text-xs transition-all shadow-2xs active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isPeriodLocked ? 'Période Verrouillée' : 'Préparer Tout'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <div className="relative flex-1 min-w-0 lg:max-w-sm">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Rechercher un employé..."
+                placeholder="Rechercher un employé, rôle..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-8 py-2.5 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-950 placeholder:text-slate-600 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none shadow-2xs transition-all"
+                className="w-full pl-8 pr-8 py-1.5 bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 placeholder:text-slate-500 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none transition-all"
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-900 rounded-md transition-colors cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-800 rounded-md transition-colors cursor-pointer"
                 >
-                  <X size={14} />
+                  <X size={13} />
                 </button>
               )}
             </div>
-            {academicYearsCount > 1 && (isSuperUser || user.role === UserRole.SCHOOL_ADMIN || user.role === UserRole.DIRECTOR) && (
-              <button
-                type="button"
-                onClick={() => setIsReconductionModalOpen(true)}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 font-bold text-xs sm:text-sm transition-all shadow-sm active:scale-95 cursor-pointer shrink-0"
-              >
-                <RefreshCcw className="w-4 h-4" />
-                <span>Reconduire Personnel & Cours</span>
-                {pendingReconductionCount > 0 && (
-                  <span className="px-1.5 py-0.5 bg-white/20 text-white rounded-full text-[10px] font-black">
-                    {pendingReconductionCount}
-                  </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1 p-0.5 bg-slate-100 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setPreparationStatusFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    preparationStatusFilter === 'ALL'
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Tous ({staff.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreparationStatusFilter('PREPARED')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    preparationStatusFilter === 'PREPARED'
+                      ? 'bg-emerald-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Avec fiche ({preparedCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreparationStatusFilter('MISSING')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    preparationStatusFilter === 'MISSING'
+                      ? 'bg-amber-500 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Sans fiche ({missingCount})
+                </button>
+                {duplicateStaffIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPreparationStatusFilter('DUPLICATE')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                      preparationStatusFilter === 'DUPLICATE'
+                        ? 'bg-rose-600 text-white shadow-2xs'
+                        : 'text-rose-700 bg-rose-50 hover:bg-rose-100'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>Doublons ({duplicateStaffIds.size})</span>
+                  </button>
                 )}
-              </button>
-            )}
-            <button
-              onClick={handlePrepareAll}
-              disabled={loading || !currentPeriod || currentPeriod.status === 'VALIDATED' || currentPeriod.status === 'CLOSED'}
-              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 font-bold text-xs sm:text-sm transition-all shadow-sm active:scale-95 disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              <Save className="w-4 h-4" />
-              <span>{currentPeriod?.status === 'VALIDATED' || currentPeriod?.status === 'CLOSED' ? 'Période Verrouillée' : 'Préparer Tout'}</span>
-            </button>
+              </div>
+              <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap tabular-nums">
+                {filteredStaff.length} / {staff.length}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -2346,8 +2689,8 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
             allSchoolStaff={allSchoolStaff.length > 0 ? allSchoolStaff : staff}
             campuses={campuses || []}
             hasMultipleCampuses={hasMultipleCampuses}
-            slips={slips}
-            advances={advances}
+            slips={periodSlips}
+            advances={scopedAdvances}
             terminology={terminology}
             loading={loading}
             restrictedCampusId={isAnnexeAdmin ? user.campus_id : null}
@@ -2359,83 +2702,19 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
           />
         )}
 
-        {currentPeriod?.status === 'VALIDATED' && (
-          <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl flex items-center gap-3 text-blue-900">
-            <Info className="w-5 h-5 shrink-0 text-blue-600" />
-            <p className="text-sm font-bold">Cette période est <strong>validée</strong>. Les fiches ne peuvent plus être modifiées.</p>
-          </div>
-        )}
-
-        {/* Barre de filtrage par état de préparation */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setPreparationStatusFilter('ALL')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                preparationStatusFilter === 'ALL'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Tous ({staff.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreparationStatusFilter('PREPARED')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                preparationStatusFilter === 'PREPARED'
-                  ? 'bg-white text-emerald-800 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Avec Fiche ({staff.filter(s => (slipCountByStaff[s.id] || 0) > 0).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreparationStatusFilter('MISSING')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                preparationStatusFilter === 'MISSING'
-                  ? 'bg-white text-amber-800 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Sans Fiche ({staff.filter(s => (slipCountByStaff[s.id] || 0) === 0).length})
-            </button>
-            {duplicateStaffIds.size > 0 && (
-              <button
-                type="button"
-                onClick={() => setPreparationStatusFilter('DUPLICATE')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                  preparationStatusFilter === 'DUPLICATE'
-                    ? 'bg-rose-600 text-white shadow-2xs'
-                    : 'text-rose-700 bg-rose-50 hover:bg-rose-100'
-                }`}
-              >
-                <AlertTriangle className="w-3 h-3" />
-                <span>Doublons ({duplicateStaffIds.size})</span>
-              </button>
-            )}
-          </div>
-
-          <div className="text-xs font-bold text-slate-500">
-            Affichage : {filteredStaff.length} / {staff.length} employé(s)
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-hidden">
           {/* Desktop Table View */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm min-w-[760px]">
-              <thead className="bg-slate-100 text-slate-900 font-extrabold border-b border-slate-200 uppercase text-xs tracking-wider">
+              <thead className="bg-slate-900 text-white font-black uppercase text-[10px] tracking-wider">
                 <tr>
-                  <th className="px-4 py-3.5 text-slate-950 font-black">Employé</th>
-                  <th className="px-4 py-3.5 text-slate-950 font-black">Rôle / Type</th>
-                  <th className="px-4 py-3.5 text-slate-950 font-black text-right">Salaire Base (HTG)</th>
-                  <th className="px-4 py-3.5 text-emerald-900 font-black text-right">Primes (HTG)</th>
-                  <th className="px-4 py-3.5 text-rose-900 font-black text-right">Déductions (HTG)</th>
-                  <th className="px-4 py-3.5 text-slate-950 font-black text-right">Net à Payer (HTG)</th>
-                  <th className="px-4 py-3.5 text-right text-slate-950 font-black">Action</th>
+                  <th className="px-3.5 py-2.5">Employé</th>
+                  <th className="px-3.5 py-2.5">Rôle / Contrat</th>
+                  <th className="px-3.5 py-2.5 text-right">Base (HTG)</th>
+                  <th className="px-3.5 py-2.5 text-right text-emerald-300">Primes (HTG)</th>
+                  <th className="px-3.5 py-2.5 text-right text-rose-300">Déductions (HTG)</th>
+                  <th className="px-3.5 py-2.5 text-right">Net à Payer (HTG)</th>
+                  <th className="px-3.5 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -2531,8 +2810,8 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
   };
 
   const renderArrearsTab = () => {
-    // Group unpaid slips by employee
-    const unpaidSlips = slips.filter(s => s.status === 'UNPAID' && isSlipInCampus(s, effectiveCampusId));
+    // Group unpaid slips by employee (isolated by session & campus)
+    const unpaidSlips = scopedSlips.filter(s => s.status === 'UNPAID');
     
     // Global metrics across all unpaid slips
     const totalArrearsGlobal = unpaidSlips.reduce((sum, s) => sum + s.net_salary, 0);
@@ -3309,8 +3588,8 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
   };
 
   const renderHistoryTab = () => {
-    // All paid slips in current campus
-    const allPaidSlips = slips.filter(s => s.status === 'PAID' && isSlipInCampus(s, effectiveCampusId));
+    // All paid slips in current session & campus
+    const allPaidSlips = scopedSlips.filter(s => s.status === 'PAID');
     
     // Global KPI metrics
     const totalPaidGlobal = allPaidSlips.reduce((sum, s) => sum + s.net_salary, 0);
@@ -3884,239 +4163,311 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
   };
 
   const renderAdvancesTab = () => {
-    const filteredAdvances = advances.filter(a => {
-      const matchSearch = a.staff?.first_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        a.staff?.last_name.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchCampus = !effectiveCampusId || a.staff?.campus_id === effectiveCampusId || a.campus_id === effectiveCampusId;
-      return matchSearch && matchCampus;
+    const q = searchTerm.toLowerCase();
+    const pendingCount = scopedAdvances.filter(a => a.status === 'PENDING').length;
+    const approvedCount = scopedAdvances.filter(a => a.status === 'APPROVED').length;
+    const paidCount = scopedAdvances.filter(a => a.status === 'PAID').length;
+    const deductedCount = scopedAdvances.filter(a => a.status === 'DEDUCTED').length;
+    const rejectedCount = scopedAdvances.filter(a => a.status === 'REJECTED').length;
+    const totalAdvancesAmount = scopedAdvances
+      .filter(a => a.status === 'APPROVED' || a.status === 'PAID' || a.status === 'DEDUCTED')
+      .reduce((sum, a) => sum + Number(a.amount || 0), 0);
+
+    const filteredAdvances = scopedAdvances.filter(a => {
+      if (advanceStatusFilter !== 'ALL' && a.status !== advanceStatusFilter) return false;
+      if (!q) return true;
+      return (
+        (a.staff?.first_name || '').toLowerCase().includes(q) ||
+        (a.staff?.last_name || '').toLowerCase().includes(q) ||
+        (a.staff?.role || '').toLowerCase().includes(q) ||
+        (a.reason || '').toLowerCase().includes(q) ||
+        (a.payment_method || '').toLowerCase().includes(q)
+      );
     });
 
-    const pendingCount = filteredAdvances.filter(a => a.status === 'PENDING').length;
-    const approvedCount = filteredAdvances.filter(a => a.status === 'APPROVED').length;
-    const totalAdvancesAmount = filteredAdvances
-      .filter(a => a.status === 'APPROVED' || a.status === 'PAID' || a.status === 'DEDUCTED')
-      .reduce((sum, a) => sum + a.amount, 0);
+    const getAdvanceStatusBadge = (status: string) => {
+      switch (status) {
+        case 'PENDING': return { label: 'En attente', className: 'bg-amber-50 text-amber-800 border-amber-200' };
+        case 'APPROVED': return { label: 'Approuvée', className: 'bg-blue-50 text-blue-800 border-blue-200' };
+        case 'PAID': return { label: 'Payée (à déduire)', className: 'bg-indigo-50 text-indigo-800 border-indigo-200' };
+        case 'DEDUCTED': return { label: 'Déduite', className: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
+        default: return { label: 'Rejetée', className: 'bg-rose-50 text-rose-800 border-rose-200' };
+      }
+    };
+
+    const advanceFilters: Array<{ key: typeof advanceStatusFilter; label: string; count: number; activeCls: string }> = [
+      { key: 'ALL', label: 'Toutes', count: scopedAdvances.length, activeCls: 'bg-slate-900 text-white' },
+      { key: 'PENDING', label: 'En attente', count: pendingCount, activeCls: 'bg-amber-500 text-white' },
+      { key: 'APPROVED', label: 'Approuvées', count: approvedCount, activeCls: 'bg-blue-600 text-white' },
+      { key: 'PAID', label: 'Payées', count: paidCount, activeCls: 'bg-indigo-600 text-white' },
+      { key: 'DEDUCTED', label: 'Déduites', count: deductedCount, activeCls: 'bg-emerald-600 text-white' },
+      ...(rejectedCount > 0 ? [{ key: 'REJECTED' as const, label: 'Rejetées', count: rejectedCount, activeCls: 'bg-rose-600 text-white' }] : []),
+    ];
 
     return (
-      <div className="space-y-6 animate-in fade-in duration-300">
-        {/* Streamlined Stats Header */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">En Attente</p>
-              <p className="text-xl font-black text-amber-600 mt-0.5">{pendingCount} demande{pendingCount > 1 ? 's' : ''}</p>
+      <div className="space-y-3 animate-in fade-in duration-200">
+        {/* Compact KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">En attente</p>
+              <p className="text-base sm:text-lg font-black text-amber-600 tabular-nums mt-0.5">
+                {pendingCount} <span className="text-[11px] font-bold text-amber-500/80">{pendingCount > 1 ? 'dem.' : 'dem.'}</span>
+              </p>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold border border-amber-100">
-              <Clock className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Approuvées & à Payer</p>
-              <p className="text-xl font-black text-blue-600 mt-0.5">{approvedCount} avance{approvedCount > 1 ? 's' : ''}</p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold border border-blue-100">
-              <HandCoins className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100 shrink-0">
+              <Clock className="w-4 h-4" />
             </div>
           </div>
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Total Accordé</p>
-              <p className="text-xl font-black text-indigo-600 mt-0.5">{totalAdvancesAmount.toLocaleString()} HTG</p>
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">À payer</p>
+              <p className="text-base sm:text-lg font-black text-blue-600 tabular-nums mt-0.5">
+                {approvedCount} <span className="text-[11px] font-bold text-blue-500/80">{approvedCount > 1 ? 'av.' : 'av.'}</span>
+              </p>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold border border-indigo-100">
-              <DollarSign className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100 shrink-0">
+              <HandCoins className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Déduites</p>
+              <p className="text-base sm:text-lg font-black text-emerald-700 tabular-nums mt-0.5">
+                {deductedCount} <span className="text-[11px] font-bold text-emerald-500/80">/ {scopedAdvances.length}</span>
+              </p>
+            </div>
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 shrink-0">
+              <CheckCircle className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Total accordé</p>
+              <p className="text-base sm:text-lg font-black text-indigo-700 tabular-nums mt-0.5 truncate">
+                {fmtPayrollHTG(totalAdvancesAmount)} <span className="text-[10px] font-bold text-indigo-400">HTG</span>
+              </p>
+            </div>
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100 shrink-0">
+              <DollarSign className="w-4 h-4" />
             </div>
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="relative flex-1 w-full sm:max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-600 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Rechercher un employé..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-8 py-2.5 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-950 placeholder:text-slate-600 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none transition-all shadow-2xs"
-            />
-            {searchTerm && (
-              <button
-                type="button"
-                onClick={() => setSearchTerm('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded-md transition-colors cursor-pointer"
-              >
-                <X size={14} />
-              </button>
-            )}
+        {/* Unified Compact Control Bar */}
+        <div className="bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs space-y-2.5">
+          <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2">
+            <div className="relative flex-1 min-w-0 sm:max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Rechercher employé, rôle, motif..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-8 pr-8 py-1.5 bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 placeholder:text-slate-500 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none transition-all"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded-md transition-colors cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <button
+              onClick={() => setShowAdvanceModal(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-all shadow-2xs active:scale-95 whitespace-nowrap text-xs cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Nouvelle Demande
+            </button>
           </div>
-          <button
-            onClick={() => setShowAdvanceModal(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-all shadow-xs active:scale-95 whitespace-nowrap w-full sm:w-auto justify-center text-sm"
-          >
-            <Plus className="w-4 h-4" />
-            Nouvelle Demande
-          </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-1 p-0.5 bg-slate-100 rounded-xl">
+              {advanceFilters.map(f => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setAdvanceStatusFilter(f.key)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    advanceStatusFilter === f.key
+                      ? `${f.activeCls} shadow-2xs`
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {f.label} ({f.count})
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] font-bold text-slate-500 tabular-nums whitespace-nowrap">
+              {filteredAdvances.length} / {scopedAdvances.length}
+            </span>
+          </div>
         </div>
 
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-hidden">
           {/* Desktop Table View */}
           <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-900 text-white font-black uppercase text-[10px] tracking-wider">
                 <tr>
-                  <th className="px-4 py-3.5">Date Demande</th>
-                  <th className="px-4 py-3.5">Employé</th>
-                  <th className="px-4 py-3.5">Montant</th>
-                  <th className="px-4 py-3.5">Raison / Motif</th>
-                  <th className="px-4 py-3.5">Statut</th>
-                  <th className="px-4 py-3.5 text-right">Actions</th>
+                  <th className="px-3.5 py-2.5">Date</th>
+                  <th className="px-3.5 py-2.5">Employé</th>
+                  <th className="px-3.5 py-2.5 text-right">Montant</th>
+                  <th className="px-3.5 py-2.5">Motif</th>
+                  <th className="px-3.5 py-2.5">Statut</th>
+                  <th className="px-3.5 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredAdvances.map(advance => (
-                  <tr key={advance.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-4 text-slate-500">
-                      {new Date(advance.requested_at).toLocaleDateString('fr-FR')}
-                    </td>
-                    <td className="px-4 py-4">
-                      <div className="font-semibold text-slate-900">{formatStudentName(advance.staff?.last_name, advance.staff?.first_name).fullName}</div>
-                      <div className="text-xs text-slate-500">{advance.staff?.role}</div>
-                    </td>
-                    <td className="px-4 py-4 font-bold text-slate-800">
-                      {advance.amount.toLocaleString()} HTG
-                    </td>
-                    <td className="px-4 py-4 text-slate-600 max-w-xs truncate">
-                      {advance.reason}
-                    </td>
-                    <td className="px-4 py-4">
-                      <div className="flex flex-col gap-1">
-                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold w-fit ${
-                          advance.status === 'PENDING' ? 'bg-amber-100 text-amber-800' :
-                          advance.status === 'APPROVED' ? 'bg-blue-100 text-blue-800' :
-                          advance.status === 'PAID' ? 'bg-indigo-100 text-indigo-800' :
-                          advance.status === 'DEDUCTED' ? 'bg-emerald-100 text-emerald-800' :
-                          'bg-red-100 text-red-800'
-                        }`}>
-                          {advance.status === 'PENDING' ? 'En attente' :
-                           advance.status === 'APPROVED' ? 'Approuvé' :
-                           advance.status === 'PAID' ? 'Payé (à déduire)' :
-                           advance.status === 'DEDUCTED' ? 'Déduit' : 'Rejeté'}
-                        </span>
-                        {advance.approved_by_user && advance.status !== 'PENDING' && (
-                          <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">
-                            par {advance.approved_by_user.full_name}
-                          </div>
-                        )}
-                        {(advance.status === 'PAID' || advance.status === 'DEDUCTED') && advance.payment_method && (
-                          <div className="text-[10px] text-slate-500 mt-0.5">
-                            <span className="font-medium">{advance.payment_method}</span>
-                            {advance.notes && <span className="block italic truncate max-w-[120px]" title={advance.notes}> - {advance.notes}</span>}
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      {advance.status === 'PENDING' && canValidate && (
-                        <div className="flex justify-end gap-2">
-                          <button
-                            onClick={() => handleApproveAdvance(advance.id)}
-                            className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors border border-emerald-100"
-                            title="Approuver"
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleRejectAdvance(advance.id)}
-                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-red-100"
-                            title="Rejeter"
-                          >
-                            <Ban className="w-4 h-4" />
-                          </button>
+                {filteredAdvances.map(advance => {
+                  const statusMeta = getAdvanceStatusBadge(advance.status);
+                  const advCampusName = hasMultipleCampuses ? getCampusName(advance.staff?.campus_id, advance.staff) : null;
+                  return (
+                    <tr key={advance.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-3.5 py-2.5 text-slate-600 font-semibold whitespace-nowrap tabular-nums">
+                        {new Date(advance.requested_at).toLocaleDateString('fr-FR')}
+                      </td>
+                      <td className="px-3.5 py-2.5">
+                        <div className="font-bold text-slate-900 leading-tight">
+                          {formatStudentName(advance.staff?.last_name, advance.staff?.first_name).fullName}
                         </div>
-                      )}
-                      {advance.status === 'APPROVED' && canValidate && (
-                        <button
-                          onClick={() => {
-                            setSelectedAdvance(advance);
-                            setShowAdvancePaymentModal(true);
-                          }}
-                          className="flex items-center gap-1 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-xs font-bold transition-colors ml-auto border border-blue-100"
-                        >
-                          <DollarSign className="w-3 h-3" />
-                          Payer l'avance
-                        </button>
-                      )}
-                      {advance.status === 'PAID' && (
-                        <span className="text-xs text-indigo-600 font-medium italic bg-indigo-50 px-2 py-1 rounded border border-indigo-100">
-                          Prêt à être déduit
-                        </span>
-                      )}
-                      {advance.status === 'DEDUCTED' && (
-                        <span className="text-xs text-emerald-600 font-medium bg-emerald-50 px-2 py-1 rounded border border-emerald-100">
-                          Déduit le {advance.deduction_period ? getPeriodName(advance.deduction_period) : ''}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                        <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-slate-500 mt-0.5">
+                          <span>{advance.staff?.role || 'Staff'}</span>
+                          {advCampusName && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[9.5px] font-bold">
+                              <Building2 className="w-2.5 h-2.5" />
+                              {advCampusName}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-black text-slate-900 whitespace-nowrap tabular-nums">
+                        {fmtPayrollHTG(advance.amount)} <span className="text-[10px] font-bold text-slate-400">HTG</span>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-slate-600 max-w-xs truncate" title={advance.reason}>
+                        {advance.reason || '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5">
+                        <div className="flex flex-col gap-0.5">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border w-fit whitespace-nowrap ${statusMeta.className}`}>
+                            {statusMeta.label}
+                          </span>
+                          {(advance.approved_by_user && advance.status !== 'PENDING') || advance.payment_method ? (
+                            <div className="text-[10px] text-slate-500 whitespace-nowrap">
+                              {advance.approved_by_user && advance.status !== 'PENDING' ? `par ${advance.approved_by_user.full_name}` : ''}
+                              {(advance.status === 'PAID' || advance.status === 'DEDUCTED') && advance.payment_method ? ` • ${advance.payment_method}` : ''}
+                            </div>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                        {advance.status === 'PENDING' && canValidate && (
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              onClick={() => handleApproveAdvance(advance.id)}
+                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors border border-emerald-200 cursor-pointer"
+                              title="Approuver"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleRejectAdvance(advance.id)}
+                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors border border-rose-200 cursor-pointer"
+                              title="Rejeter"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                        {advance.status === 'APPROVED' && canValidate && (
+                          <button
+                            onClick={() => {
+                              setSelectedAdvance(advance);
+                              setShowAdvancePaymentModal(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold transition-colors ml-auto cursor-pointer shadow-2xs"
+                          >
+                            <DollarSign className="w-3 h-3" />
+                            Payer l'avance
+                          </button>
+                        )}
+                        {advance.status === 'PAID' && (
+                          <span className="text-[10.5px] text-indigo-700 font-bold bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                            Prêt à déduire
+                          </span>
+                        )}
+                        {advance.status === 'DEDUCTED' && (
+                          <span className="text-[10.5px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                            Déduit • {advance.deduction_period ? getPeriodName(advance.deduction_period) : '—'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-slate-100">
-            {filteredAdvances.map(advance => (
-              <div key={advance.id} className="p-4 space-y-3">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <div className="font-bold text-slate-900">{formatStudentName(advance.staff?.last_name, advance.staff?.first_name).fullName}</div>
-                    <div className="text-xs text-slate-500">{advance.staff?.role} • {new Date(advance.requested_at).toLocaleDateString('fr-FR')}</div>
-                  </div>
-                  <div className="flex flex-col items-end gap-1">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      advance.status === 'PENDING' ? 'bg-amber-100 text-amber-800' :
-                      advance.status === 'APPROVED' ? 'bg-blue-100 text-blue-800' :
-                      advance.status === 'PAID' ? 'bg-indigo-100 text-indigo-800' :
-                      advance.status === 'DEDUCTED' ? 'bg-emerald-100 text-emerald-800' :
-                      'bg-red-100 text-red-800'
-                    }`}>
-                      {advance.status === 'PENDING' ? 'En attente' :
-                       advance.status === 'APPROVED' ? 'Approuvé' :
-                       advance.status === 'PAID' ? 'Payé' :
-                       advance.status === 'DEDUCTED' ? 'Déduit' : 'Rejeté'}
-                    </span>
-                    {advance.approved_by_user && advance.status !== 'PENDING' && (
-                      <div className="text-[10px] text-slate-500 font-medium text-right">
-                        par {advance.approved_by_user.full_name}
+            {filteredAdvances.map(advance => {
+              const statusMeta = getAdvanceStatusBadge(advance.status);
+              const advCampusName = hasMultipleCampuses ? getCampusName(advance.staff?.campus_id, advance.staff) : null;
+              return (
+                <div key={advance.id} className="p-3 space-y-2">
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 text-xs truncate">
+                        {formatStudentName(advance.staff?.last_name, advance.staff?.first_name).fullName}
                       </div>
-                    )}
+                      <div className="text-[10.5px] text-slate-500 flex items-center gap-1 flex-wrap mt-0.5">
+                        <span>{advance.staff?.role || 'Staff'}</span>
+                        <span>•</span>
+                        <span className="tabular-nums">{new Date(advance.requested_at).toLocaleDateString('fr-FR')}</span>
+                        {advCampusName && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9.5px] font-bold">
+                            {advCampusName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${statusMeta.className}`}>
+                      {statusMeta.label}
+                    </span>
                   </div>
-                </div>
-                
-                <div className="flex justify-between items-center bg-slate-50 p-2 rounded-lg">
-                  <span className="text-xs text-slate-500">Montant :</span>
-                  <span className="font-bold text-slate-800">{advance.amount.toLocaleString()} HTG</span>
-                </div>
 
-                <div className="text-xs text-slate-600 italic">
-                  <span className="font-medium text-slate-500 not-italic">Motif :</span> {advance.reason}
-                </div>
+                  <div className="flex justify-between items-center bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                    <span className="text-[11px] text-slate-500 truncate mr-2">{advance.reason || '—'}</span>
+                    <span className="font-black text-slate-900 text-xs whitespace-nowrap tabular-nums">
+                      {fmtPayrollHTG(advance.amount)} HTG
+                    </span>
+                  </div>
 
-                <div className="pt-2">
+                  {(advance.approved_by_user && advance.status !== 'PENDING') && (
+                    <div className="text-[10px] text-slate-500">
+                      Validé par {advance.approved_by_user.full_name}
+                      {advance.payment_method ? ` • ${advance.payment_method}` : ''}
+                    </div>
+                  )}
+
                   {advance.status === 'PENDING' && canValidate && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                       <button
                         onClick={() => handleApproveAdvance(advance.id)}
-                        className="flex items-center justify-center gap-2 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold transition-colors"
+                        className="flex items-center justify-center gap-1.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
                       >
-                        <Check className="w-3 h-3" /> Approuver
+                        <Check className="w-3.5 h-3.5" /> Approuver
                       </button>
                       <button
                         onClick={() => handleRejectAdvance(advance.id)}
-                        className="flex items-center justify-center gap-2 py-2 bg-red-600 text-white rounded-lg text-xs font-bold transition-colors"
+                        className="flex items-center justify-center gap-1.5 py-1.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
                       >
-                        <Ban className="w-3 h-3" /> Rejeter
+                        <Ban className="w-3.5 h-3.5" /> Rejeter
                       </button>
                     </div>
                   )}
@@ -4126,31 +4477,43 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
                         setSelectedAdvance(advance);
                         setShowAdvancePaymentModal(true);
                       }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-blue-600 text-white rounded-lg text-xs font-bold transition-colors"
+                      className="w-full flex items-center justify-center gap-1.5 py-1.5 bg-blue-600 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
                     >
-                      <DollarSign className="w-3 h-3" /> Payer l'avance
+                      <DollarSign className="w-3.5 h-3.5" /> Payer l'avance
                     </button>
                   )}
                   {advance.status === 'PAID' && (
-                    <div className="text-center py-1 bg-indigo-50 text-indigo-700 rounded text-[10px] font-bold border border-indigo-100">
-                      PRÊT POUR DÉDUCTION SALAIRE
+                    <div className="text-center py-1 bg-indigo-50 text-indigo-700 rounded-lg text-[10px] font-bold border border-indigo-100">
+                      Prêt pour déduction salaire
                     </div>
                   )}
                   {advance.status === 'DEDUCTED' && (
-                    <div className="text-center py-1 bg-emerald-50 text-emerald-700 rounded text-[10px] font-bold border border-emerald-100">
-                      DÉDUIT : {advance.deduction_period ? getPeriodName(advance.deduction_period) : ''}
+                    <div className="text-center py-1 bg-emerald-50 text-emerald-700 rounded-lg text-[10px] font-bold border border-emerald-100">
+                      Déduit • {advance.deduction_period ? getPeriodName(advance.deduction_period) : '—'}
                     </div>
                   )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {filteredAdvances.length === 0 && (
-            <div className="px-4 py-12 text-center text-slate-500">
+            <div className="px-4 py-10 text-center text-slate-500">
               <div className="flex flex-col items-center gap-2">
-                <HandCoins className="w-8 h-8 text-slate-300" />
-                <p>Aucune demande d'avance trouvée.</p>
+                <HandCoins className="w-7 h-7 text-slate-300" />
+                <p className="text-xs font-bold">Aucune demande d'avance trouvée.</p>
+                {(advanceStatusFilter !== 'ALL' || searchTerm) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdvanceStatusFilter('ALL');
+                      setSearchTerm('');
+                    }}
+                    className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Réinitialiser les filtres
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -4160,10 +4523,12 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
   };
 
   const renderReportsTab = () => {
-    // Group slips by period
-    const periodSummary = periods.map(p => {
-      const periodSlips = slips.filter(s => s.period_id === p.id && isSlipInCampus(s, effectiveCampusId));
+    // Group slips by period (isolated by session & campus)
+    const periodSummary = scopedPeriods.map(p => {
+      const periodSlips = scopedSlips.filter(s => s.period_id === p.id);
+      const paidSlips = periodSlips.filter(s => s.status === 'PAID');
       const totalNet = periodSlips.reduce((sum, s) => sum + (s.net_salary || 0), 0);
+      const totalPaidNet = paidSlips.reduce((sum, s) => sum + (s.net_salary || 0), 0);
       const totalBase = periodSlips.reduce((sum, s) => sum + (s.base_salary || 0), 0);
       const totalBonuses = periodSlips.reduce((sum, s) => sum + (s.bonuses || 0), 0);
       const totalDeductions = periodSlips.reduce((sum, s) => sum + (s.deductions || 0), 0);
@@ -4172,14 +4537,19 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       return {
         ...p,
         totalNet,
+        totalPaidNet,
         totalBase,
         totalBonuses,
         totalDeductions,
         count: periodSlips.length,
+        paidCount: paidSlips.length,
         periodSlips,
         bonusSlips
       };
     });
+    const cumulativePaid = periodSummary.reduce((acc, p) => acc + p.totalPaidNet, 0);
+    const cumulativePrepared = periodSummary.reduce((acc, p) => acc + p.totalNet, 0);
+    const periodsWithPaid = periodSummary.filter(p => p.paidCount > 0).length;
 
     const activeCampus = effectiveCampusId ? campuses?.find(c => c.id === effectiveCampusId) : null;
 
@@ -4190,12 +4560,12 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       return found ? found.name : 'Annexe';
     };
 
-    // All bonus recipients across all periods for quick auditing
-    const allBonusRecipients = slips
-      .filter(s => (s.bonuses || 0) > 0 && isSlipInCampus(s, effectiveCampusId))
+    // All bonus recipients across selected session periods for quick auditing
+    const allBonusRecipients = scopedSlips
+      .filter(s => (s.bonuses || 0) > 0)
       .map(s => {
         const member = s.staff || staff.find(m => m.id === s.staff_id);
-        const period = periods.find(p => p.id === s.period_id);
+        const period = scopedPeriods.find(p => p.id === s.period_id);
         return {
           slip: s,
           member,
@@ -4208,9 +4578,9 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
       const headers = ["Période", "Nom Employé", "Fonction", "Campus/Annexe", "Statut Période", "Salaire Base (HTG)", "Prime (HTG)", "Déductions (HTG)", "Total Net Versé (HTG)", "Mode Paiement"];
       const rows: string[][] = [];
 
-      slips.filter(s => isSlipInCampus(s, effectiveCampusId)).forEach(s => {
+      scopedSlips.forEach(s => {
         const member = s.staff || staff.find(m => m.id === s.staff_id);
-        const period = periods.find(p => p.id === s.period_id);
+        const period = scopedPeriods.find(p => p.id === s.period_id);
         const fullName = member ? formatStudentName(member.last_name, member.first_name).fullName : 'Inconnu';
         const campusName = getStaffCampusName(member, s.campus_id);
         const periodName = period ? `${MONTHS[period.month - 1]} ${period.year}` : 'Inconnue';
@@ -4272,32 +4642,37 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         </div>
 
         {/* Global Summary Metric Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200/80">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Total Payé (Cumul)</p>
-            <p className="text-2xl font-black text-slate-900">{periodSummary.reduce((acc, p) => acc + p.totalNet, 0).toLocaleString()} HTG</p>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+          <div className="bg-white p-3.5 rounded-xl shadow-2xs border border-slate-200/80">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Total Payé (Cumul)</p>
+            <p className="text-lg sm:text-xl font-black text-emerald-700 tabular-nums">{fmtPayrollHTG(cumulativePaid)} HTG</p>
+            {cumulativePrepared > cumulativePaid && (
+              <p className="text-[10px] text-amber-700 font-semibold mt-0.5 tabular-nums">
+                Sur {fmtPayrollHTG(cumulativePrepared)} HTG préparés
+              </p>
+            )}
           </div>
-          <div className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200/80">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Moyenne Mensuelle</p>
-            <p className="text-2xl font-black text-slate-900">
-              {periodSummary.length > 0 ? Math.round(periodSummary.reduce((acc, p) => acc + p.totalNet, 0) / periodSummary.length).toLocaleString() : 0} HTG
+          <div className="bg-white p-3.5 rounded-xl shadow-2xs border border-slate-200/80">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Moyenne Mensuelle</p>
+            <p className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
+              {periodsWithPaid > 0 ? fmtPayrollHTG(Math.round(cumulativePaid / periodsWithPaid)) : 0} HTG
             </p>
           </div>
-          <div className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200/80 relative overflow-hidden">
+          <div className="bg-white p-3.5 rounded-xl shadow-2xs border border-slate-200/80 relative overflow-hidden">
             <div className="flex items-center justify-between">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Total Primes Versées</p>
-              <Award className="w-4 h-4 text-emerald-500" />
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Total Primes Versées</p>
+              <Award className="w-3.5 h-3.5 text-emerald-500" />
             </div>
-            <p className="text-2xl font-black text-emerald-600">
-              +{periodSummary.reduce((acc, p) => acc + p.totalBonuses, 0).toLocaleString()} HTG
+            <p className="text-lg sm:text-xl font-black text-emerald-600 tabular-nums">
+              +{fmtPayrollHTG(periodSummary.reduce((acc, p) => acc + p.totalBonuses, 0))} HTG
             </p>
             <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">
               {allBonusRecipients.length} attribution{allBonusRecipients.length > 1 ? 's' : ''} au total
             </p>
           </div>
-          <div className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200/80">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Périodes Traitées</p>
-            <p className="text-2xl font-black text-indigo-600">{periods.length}</p>
+          <div className="bg-white p-3.5 rounded-xl shadow-2xs border border-slate-200/80">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Périodes Traitées</p>
+            <p className="text-lg sm:text-xl font-black text-indigo-600 tabular-nums">{periodSummary.length}</p>
           </div>
         </div>
 
@@ -4354,28 +4729,29 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100">
-                  <th className="px-6 py-4">Période</th>
-                  <th className="px-6 py-4">Employés Payés</th>
-                  <th className="px-6 py-4 text-right">Salaires de Base</th>
-                  <th className="px-6 py-4 text-right">Primes (Bonus)</th>
-                  <th className="px-6 py-4 text-right">Déductions</th>
-                  <th className="px-6 py-4 text-right">Total Net Versé</th>
-                  <th className="px-6 py-4 text-center">Détail Nominatif</th>
+              <thead className="bg-slate-900 text-white text-[10px] font-black uppercase tracking-wider">
+                <tr>
+                  <th className="px-4 py-2.5">Période</th>
+                  <th className="px-4 py-2.5">Employés</th>
+                  <th className="px-4 py-2.5 text-right">Salaires de Base</th>
+                  <th className="px-4 py-2.5 text-right text-emerald-300">Primes</th>
+                  <th className="px-4 py-2.5 text-right text-rose-300">Déductions</th>
+                  <th className="px-4 py-2.5 text-right">Net Versé</th>
+                  <th className="px-4 py-2.5 text-center">Détail</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {periodSummary.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-400 text-xs font-bold">
-                      Aucune donnée de paie disponible pour le moment.
+                    <td colSpan={7} className="px-4 py-10 text-center text-slate-400 text-xs font-bold">
+                      Aucune donnée de paie disponible pour cette session.
                     </td>
                   </tr>
                 ) : (
                   periodSummary.map((p) => {
                     const isExpanded = expandedPeriodId === p.id;
                     const bonusSlips = p.bonusSlips || [];
+                    const stMeta = getPeriodStatusMeta(p.status);
 
                     return (
                       <React.Fragment key={p.id}>
@@ -4383,25 +4759,27 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
                           onClick={() => setExpandedPeriodId(isExpanded ? null : p.id)}
                           className={`cursor-pointer transition-colors ${isExpanded ? 'bg-indigo-50/40' : 'hover:bg-slate-50/80'}`}
                         >
-                          <td className="px-6 py-4">
-                            <div className="font-bold text-slate-900 text-sm">{MONTHS[p.month - 1]} {p.year}</div>
-                            <div className="text-[10px] font-bold text-slate-400 uppercase">{p.status}</div>
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 rounded-full text-[11px] font-black border border-blue-100 shadow-2xs">
-                              <Users className="w-3 h-3" />
-                              {p.count} Staff
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900 text-xs">{MONTHS[p.month - 1]} {p.year}</div>
+                            <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-black border ${stMeta.className}`}>
+                              {stMeta.label}
                             </span>
                           </td>
-                          <td className="px-6 py-4 text-right font-mono text-xs font-bold text-slate-700">
-                            {p.totalBase.toLocaleString()} HTG
+                          <td className="px-4 py-3">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700 rounded-full text-[10.5px] font-black border border-blue-100 whitespace-nowrap">
+                              <Users className="w-3 h-3" />
+                              {p.paidCount}/{p.count} payés
+                            </span>
                           </td>
-                          <td className="px-6 py-4 text-right font-mono text-xs font-bold">
+                          <td className="px-4 py-3 text-right font-mono text-xs font-bold text-slate-700 tabular-nums whitespace-nowrap">
+                            {fmtPayrollHTG(p.totalBase)} HTG
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap">
                             {p.totalBonuses > 0 ? (
                               <div>
-                                <span className="text-emerald-600 font-black">+{p.totalBonuses.toLocaleString()} HTG</span>
+                                <span className="text-emerald-600 font-black">+{fmtPayrollHTG(p.totalBonuses)} HTG</span>
                                 <div className="mt-0.5">
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full border border-emerald-200">
+                                  <span className="inline-flex items-center gap-1 text-[9.5px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full border border-emerald-200">
                                     <Award className="w-2.5 h-2.5" />
                                     {bonusSlips.length} emp.
                                   </span>
@@ -4411,11 +4789,16 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
                               <span className="text-slate-400 font-normal">0 HTG</span>
                             )}
                           </td>
-                          <td className="px-6 py-4 text-right font-mono text-xs font-bold text-rose-600">
-                            {p.totalDeductions > 0 ? `-${p.totalDeductions.toLocaleString()} HTG` : <span className="text-slate-400 font-normal">0 HTG</span>}
+                          <td className="px-4 py-3 text-right font-mono text-xs font-bold text-rose-600 tabular-nums whitespace-nowrap">
+                            {p.totalDeductions > 0 ? `-${fmtPayrollHTG(p.totalDeductions)} HTG` : <span className="text-slate-400 font-normal">0 HTG</span>}
                           </td>
-                          <td className="px-6 py-4 text-right font-mono text-sm font-black text-slate-900">
-                            {p.totalNet.toLocaleString()} HTG
+                          <td className="px-4 py-3 text-right font-mono text-xs font-black text-slate-900 tabular-nums whitespace-nowrap">
+                            <div>{fmtPayrollHTG(p.totalPaidNet)} HTG</div>
+                            {p.totalNet > p.totalPaidNet && (
+                              <div className="text-[9.5px] font-semibold text-amber-600">
+                                / {fmtPayrollHTG(p.totalNet)} HTG
+                              </div>
+                            )}
                           </td>
                           <td className="px-6 py-4 text-center">
                             <button
@@ -4597,103 +4980,233 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Gestion Payroll</h1>
-            {hasMultipleCampuses && (
-              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
-                <Building2 className="w-3 h-3 text-indigo-600" />
-                Multi-Annexes
+      {/* PANNEAU DE CONTRÔLE COMPACT & UNIFIÉ (ALIGNÉ SUR REGISTRE & AUDIT DÉPENSES) */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-visible relative z-20 print:hidden">
+        <div className="px-3.5 py-3 sm:px-4 sm:py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-t-2xl">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-1.5 text-indigo-300 font-bold text-[10px] uppercase tracking-wider flex-wrap">
+              <Wallet size={13} className="text-indigo-400 shrink-0" />
+              <span>Masse Salariale</span>
+              <span className="text-slate-600">•</span>
+              <span className="inline-flex items-center gap-1 bg-indigo-500/20 text-indigo-100 text-[10px] px-2 py-0.5 rounded-full border border-indigo-400/30 font-extrabold">
+                <Building2 size={10} className="shrink-0" />
+                {activeCampusBadgeLabel}
               </span>
+              {selectedYearObj && (
+                <>
+                  <span className="text-slate-600">•</span>
+                  <span className="text-emerald-300 font-extrabold">{selectedYearObj.label}</span>
+                </>
+              )}
+              {isSuperUser && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black bg-purple-500/20 text-purple-200 border border-purple-400/30">
+                  <ShieldCheck className="w-2.5 h-2.5" />
+                  Super-Admin
+                </span>
+              )}
+            </div>
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-xl font-black text-white tracking-tight leading-tight">Gestion Payroll</h1>
+              <span className="text-[11px] font-semibold text-slate-400 truncate">
+                {school?.name || 'Établissement'}
+              </span>
+            </div>
+          </div>
+
+          {/* KPI compacts sur la session & le campus sélectionnés */}
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10">
+              <div className="text-right">
+                <p className="text-[9px] font-black uppercase text-slate-300 tracking-wider leading-none">Payé ({payrollAuditMetrics.paidCount})</p>
+                <p className="text-base sm:text-lg font-black text-emerald-400 font-mono tabular-nums leading-tight mt-0.5">
+                  {fmtPayrollHTG(payrollAuditMetrics.totalPaid)} <span className="text-[10px] font-sans text-emerald-300">HTG</span>
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10">
+              <div className="text-right">
+                <p className="text-[9px] font-black uppercase text-slate-300 tracking-wider leading-none">Arriérés ({payrollAuditMetrics.unpaidCount})</p>
+                <p className={`text-base sm:text-lg font-black font-mono tabular-nums leading-tight mt-0.5 ${payrollAuditMetrics.totalUnpaid > 0 ? 'text-amber-300' : 'text-slate-200'}`}>
+                  {fmtPayrollHTG(payrollAuditMetrics.totalUnpaid)} <span className="text-[10px] font-sans text-slate-300">HTG</span>
+                </p>
+              </div>
+            </div>
+            {payrollAuditMetrics.totalAdvances > 0 && (
+              <div className="hidden sm:flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-right">
+                  <p className="text-[9px] font-black uppercase text-slate-300 tracking-wider leading-none">Avances</p>
+                  <p className="text-base font-black text-sky-300 font-mono tabular-nums leading-tight mt-0.5">
+                    {fmtPayrollHTG(payrollAuditMetrics.totalAdvances)} <span className="text-[10px] font-sans text-sky-200">HTG</span>
+                  </p>
+                </div>
+              </div>
             )}
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">Préparez les salaires, gérez les arriérés et suivez les paiements.</p>
         </div>
 
-        {/* Multi-Tenant / Campus Selector Header avec RBAC */}
-        {hasMultipleCampuses && (
-          <div className="flex items-center gap-2 w-full sm:w-auto self-stretch sm:self-auto justify-between sm:justify-end">
-            {isAnnexeAdmin ? (
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-950 rounded-xl text-xs font-bold shadow-2xs">
-                <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <Building2 className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
-                <span>Accès restreint à l'annexe :</span>
-                <span className="px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-900 font-extrabold">
-                  {getCampusName(user.campus_id)}
-                </span>
-                <span className="text-[10px] text-indigo-700/80 font-normal hidden lg:inline">
-                  (Contrôle RBAC Annexe)
-                </span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap sm:flex-nowrap">
-                {isSuperUser && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black bg-purple-50 text-purple-700 border border-purple-200 shadow-2xs shrink-0">
-                    <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
-                    <span>Super-Utilisateur</span>
-                  </span>
-                )}
-                <span className="text-xs font-bold text-slate-600 whitespace-nowrap flex items-center gap-1.5">
-                  <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span className="hidden md:inline">Filtrer par</span> Annexe :
-                </span>
-                <div className="min-w-[170px] sm:min-w-[210px]">
+        {/* Barre de contrôle : Session, Annexe, Actualiser */}
+        <div className="p-3 bg-slate-50/70 rounded-b-2xl overflow-visible">
+          <div className={`grid grid-cols-1 ${hasMultipleCampuses ? 'sm:grid-cols-12' : 'sm:grid-cols-12'} gap-2.5 items-end`}>
+            <div className={`${hasMultipleCampuses ? 'sm:col-span-5' : 'sm:col-span-8 lg:col-span-6'} space-y-1 min-w-0`}>
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider ml-0.5 flex items-center gap-1 truncate">
+                <Calendar size={11} className="text-indigo-600 shrink-0" />
+                {academicYearLabel}
+              </label>
+              <AcademicSessionPill
+                academicYears={academicYears}
+                selectedYearId={selectedYearId}
+                onSelectYear={(yearId) => {
+                  setSelectedYearId(yearId);
+                  setSelectedPeriodId('');
+                  setArrearsCurrentPage(1);
+                  setHistoryCurrentPage(1);
+                }}
+                allowAll={true}
+                allLabel="Toutes les sessions"
+                variant="field"
+                size="sm"
+                colorScheme="indigo"
+                className="w-full"
+              />
+            </div>
+
+            {hasMultipleCampuses && (
+              <div className="sm:col-span-5 space-y-1 min-w-0">
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider ml-0.5 flex items-center gap-1 truncate">
+                  <Building2 size={11} className="text-indigo-600 shrink-0" />
+                  Campus / Annexe
+                </label>
+                {isAnnexeAdmin ? (
+                  <div className="h-9 px-3 bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-xl text-xs font-bold flex items-center gap-1.5 truncate">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="truncate">{getCampusName(user.campus_id)}</span>
+                    <span className="text-[10px] text-indigo-600 font-semibold ml-auto hidden md:inline">Annexe</span>
+                  </div>
+                ) : (
                   <SelectPill
                     options={[
-                      { value: 'ALL', label: '🌍 Toutes les Annexes (Réseau)' },
-                      ...(campuses || []).map(c => ({ value: c.id, label: `📍 ${c.name}` }))
+                      { value: 'ALL', label: 'Toutes les Annexes (Réseau)', icon: Building2 },
+                      ...(campuses || []).map(c => ({ value: c.id, label: c.name, icon: Building2 }))
                     ]}
                     value={selectedCampusFilter}
                     onChange={(val) => {
                       setSelectedCampusFilter(val);
                       setCurrentCampusId(val !== 'ALL' ? val : null);
                     }}
-                    variant="pill"
+                    variant="field"
                     size="sm"
                     colorScheme="indigo"
+                    icon={Building2}
                     portal={true}
                     className="w-full"
                   />
-                </div>
+                )}
               </div>
             )}
+
+            <div className={`${hasMultipleCampuses ? 'sm:col-span-2' : 'sm:col-span-4 lg:col-span-6'} flex items-center justify-end gap-1.5`}>
+              <button
+                type="button"
+                onClick={fetchData}
+                className="h-9 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap w-full sm:w-auto"
+                title="Actualiser la paie"
+              >
+                <RefreshCcw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-indigo-600' : ''}`} />
+                <span>Actualiser</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="h-9 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap hidden md:inline-flex"
+                title="Imprimer la vue courante"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Imprimer</span>
+              </button>
+            </div>
           </div>
-        )}
+        </div>
+      </div>
+
+      {/* BANDEAU DE CHRONOLOGIE DE SESSION & RÉCONCILIATION */}
+      <div className="bg-white rounded-xl border border-slate-200/80 shadow-2xs px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-[11px] print:hidden">
+        <div className="flex items-center gap-x-2 gap-y-1 flex-wrap text-slate-600 min-w-0">
+          <span className="inline-flex items-center gap-1 font-extrabold text-slate-800 whitespace-nowrap">
+            <CalendarClock size={13} className="text-indigo-600" />
+            {selectedYearObj ? selectedYearObj.label : 'Toutes les sessions'}
+          </span>
+          {selectedYearObj && (
+            <>
+              <span className="text-slate-300">|</span>
+              <span className="whitespace-nowrap">Créée : <strong className="text-slate-800">{formatShortDateFR(selectedYearObj.created_at)}</strong></span>
+              <span className="text-slate-300">•</span>
+              <span className="whitespace-nowrap">Début : <strong className="text-slate-800">{formatShortDateFR(selectedYearObj.start_date)}</strong></span>
+              <span className="text-slate-300">•</span>
+              <span className="whitespace-nowrap">Fin : <strong className="text-slate-800">{formatShortDateFR(selectedYearObj.end_date)}</strong></span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold tabular-nums">
+            Payé : {fmtPayrollHTG(payrollAuditMetrics.totalPaid)} HTG
+          </span>
+          <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-bold tabular-nums">
+            Arriérés : {fmtPayrollHTG(payrollAuditMetrics.totalUnpaid)} HTG
+          </span>
+          {payrollAuditMetrics.pendingAdvancesCount > 0 && (
+            <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 font-bold tabular-nums">
+              {payrollAuditMetrics.pendingAdvancesCount} avance{payrollAuditMetrics.pendingAdvancesCount > 1 ? 's' : ''} en attente
+            </span>
+          )}
+          {payrollAuditMetrics.untaggedSlipsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 font-bold tabular-nums">
+              {payrollAuditMetrics.untaggedSlipsCount} fiche{payrollAuditMetrics.untaggedSlipsCount > 1 ? 's' : ''} sans session
+            </span>
+          )}
+          {payrollAuditMetrics.otherYearSlipsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-bold tabular-nums">
+              {payrollAuditMetrics.otherYearSlipsCount} autre session
+            </span>
+          )}
+          {payrollAuditMetrics.outOfSessionPeriodsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 font-bold tabular-nums">
+              {payrollAuditMetrics.outOfSessionPeriodsCount} période{payrollAuditMetrics.outOfSessionPeriodsCount > 1 ? 's' : ''} hors session
+            </span>
+          )}
+        </div>
       </div>
 
       {/* BANNIÈRE D'ALERTE EN TEMPS RÉEL - MODIFICATIONS SENSIBLES */}
       {recentSensitiveAlerts.length > 0 && !isAlertsBannerDismissed && (
-        <div className="bg-gradient-to-r from-amber-500/10 via-amber-50/70 to-rose-500/10 border border-amber-200/90 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs animate-in fade-in duration-200">
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs mt-0.5">
-              <ShieldAlert className="w-5 h-5" />
+        <div className="bg-gradient-to-r from-amber-500/10 via-amber-50/70 to-rose-500/10 border border-amber-200/90 rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 shadow-2xs animate-in fade-in duration-200">
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <ShieldAlert className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h4 className="text-xs sm:text-sm font-black text-amber-950">
+                <h4 className="text-xs font-black text-amber-950">
                   {recentSensitiveAlerts.length} modification{recentSensitiveAlerts.length > 1 ? 's sensibles récentes' : ' sensible récente'} détectée{recentSensitiveAlerts.length > 1 ? 's' : ''}
                 </h4>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-200/80 text-amber-900 border border-amber-300">
+                <span className="px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase bg-amber-200/80 text-amber-900 border border-amber-300">
                   Alerte Direction
                 </span>
               </div>
-              <p className="text-xs text-amber-900/80 mt-0.5">
+              <p className="text-[11px] text-amber-900/80 mt-0.5">
                 Dernière alerte : {recentSensitiveAlerts[0]?.details?.summary || recentSensitiveAlerts[0]?.details?.staff_name || 'Ajustement de salaire'}
                 {recentSensitiveAlerts[0]?.profiles?.full_name ? ` par ${recentSensitiveAlerts[0].profiles.full_name}` : ''}.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+          <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setActiveTab('audit');
-              }}
-              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+              onClick={() => setActiveTab('audit')}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <History className="w-3.5 h-3.5" />
-              <span>Consulter le journal</span>
+              <span>Consulter</span>
             </button>
             <button
               type="button"
@@ -4707,81 +5220,99 @@ const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({ user }) =
         </div>
       )}
 
-      <div className="flex overflow-x-auto border-b border-slate-200 hide-scrollbar -mb-px">
+      {/* BARRE D'ONGLETS COMPACTE SANS COUPURE (WRAP DESKTOP) */}
+      <div className="flex flex-wrap items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 print:hidden">
         <button
+          type="button"
           onClick={() => { setActiveTab('periods'); setSearchTerm(''); }}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-            activeTab === 'periods' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'periods' ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <Calendar className="w-4 h-4" />
+          <Calendar className="w-3.5 h-3.5" />
           <span>Périodes</span>
+          {scopedPeriods.length > 0 && (
+            <span className={`text-[10px] font-black px-1.5 rounded-full tabular-nums ${activeTab === 'periods' ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-200/80 text-slate-700'}`}>
+              {scopedPeriods.length}
+            </span>
+          )}
         </button>
         <button
+          type="button"
           onClick={() => { setActiveTab('preparation'); setSearchTerm(''); }}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-            activeTab === 'preparation' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'preparation' ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <FileText className="w-4 h-4" />
+          <FileText className="w-3.5 h-3.5" />
           <span>Préparation</span>
         </button>
         <button
+          type="button"
           onClick={() => { setActiveTab('arrears'); setSearchTerm(''); }}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-            activeTab === 'arrears' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'arrears' ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <AlertCircle className="w-4 h-4" />
-          <span>Arriérés & Paiements</span>
-          {slips.filter(s => s.status === 'UNPAID' && isSlipInCampus(s, effectiveCampusId)).length > 0 && (
-            <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
-              {slips.filter(s => s.status === 'UNPAID' && isSlipInCampus(s, effectiveCampusId)).length}
+          <AlertCircle className="w-3.5 h-3.5" />
+          <span>Arriérés &amp; Paiements</span>
+          {payrollAuditMetrics.unpaidCount > 0 && (
+            <span className="text-[10px] font-black px-1.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 tabular-nums">
+              {payrollAuditMetrics.unpaidCount}
             </span>
           )}
         </button>
         <button
+          type="button"
           onClick={() => { setActiveTab('advances'); setSearchTerm(''); }}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-            activeTab === 'advances' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'advances' ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <HandCoins className="w-4 h-4" />
+          <HandCoins className="w-3.5 h-3.5" />
           <span>Avances</span>
-        </button>
-        <button
-          onClick={() => { setActiveTab('history'); setSearchTerm(''); setHistoryCurrentPage(1); }}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-            activeTab === 'history' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span>Historique</span>
-          {slips.filter(s => s.status === 'PAID' && isSlipInCampus(s, effectiveCampusId)).length > 0 && (
-            <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-              {slips.filter(s => s.status === 'PAID' && isSlipInCampus(s, effectiveCampusId)).length}
+          {payrollAuditMetrics.pendingAdvancesCount > 0 && (
+            <span className="text-[10px] font-black px-1.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 tabular-nums">
+              {payrollAuditMetrics.pendingAdvancesCount}
             </span>
           )}
         </button>
         <button
-          onClick={() => { setActiveTab('reports'); setSearchTerm(''); }}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-            activeTab === 'reports' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          type="button"
+          onClick={() => { setActiveTab('history'); setSearchTerm(''); setHistoryCurrentPage(1); }}
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'history' ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <BarChart3 className="w-4 h-4" />
+          <Clock className="w-3.5 h-3.5" />
+          <span>Historique</span>
+          {payrollAuditMetrics.paidCount > 0 && (
+            <span className="text-[10px] font-bold px-1.5 rounded-full bg-slate-200/80 text-slate-700 tabular-nums">
+              {payrollAuditMetrics.paidCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => { setActiveTab('reports'); setSearchTerm(''); }}
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'reports' ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
           <span>Rapports</span>
         </button>
         <button
+          type="button"
           onClick={() => { setActiveTab('audit'); setSearchTerm(''); }}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-            activeTab === 'audit' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'audit' ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <History className="w-4 h-4" />
+          <History className="w-3.5 h-3.5" />
           <span>Journal d'audit</span>
           {recentSensitiveAlerts.length > 0 && (
-            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white flex items-center gap-1 animate-pulse">
+            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-amber-500 text-white inline-flex items-center gap-0.5 animate-pulse tabular-nums">
               <ShieldAlert className="w-2.5 h-2.5" />
               <span>{recentSensitiveAlerts.length}</span>
             </span>

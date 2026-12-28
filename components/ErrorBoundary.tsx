@@ -19,7 +19,8 @@ export const isChunkLoadError = (error: any): boolean => {
     msg.includes('importing a module script failed') ||
     msg.includes('error loading dynamically imported module') ||
     msg.includes('loading chunk') ||
-    msg.includes('loading css chunk')
+    msg.includes('loading css chunk') ||
+    msg.includes('module dynamique indisponible')
   );
 };
 

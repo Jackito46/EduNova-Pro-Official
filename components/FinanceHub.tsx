@@ -38,7 +38,8 @@ import {
   Activity,
   Landmark,
   Coins,
-  CheckCircle2
+  CheckCircle2,
+  Wallet
 } from 'lucide-react';
 import { UserProfile, UserRole } from '../types';
 import { toast } from 'sonner';
@@ -48,7 +49,7 @@ import { ReevaluationModal, ReevaluatedStudentItem } from './ReevaluationModal';
 import { GatewayWebhookSimulatorModal } from './GatewayWebhookSimulatorModal';
 import { GatewayDiagnosticModal } from './GatewayDiagnosticModal';
 import { ApiVaultService } from '../services/apiVaultService';
-import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { isPaymentCompleted, isWalletDeposit, isWalletPaymentMethod } from '../src/utils/payment';
 import {
   getAcademicYearScope,
   getStudentYearDiscount,
@@ -70,6 +71,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
   const { terminology, currentCampusId, campuses, school, activeAcademicYear, selectedAcademicYear, academicYears, selectedAcademicYearId, setSelectedAcademicYearId, isModuleEnabled } = useSchool();
   const isInventoryEnabled = isModuleEnabled('inventory');
+  const isMultiCurrencyEnabled = Boolean(school?.global_settings?.multi_currency_enabled);
   const targetContextYear = selectedAcademicYear || activeAcademicYear;
   const isMultiCampus = Boolean(campuses && campuses.length > 1);
   const effectiveCampusId = isMultiCampus ? resolveEffectiveCampusId(user, currentCampusId, campuses) : null;
@@ -78,16 +80,23 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         ? campuses?.find((c: any) => c.id === effectiveCampusId)?.name || 'Annexe'
         : 'Toutes les annexes')
     : null;
-  const dismissedNoticeStorageKey = `edunova_dismissed_other_session_notice_${user?.school_id || 'default'}`;
+  const dismissedNoticeStorageKey = `edunova_dismissed_other_session_notice_${user?.school_id || 'default'}_${user?.id || 'anon'}`;
   const [localAcademicYears, setLocalAcademicYears] = useState<any[]>([]);
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
   const [dismissedOtherNoticeKey, setDismissedOtherNoticeKey] = useState<string>(() => {
     try {
-      return sessionStorage.getItem(`edunova_dismissed_other_session_notice_${user?.school_id || 'default'}`) || '';
+      return localStorage.getItem(dismissedNoticeStorageKey) || '';
     } catch {
       return '';
     }
   });
+  useEffect(() => {
+    try {
+      setDismissedOtherNoticeKey(localStorage.getItem(dismissedNoticeStorageKey) || '');
+    } catch {
+      setDismissedOtherNoticeKey('');
+    }
+  }, [dismissedNoticeStorageKey]);
   const fetchSeqRef = useRef(0);
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
   const [selectedReassignKeys, setSelectedReassignKeys] = useState<string[]>([]);
@@ -156,6 +165,12 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [totalCollectedSupplies, setTotalCollectedSupplies] = useState(0);
   const [totalCollectedSuppliesHTG, setTotalCollectedSuppliesHTG] = useState(0);
   const [totalCollectedSuppliesUSD, setTotalCollectedSuppliesUSD] = useState(0);
+  const [totalCollectedWallet, setTotalCollectedWallet] = useState(0);
+  const [totalCollectedWalletHTG, setTotalCollectedWalletHTG] = useState(0);
+  const [totalCollectedWalletUSD, setTotalCollectedWalletUSD] = useState(0);
+  const [totalWalletUsed, setTotalWalletUsed] = useState(0);
+  const [totalWalletUsedHTG, setTotalWalletUsedHTG] = useState(0);
+  const [totalWalletUsedUSD, setTotalWalletUsedUSD] = useState(0);
   const [totalArrears, setTotalArrears] = useState(0);
   const [collectionRate, setCollectionRate] = useState(0);
   const [todayTransactions, setTodayTransactions] = useState(0);
@@ -180,7 +195,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const financeCacheKey = `edunova_finance_cache_v3_${user?.school_id || 'default'}_${targetContextYear?.id || 'default'}_${effectiveCampusId || 'all'}`;
+  const financeCacheKey = `edunova_finance_cache_v4_${user?.school_id || 'default'}_${targetContextYear?.id || 'default'}_${effectiveCampusId || 'all'}`;
 
   // Hydratation instantanée du cache (< 5ms) strictement isolée par session académique
   useEffect(() => {
@@ -214,6 +229,12 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           if (p.totalCollectedSupplies !== undefined) setTotalCollectedSupplies(p.totalCollectedSupplies);
           if (p.totalCollectedSuppliesHTG !== undefined) setTotalCollectedSuppliesHTG(p.totalCollectedSuppliesHTG);
           if (p.totalCollectedSuppliesUSD !== undefined) setTotalCollectedSuppliesUSD(p.totalCollectedSuppliesUSD);
+          if (p.totalCollectedWallet !== undefined) setTotalCollectedWallet(p.totalCollectedWallet);
+          if (p.totalCollectedWalletHTG !== undefined) setTotalCollectedWalletHTG(p.totalCollectedWalletHTG);
+          if (p.totalCollectedWalletUSD !== undefined) setTotalCollectedWalletUSD(p.totalCollectedWalletUSD);
+          if (p.totalWalletUsed !== undefined) setTotalWalletUsed(p.totalWalletUsed);
+          if (p.totalWalletUsedHTG !== undefined) setTotalWalletUsedHTG(p.totalWalletUsedHTG);
+          if (p.totalWalletUsedUSD !== undefined) setTotalWalletUsedUSD(p.totalWalletUsedUSD);
           if (p.totalArrears !== undefined) setTotalArrears(p.totalArrears);
           if (p.collectionRate !== undefined) setCollectionRate(p.collectionRate);
           if (p.todayTransactions !== undefined) setTodayTransactions(p.todayTransactions);
@@ -230,7 +251,7 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
               p.recentTransactions.map((tx: any) => ({
                 ...tx,
                 date: tx.date ? new Date(tx.date) : new Date(),
-                icon: tx.color?.includes('indigo') ? GraduationCap : BookOpen
+                icon: tx.color?.includes('purple') ? Wallet : tx.color?.includes('indigo') ? GraduationCap : BookOpen
               }))
             );
           }
@@ -534,11 +555,17 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       let suppliesTotal = 0;
       let suppliesTotalHTG = 0;
       let suppliesTotalUSD = 0;
+      let walletTotal = 0;
+      let walletTotalHTG = 0;
+      let walletTotalUSD = 0;
+      let walletUsedTotal = 0;
+      let walletUsedTotalHTG = 0;
+      let walletUsedTotalUSD = 0;
       let cashTotalHTG = 0;
       let cashTotalUSD = 0;
         
-      // Caisse / Recettes du Jour: ALL completed non-wallet payments & valid supplies emitted TODAY across ALL academic sessions
-      const allValidPaymentsAllYears = paymentsRaw.filter((p: any) => isPaymentCompleted(p) && !isWalletDeposit(p));
+      // Caisse / Recettes du Jour: ALL completed payments (including wallet deposits as cash-in) & valid supplies emitted TODAY across ALL academic sessions
+      const allValidPaymentsAllYears = paymentsRaw.filter((p: any) => isPaymentCompleted(p));
       const allValidSuppliesAllYears = suppliesRaw.filter((s: any) =>
         s.status !== 'ANNULE' &&
         !s.payment_method?.includes('EN ATTENTE') &&
@@ -563,14 +590,24 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       }
 
       if (payments) {
-        const validPayments = payments.filter(p =>
-          isPaymentCompleted(p) &&
-          !isWalletDeposit(p)
-        );
+        const completedPayments = payments.filter(p => isPaymentCompleted(p));
+        const validPayments = completedPayments.filter(p => !isWalletDeposit(p));
+        const validWalletDeposits = completedPayments.filter(p => isWalletDeposit(p));
+        const walletUsedPayments = validPayments.filter(p => isWalletPaymentMethod(p));
 
         tuitionTotal = validPayments.reduce((acc, p) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0);
         tuitionTotalHTG = validPayments.filter(p => !p.currency || p.currency === 'HTG').reduce((acc, p) => acc + Number(p.amount || 0), 0);
         tuitionTotalUSD = validPayments.filter(p => p.currency === 'USD').reduce((acc, p) => acc + Number(p.amount || 0), 0);
+
+        // Recharges / dépôts portefeuille (vraie entrée de trésorerie, isolée de la scolarité & du taux de recouvrement)
+        walletTotal = validWalletDeposits.reduce((acc, p) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0);
+        walletTotalHTG = validWalletDeposits.filter(p => !p.currency || p.currency === 'HTG').reduce((acc, p) => acc + Number(p.amount || 0), 0);
+        walletTotalUSD = validWalletDeposits.filter(p => p.currency === 'USD').reduce((acc, p) => acc + Number(p.amount || 0), 0);
+
+        // Règlements effectués via le solde interne du portefeuille (soldent la scolarité sans nouvelle entrée physique de caisse)
+        walletUsedTotal = walletUsedPayments.reduce((acc, p) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0);
+        walletUsedTotalHTG = walletUsedPayments.filter(p => !p.currency || p.currency === 'HTG').reduce((acc, p) => acc + Number(p.amount || 0), 0);
+        walletUsedTotalUSD = walletUsedPayments.filter(p => p.currency === 'USD').reduce((acc, p) => acc + Number(p.amount || 0), 0);
 
         let subInsc = 0;
         let subScol = 0;
@@ -593,6 +630,12 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         setTotalCollectedTuition(tuitionTotal);
         setTotalCollectedTuitionHTG(tuitionTotalHTG);
         setTotalCollectedTuitionUSD(tuitionTotalUSD);
+        setTotalCollectedWallet(walletTotal);
+        setTotalCollectedWalletHTG(walletTotalHTG);
+        setTotalCollectedWalletUSD(walletTotalUSD);
+        setTotalWalletUsed(walletUsedTotal);
+        setTotalWalletUsedHTG(walletUsedTotalHTG);
+        setTotalWalletUsedUSD(walletUsedTotalUSD);
         setTuitionSubBreakdown({ inscription: subInsc, scolarite: subScol, campaigns: subCamp, divers: subDiv });
 
         const pending = payments.filter(p => (p.payment_method?.includes('EN ATTENTE') || p.status === 'EN_ATTENTE' || p.moncash_status === 'PENDING') && p.status !== 'ANNULE').length;
@@ -640,12 +683,14 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       computedDailyCashSummary.transactions.forEach((tx) => {
         const method = tx.paymentMethod || 'Cash';
         const displayMethod = tx.currency === 'USD' ? `${method} ($)` : method;
-        const isCash = method === 'Cash' || !method;
-        if (isCash) {
-          if (tx.currency === 'USD') cashTotalUSD += tx.originalAmount;
-          else cashTotalHTG += tx.originalAmount;
+        if (!tx.isWalletSettlement) {
+          const isCash = method === 'Cash' || !method;
+          if (isCash) {
+            if (tx.currency === 'USD') cashTotalUSD += tx.originalAmount;
+            else cashTotalHTG += tx.originalAmount;
+          }
+          methodBreakdown[displayMethod] = (methodBreakdown[displayMethod] || 0) + tx.amountHTG;
         }
-        methodBreakdown[displayMethod] = (methodBreakdown[displayMethod] || 0) + tx.amountHTG;
 
         if (tx.isSupply) {
           breakdown.fournitures += 1;
@@ -667,11 +712,15 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
           currencyAmount: tx.originalAmount,
           currency: tx.currency,
           method,
-          icon: tx.isSupply ? BookOpen : GraduationCap,
-          color: tx.isSupply ? 'text-amber-600' : 'text-indigo-600',
-          bg: tx.isSupply ? 'bg-amber-50' : 'bg-indigo-50'
+          icon: tx.isWallet ? Wallet : tx.isSupply ? BookOpen : GraduationCap,
+          color: tx.isWallet ? 'text-purple-600' : tx.isSupply ? 'text-amber-600' : 'text-indigo-600',
+          bg: tx.isWallet ? 'bg-purple-50' : tx.isSupply ? 'bg-amber-50' : 'bg-indigo-50'
         });
       });
+
+      const cashInTotal = tuitionTotal + suppliesTotal + walletTotal - walletUsedTotal;
+      const cashInTotalHTG = tuitionTotalHTG + suppliesTotalHTG + walletTotalHTG - walletUsedTotalHTG;
+      const cashInTotalUSD = tuitionTotalUSD + suppliesTotalUSD + walletTotalUSD - walletUsedTotalUSD;
       
       setTodayCollection(todayTotal);
       setTodayCollectionHTG(todayTotalHTG);
@@ -679,9 +728,9 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
       setTodayTransactions(todayCount);
       setCashOnHandHTG(cashTotalHTG);
       setCashOnHandUSD(cashTotalUSD);
-      setTotalCollected(tuitionTotal + suppliesTotal);
-      setTotalCollectedHTG(tuitionTotalHTG + suppliesTotalHTG);
-      setTotalCollectedUSD(tuitionTotalUSD + suppliesTotalUSD);
+      setTotalCollected(cashInTotal);
+      setTotalCollectedHTG(cashInTotalHTG);
+      setTotalCollectedUSD(cashInTotalUSD);
       setPaymentMethodBreakdown(methodBreakdown);
       // Calcul du Bilan Net (Uniquement ce qui est réellement encaissé hors recharges portefeuille)
       const tuitionIncome = payments?.filter(p => 
@@ -737,9 +786,9 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
         return sum + paid;
       }, 0) || 0;
 
-      const totalIncome = tuitionIncome + suppliesIncome;
-      const totalIncomeHTG = tuitionIncomeHTG + suppliesIncomeHTG;
-      const totalIncomeUSD = tuitionIncomeUSD + suppliesIncomeUSD;
+      const totalIncome = tuitionIncome + suppliesIncome + walletTotal - walletUsedTotal;
+      const totalIncomeHTG = tuitionIncomeHTG + suppliesIncomeHTG + walletTotalHTG - walletUsedTotalHTG;
+      const totalIncomeUSD = tuitionIncomeUSD + suppliesIncomeUSD + walletTotalUSD - walletUsedTotalUSD;
 
       const totalExpenses = expensesData?.reduce((sum, e) => sum + Number(e.amount_htg_equivalent || e.amount || 0), 0) || 0;
       const totalExpensesHTG = expensesData?.filter(e => !e.currency || e.currency === 'HTG').reduce((sum, e) => sum + Number(e.amount || 0), 0) || 0;
@@ -1020,12 +1069,11 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             discountedCount++;
           }
           
-          // Critical delays: students who paid 0
+          // Critical delays: students who paid 0 (excluding wallet deposits and pending/cancelled payments)
           const studentPayments = payments?.filter(p => 
-            p.student_id === s.id && 
-            !p.payment_method?.includes('EN ATTENTE') && 
-            !p.payment_method?.includes('REJETÉ') &&
-            p.status !== 'ANNULE'
+            p.student_id === s.id &&
+            isPaymentCompleted(p) &&
+            !isWalletDeposit(p)
           ) || [];
           const paid = studentPayments.reduce((acc, p) => acc + Number(p.amount_htg_equivalent || p.amount || 0), 0);
           if (paid === 0 && studentExpected > 0) {
@@ -1075,15 +1123,21 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             totalReductions: reductions,
             totalReductionsHTG: reductionsHTG,
             totalReductionsUSD: reductionsUSD,
-            totalCollected: tuitionTotal + suppliesTotal,
-            totalCollectedHTG: tuitionTotalHTG + suppliesTotalHTG,
-            totalCollectedUSD: tuitionTotalUSD + suppliesTotalUSD,
+            totalCollected: cashInTotal,
+            totalCollectedHTG: cashInTotalHTG,
+            totalCollectedUSD: cashInTotalUSD,
             totalCollectedTuition: tuitionTotal,
             totalCollectedTuitionHTG: tuitionTotalHTG,
             totalCollectedTuitionUSD: tuitionTotalUSD,
             totalCollectedSupplies: suppliesTotal,
             totalCollectedSuppliesHTG: suppliesTotalHTG,
             totalCollectedSuppliesUSD: suppliesTotalUSD,
+            totalCollectedWallet: walletTotal,
+            totalCollectedWalletHTG: walletTotalHTG,
+            totalCollectedWalletUSD: walletTotalUSD,
+            totalWalletUsed: walletUsedTotal,
+            totalWalletUsedHTG: walletUsedTotalHTG,
+            totalWalletUsedUSD: walletUsedTotalUSD,
             totalArrears: expected - tuitionTotal,
             collectionRate: expected > 0 ? (tuitionTotal / expected) * 100 : 0,
             todayTransactions: todayCount,
@@ -1474,15 +1528,17 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <span className="truncate">Réévaluer</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => navigate('/economat/diagnostic')}
-                className="h-9 sm:h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-cyan-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
-                title="Diagnostic Barème & Devises — Audit consolidé de l'établissement"
-              >
-                <Activity size={14} className="shrink-0 text-cyan-300" />
-                <span className="truncate">Barème & Devises</span>
-              </button>
+              {isMultiCurrencyEnabled && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/economat/diagnostic')}
+                  className="h-9 sm:h-10 px-3 sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.11] text-slate-200 hover:text-white font-semibold text-xs rounded-xl border border-white/[0.09] hover:border-cyan-400/40 transition-all duration-150 inline-flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
+                  title="Diagnostic Barème & Devises — Audit consolidé de l'établissement"
+                >
+                  <Activity size={14} className="shrink-0 text-cyan-300" />
+                  <span className="truncate">Barème & Devises</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1573,11 +1629,11 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 onClick={() => {
                   setDismissedOtherNoticeKey(noticeKey);
                   try {
-                    sessionStorage.setItem(dismissedNoticeStorageKey, noticeKey);
+                    localStorage.setItem(dismissedNoticeStorageKey, noticeKey);
                   } catch {}
                 }}
                 className="inline-flex items-center justify-center p-1.5 text-slate-400 hover:text-slate-700 hover:bg-white/80 rounded-xl transition-colors cursor-pointer"
-                title="Masquer cette notification"
+                title="Masquer cette notification jusqu'à un nouvel événement"
                 aria-label="Masquer"
               >
                 <X size={14} />
@@ -1708,26 +1764,49 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
             </div>
 
             <div>
-              <div className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0" title={`${formatHTG(totalCollectedTuition + totalCollectedSupplies)} HTG`}>
+              <div
+                className="flex items-baseline justify-between gap-1.5 flex-nowrap min-w-0"
+                title={`Frais: ${formatHTG(totalCollectedTuition + totalCollectedSupplies)} HTG${totalCollectedWallet > 0 ? ` + Portefeuille: ${formatHTG(totalCollectedWallet)} HTG` : ''}${totalWalletUsed > 0 ? ` − Payé via portefeuille: ${formatHTG(totalWalletUsed)} HTG` : ''} = ${formatHTG(totalCollected)} HTG`}
+              >
                 {loading ? (
                   <RefreshCcw className="animate-spin text-slate-400" size={18} />
                 ) : (
                   <>
                     <span className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight leading-none truncate">
-                      {formatHTG(totalCollectedTuition + totalCollectedSupplies)}
+                      {formatHTG(totalCollected)}
                     </span>
                     <span className="text-[10px] font-sans font-bold text-slate-500 shrink-0 whitespace-nowrap">
-                      HTG{((totalCollectedTuitionUSD + totalCollectedSuppliesUSD) > 0 || totalExpectedUSD > 0) ? ' eq.' : ''}
+                      HTG{(totalCollectedUSD > 0 || totalExpectedUSD > 0) ? ' eq.' : ''}
                     </span>
                   </>
                 )}
               </div>
 
-              {!loading && ((totalCollectedTuitionUSD + totalCollectedSuppliesUSD) > 0 || totalExpectedUSD > 0) && (
+              {!loading && (totalCollectedUSD > 0 || totalExpectedUSD > 0) && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 pt-1.5 border-t border-slate-100 text-[10px] font-semibold tabular-nums">
-                  <span className="text-emerald-700 whitespace-nowrap">{formatHTG(totalCollectedTuitionHTG + totalCollectedSuppliesHTG)} HTG</span>
+                  <span className="text-emerald-700 whitespace-nowrap">{formatHTG(totalCollectedHTG)} HTG</span>
                   <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span className="text-blue-700 whitespace-nowrap">{formatUSD(totalCollectedTuitionUSD + totalCollectedSuppliesUSD)} USD</span>
+                  <span className="text-blue-700 whitespace-nowrap">{formatUSD(totalCollectedUSD)} USD</span>
+                </div>
+              )}
+
+              {!loading && (totalCollectedWallet > 0 || totalWalletUsed > 0) && (
+                <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-medium text-slate-500 tabular-nums">
+                  <span className="whitespace-nowrap">
+                    Frais <strong className="text-slate-700 font-bold">{formatHTG(totalCollectedTuition + totalCollectedSupplies)}</strong>
+                  </span>
+                  {totalCollectedWallet > 0 && (
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap text-purple-700">
+                      <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
+                      Portef. <strong className="font-bold">+{formatHTG(totalCollectedWallet)}</strong>
+                    </span>
+                  )}
+                  {totalWalletUsed > 0 && (
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap text-amber-700" title="Montant déjà compté en scolarité mais payé avec un crédit portefeuille existant">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                      Util. <strong className="font-bold">−{formatHTG(totalWalletUsed)}</strong>
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1838,6 +1917,13 @@ const FinanceHub: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <p className="text-sm sm:text-base font-black text-emerald-700 font-mono tabular-nums tracking-tight truncate" title={`${formatHTG(netBalance.income)} HTG`}>
                   {Math.round(netBalance.income) > 0 ? '+' : ''}{formatHTG(netBalance.income)} <span className="text-[10px] font-sans font-semibold text-emerald-700/80">HTG</span>
                 </p>
+                {(totalCollectedWallet > 0 || totalWalletUsed > 0) && (
+                  <p className="text-[10px] font-semibold text-purple-700 tabular-nums truncate">
+                    {totalWalletUsed > 0
+                      ? `Portef. net : ${totalCollectedWallet - totalWalletUsed >= 0 ? '+' : ''}${formatHTG(totalCollectedWallet - totalWalletUsed)} HTG`
+                      : `Dont portef. : +${formatHTG(totalCollectedWallet)} HTG`}
+                  </p>
+                )}
                 <div className="h-1.5 w-full bg-emerald-100 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-emerald-500 rounded-full transition-all duration-500"

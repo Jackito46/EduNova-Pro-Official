@@ -3804,8 +3804,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
                    </p>
                    <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
                      {schoolData.global_settings?.multi_currency_enabled 
-                       ? "Double devise (USD / HTG) activée"
-                       : "Facturation en monnaie unique"}
+                       ? "Double devise active — Diagnostic Barème & Devises activé"
+                       : `Monnaie unique (${schoolData.global_settings?.primary_currency || "HTG"}) — Diagnostic Barème & Devises désactivé`}
                    </p>
                  </div>
 

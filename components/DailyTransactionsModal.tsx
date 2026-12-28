@@ -226,6 +226,16 @@ export const DailyTransactionsModal: React.FC<DailyTransactionsModalProps> = ({
                       >
                         {tx.academicYearLabel}
                       </span>
+                      {tx.isWallet && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black whitespace-nowrap bg-purple-50 text-purple-700 border border-purple-200/80">
+                          Avoir Portef.
+                        </span>
+                      )}
+                      {tx.isWalletSettlement && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold whitespace-nowrap bg-amber-50 text-amber-700 border border-amber-200/80">
+                          Débit Portef. (hors caisse)
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                       <span className="font-mono font-bold text-slate-700">{tx.receiptRef}</span>
@@ -240,7 +250,7 @@ export const DailyTransactionsModal: React.FC<DailyTransactionsModalProps> = ({
                   <div className="sm:text-right shrink-0 flex sm:flex-col items-baseline sm:items-end justify-between gap-1 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                     {tx.currency === 'USD' ? (
                       <>
-                        <span className="text-sm font-black font-mono text-blue-700 whitespace-nowrap">
+                        <span className={`text-sm font-black font-mono whitespace-nowrap ${tx.isWalletSettlement ? 'text-slate-400 line-through' : 'text-blue-700'}`}>
                           ${tx.originalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
                         </span>
                         <span className="text-[10.5px] font-mono text-slate-500 whitespace-nowrap">
@@ -248,7 +258,7 @@ export const DailyTransactionsModal: React.FC<DailyTransactionsModalProps> = ({
                         </span>
                       </>
                     ) : (
-                      <span className="text-sm font-black font-mono text-emerald-700 whitespace-nowrap">
+                      <span className={`text-sm font-black font-mono whitespace-nowrap ${tx.isWalletSettlement ? 'text-slate-400 line-through' : tx.isWallet ? 'text-purple-700' : 'text-emerald-700'}`}>
                         {Math.round(tx.originalAmount).toLocaleString('fr-FR')} HTG
                       </span>
                     )}

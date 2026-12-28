@@ -1,6 +1,6 @@
 import { supabase, isValidUuid } from '../supabase';
 import { getLocalTodayString } from '../utils/dateUtils';
-import { isPaymentCompleted, isWalletDeposit } from '../src/utils/payment';
+import { isPaymentCompleted, isWalletDeposit, isWalletPaymentMethod } from '../src/utils/payment';
 import { parseCancellationInfo } from './cancellationWorkflowService';
 import { formatStudentName } from '../utils/formatters';
 
@@ -320,11 +320,11 @@ export async function computeDailyTransactions(
     }
 
     if (paymentsData && paymentsData.length > 0) {
-      // Filter by status (strictly completed, non-cancelled, non-wallet-deposit), date and campus
+      // Filter by status (strictly completed, non-cancelled, excluding internal wallet-balance settlements already collected during top-up), date and campus
       const datePayments = paymentsData.filter((p: any) => {
         if (!isPaymentCompleted(p)) return false;
         if (parseCancellationInfo(p).isCancelled) return false;
-        if (isWalletDeposit(p)) return false;
+        if (!isWalletDeposit(p) && isWalletPaymentMethod(p)) return false;
 
         // Date check matching any date column
         const isMatched =
@@ -375,12 +375,15 @@ export async function computeDailyTransactions(
         const studentInfo = p.student_id ? studentMap[p.student_id] : null;
         const studentName = studentInfo ? studentInfo.full_name : (p.student_name || defaultStudentLabel);
 
-        let displayNature = p.nature || p.type || p.fee_type || defaultTuitionLabel;
-        const upperNature = String(displayNature).toUpperCase().trim();
-        if (p.fee_type === 'SCOLARITE' || upperNature === 'SCOLARITE' || upperNature === 'TUITION') {
-          displayNature = defaultTuitionLabel;
-        } else if (p.fee_type === 'INSCRIPTION' || upperNature === 'INSCRIPTION') {
-          displayNature = 'Inscription';
+        const isWalletDep = isWalletDeposit(p);
+        let displayNature = isWalletDep ? 'Recharge Portefeuille' : (p.nature || p.type || p.fee_type || defaultTuitionLabel);
+        if (!isWalletDep) {
+          const upperNature = String(displayNature).toUpperCase().trim();
+          if (p.fee_type === 'SCOLARITE' || upperNature === 'SCOLARITE' || upperNature === 'TUITION') {
+            displayNature = defaultTuitionLabel;
+          } else if (p.fee_type === 'INSCRIPTION' || upperNature === 'INSCRIPTION') {
+            displayNature = 'Inscription';
+          }
         }
 
         transactions.push({

@@ -194,7 +194,7 @@ export const StudentCurrencyDiagnosticModal: React.FC<StudentCurrencyDiagnosticM
                 <p className="text-[11px] text-slate-700 mt-0.5 leading-snug">
                   Dossier <strong>{studentName}</strong> :{' '}
                   {isMultiCurrencyEnabled
-                    ? `Total théorique de ${netTheoretical.toLocaleString('fr-FR')} ${primaryCurrency} (au taux ${effectiveRate} G) face à un engagement scellé de ${sealedEngagement.toLocaleString('fr-FR')} ${primaryCurrency}.`
+                    ? `Total théorique de ${netTheoretical.toLocaleString('fr-FR')} ${primaryCurrency} (au taux ${effectiveRate} ${primaryCurrency}) face à un engagement scellé de ${sealedEngagement.toLocaleString('fr-FR')} ${primaryCurrency}.`
                     : `Barème officiel de ${grossTheoretical.toLocaleString('fr-FR')} ${primaryCurrency} face à un engagement net scellé de ${sealedEngagement.toLocaleString('fr-FR')} ${primaryCurrency}.`}
                 </p>
               </div>

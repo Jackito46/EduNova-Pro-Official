@@ -437,7 +437,7 @@ export const DatePickerPill: React.FC<DatePickerPillProps> = ({
 
   const standardFormattedDisplay = useMemo(() => {
     try {
-      if (!selectedDate) return placeholder || 'Sélectionner une date';
+      if (!selectedDate) return placeholder || 'Choisir une date';
       const d = parseISO(selectedDate);
       if (!isValid(d)) return selectedDate;
       return format(d, 'EEE d MMM yyyy', { locale: fr });
@@ -1050,16 +1050,16 @@ export const DatePickerPill: React.FC<DatePickerPillProps> = ({
           className={`
             w-full min-w-0 flex-1 flex items-center justify-between gap-1.5 sm:gap-2 text-left transition-all outline-none select-none overflow-hidden
             ${variant === 'field' 
-              ? 'px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-slate-50 hover:bg-slate-100/90 focus:bg-white text-xs font-bold text-slate-900 rounded-lg sm:rounded-xl border border-slate-200 shadow-2xs hover:border-slate-300' 
+              ? 'px-2.5 sm:px-3 py-1.5 sm:py-2 bg-slate-50 hover:bg-slate-100/90 focus:bg-white text-xs font-bold text-slate-900 rounded-lg sm:rounded-xl border border-slate-200 shadow-2xs hover:border-slate-300' 
               : 'px-3 py-1.5 sm:py-2 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 rounded-full border border-slate-200 shadow-xs hover:border-slate-300'
             }
             ${isOpen ? `ring-2 ${scheme.activeRing} bg-white border-transparent` : ''}
             ${disabled ? 'opacity-50 cursor-not-allowed bg-slate-100' : 'cursor-pointer'}
           `}
         >
-          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-            <div className={`p-1 sm:p-1.5 rounded-lg ${isToday && !isBirthDate ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'} shrink-0`}>
-              <Calendar size={14} className="stroke-[2.2]" />
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
+            <div className={`p-1 rounded-md sm:rounded-lg ${isToday && !isBirthDate ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'} shrink-0`}>
+              <Calendar size={13} className="stroke-[2.2]" />
             </div>
 
             <div className="min-w-0 flex-1 overflow-hidden">
@@ -1069,18 +1069,18 @@ export const DatePickerPill: React.FC<DatePickerPillProps> = ({
                 </div>
               )}
               <div className="flex items-center gap-1.5 min-w-0">
-                {/* Full date format on 2xl, standard on sm/md/lg, concise on mobile */}
-                <span className={`truncate text-xs font-bold sm:font-black ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} hidden 2xl:inline`}>
+                {/* Full date format on 2xl, standard on md+, concise on mobile/compact */}
+                <span className={`truncate whitespace-nowrap text-xs font-bold sm:font-extrabold ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} hidden 2xl:inline`}>
                   {fullFormattedDisplay}
                 </span>
-                <span className={`truncate text-xs font-bold sm:font-black ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} hidden sm:inline 2xl:hidden`}>
-                  {standardFormattedDisplay}
+                <span className={`truncate whitespace-nowrap text-xs font-bold sm:font-extrabold ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} hidden md:inline 2xl:hidden`}>
+                  {size === 'xs' ? shortFormattedDisplay : standardFormattedDisplay}
                 </span>
-                <span className={`truncate text-xs font-bold sm:font-black ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} sm:hidden`}>
+                <span className={`truncate whitespace-nowrap text-xs font-bold ${selectedDate ? 'text-slate-900 capitalize' : 'text-slate-500 font-semibold'} md:hidden`}>
                   {shortFormattedDisplay}
                 </span>
                 {showTodayBadge && isToday && !isBirthDate && (
-                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] sm:text-[9.5px] font-black bg-emerald-100 text-emerald-800 rounded border border-emerald-200/80 hidden xl:inline-flex">
+                  <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-black bg-emerald-100 text-emerald-800 rounded border border-emerald-200/80 hidden 2xl:inline-flex">
                     Aujourd'hui
                   </span>
                 )}

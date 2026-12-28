@@ -241,14 +241,22 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   }>({ inscription: [], scolarite: [], campaigns: [], divers: [], supplies: [] });
   const [activeRevenueModal, setActiveRevenueModal] = useState<'inscription' | 'scolarite' | 'campaigns' | 'divers' | 'supplies' | null>(null);
   const [isReconductionModalOpen, setIsReconductionModalOpen] = useState(false);
+  const dismissedNoticeStorageKey = `edunova_dismissed_other_session_notice_${user?.school_id || 'default'}_${user?.id || 'anon'}`;
   const [otherSessionNotice, setOtherSessionNotice] = useState<OtherSessionNotice | null>(null);
   const [dismissedOtherNoticeKey, setDismissedOtherNoticeKey] = useState<string>(() => {
     try {
-      return sessionStorage.getItem('edunova_dismissed_other_session_notice') || '';
+      return localStorage.getItem(dismissedNoticeStorageKey) || '';
     } catch {
       return '';
     }
   });
+  useEffect(() => {
+    try {
+      setDismissedOtherNoticeKey(localStorage.getItem(dismissedNoticeStorageKey) || '');
+    } catch {
+      setDismissedOtherNoticeKey('');
+    }
+  }, [dismissedNoticeStorageKey]);
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
   const [selectedReassignKeys, setSelectedReassignKeys] = useState<string[]>([]);
   const [reassignSearchQuery, setReassignSearchQuery] = useState('');
@@ -3241,71 +3249,47 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         )}
 
       {otherSessionNotice && canViewFinances && (() => {
-        const noticeKey = `${otherSessionNotice.currentYearId}_${otherSessionNotice.primaryYearId}_${otherSessionNotice.count}_${Math.round(otherSessionNotice.totalHTG)}`;
-        if (dismissedOtherNoticeKey === noticeKey) return null;
         const isPastArrears = Boolean(otherSessionNotice.isPastArrearsSettlement);
         const isViewingOlder = Boolean(otherSessionNotice.isViewingOlderThanSource);
-        const isCalmNotice = isPastArrears || isViewingOlder;
         const eligibleCount = otherSessionNotice.transactions.filter(tx => tx.isEnrolledInTargetYear !== false).length;
+        // Les règlements d'arriérés antérieurs et la consultation d'archives sont normaux :
+        // ils restent audités dans la Direction de l'Économat sans encombrer le Tableau de Bord.
+        if (isPastArrears || isViewingOlder || eligibleCount === 0) return null;
+        const noticeKey = `${otherSessionNotice.currentYearId}_${otherSessionNotice.primaryYearId}_${otherSessionNotice.count}_${Math.round(otherSessionNotice.totalHTG)}`;
+        if (dismissedOtherNoticeKey === noticeKey) return null;
         const verb = otherSessionNotice.count > 1 ? 'concernent' : 'concerne';
         return (
-          <div className={`${isCalmNotice ? 'bg-slate-50/95 border-slate-200' : 'bg-amber-50/90 border-amber-200'} border rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs`}>
-            <div className={`flex items-start sm:items-center gap-2.5 text-xs ${isCalmNotice ? 'text-slate-800' : 'text-amber-950'}`}>
-              {isPastArrears ? (
-                <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
-              ) : isViewingOlder ? (
-                <Info size={16} className="text-indigo-600 shrink-0 mt-0.5 sm:mt-0" />
-              ) : (
-                <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
-              )}
+          <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+            <div className="flex items-start sm:items-center gap-2.5 text-xs text-amber-950">
+              <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
               <p className="font-medium leading-relaxed">
-                {isPastArrears ? (
-                  <>
-                    <strong className="font-black">
-                      {otherSessionNotice.count} règlement{otherSessionNotice.count > 1 ? 's' : ''} d'arriéré{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
-                    </strong>{' '}
-                    comptabilisé{otherSessionNotice.count > 1 ? 's' : ''} sur la session antérieure <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> (isolé{otherSessionNotice.count > 1 ? 's' : ''} de {otherSessionNotice.currentYearLabel}).
-                  </>
-                ) : isViewingOlder ? (
-                  <>
-                    <strong className="font-black">
-                      {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
-                    </strong>{' '}
-                    {otherSessionNotice.count > 1 ? 'appartiennent' : 'appartient'} à la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong> et {otherSessionNotice.count > 1 ? 'restent isolés' : 'reste isolé'} de l'archive <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>.
-                  </>
-                ) : (
-                  <>
-                    <strong className="font-black">
-                      {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
-                    </strong>{' '}
-                    {verb} la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong>. La vue actuelle isole uniquement la session <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>.
-                  </>
-                )}
+                <strong className="font-black">
+                  {otherSessionNotice.count} encaissement{otherSessionNotice.count > 1 ? 's' : ''} récent{otherSessionNotice.count > 1 ? 's' : ''} ({Math.round(otherSessionNotice.totalHTG).toLocaleString('fr-FR')} HTG)
+                </strong>{' '}
+                {verb} la session <strong className="font-black">{otherSessionNotice.primaryYearLabel}</strong>. La vue actuelle isole uniquement la session <strong className="font-black">{otherSessionNotice.currentYearLabel}</strong>.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {!isPastArrears && !isViewingOlder && eligibleCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const eligibleTxs = otherSessionNotice.transactions.filter(tx => tx.isEnrolledInTargetYear !== false);
-                    const initialKeys = eligibleTxs.length === 1
-                      ? [`${eligibleTxs[0].isSupply ? 'sup' : 'pay'}-${eligibleTxs[0].id}`]
-                      : [];
-                    setSelectedReassignKeys(initialKeys);
-                    setReassignSearchQuery('');
-                    setIsReassignModalOpen(true);
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
-                >
-                  <CheckCircle2 size={13} />
-                  <span>Rattacher à {otherSessionNotice.currentYearLabel}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const eligibleTxs = otherSessionNotice.transactions.filter(tx => tx.isEnrolledInTargetYear !== false);
+                  const initialKeys = eligibleTxs.length === 1
+                    ? [`${eligibleTxs[0].isSupply ? 'sup' : 'pay'}-${eligibleTxs[0].id}`]
+                    : [];
+                  setSelectedReassignKeys(initialKeys);
+                  setReassignSearchQuery('');
+                  setIsReassignModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
+              >
+                <CheckCircle2 size={13} />
+                <span>Rattacher à {otherSessionNotice.currentYearLabel}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => handleSelectAcademicYear(otherSessionNotice.primaryYearId)}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs ${isCalmNotice ? 'bg-slate-800 hover:bg-slate-900' : 'bg-amber-600 hover:bg-amber-700'}`}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl transition-colors cursor-pointer shadow-xs"
               >
                 <span>Voir {otherSessionNotice.primaryYearLabel}</span>
                 <ArrowRight size={13} />
@@ -3315,11 +3299,11 @@ const Dashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 onClick={() => {
                   setDismissedOtherNoticeKey(noticeKey);
                   try {
-                    sessionStorage.setItem('edunova_dismissed_other_session_notice', noticeKey);
+                    localStorage.setItem(dismissedNoticeStorageKey, noticeKey);
                   } catch {}
                 }}
                 className="inline-flex items-center justify-center p-1.5 text-slate-400 hover:text-slate-700 hover:bg-white/80 rounded-xl transition-colors cursor-pointer"
-                title="Masquer cette notification"
+                title="Masquer cette notification jusqu'à un nouvel événement"
                 aria-label="Masquer"
               >
                 <X size={14} />

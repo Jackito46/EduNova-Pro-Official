@@ -42,6 +42,8 @@ export interface PaymentConfirmationModalProps {
   currency: 'HTG' | 'USD' | string;
   amountHTG?: number;
   amountUSD?: number;
+  isFeePlannedInUSD?: boolean;
+  plannedUSDAmount?: number;
   exchangeRate?: number;
   paymentMethod: string;
   activeGateway?: string;
@@ -67,6 +69,8 @@ export const PaymentConfirmationModal: React.FC<PaymentConfirmationModalProps> =
   currency,
   amountHTG,
   amountUSD,
+  isFeePlannedInUSD = false,
+  plannedUSDAmount = 0,
   exchangeRate = 132.50,
   paymentMethod,
   referenceNumber,
@@ -81,9 +85,12 @@ export const PaymentConfirmationModal: React.FC<PaymentConfirmationModalProps> =
 
   const formattedName = formatStudentName(student.last_name, student.first_name);
   const studentInitials = `${student.first_name?.[0] || ''}${student.last_name?.[0] || ''}`.toUpperCase() || 'EL';
-  const matricule = student.code || student.reference_number || (student.id ? student.id.slice(0, 8) : '');
+  const matricule = student.reference_number || student.code || (student.id ? student.id.slice(0, 8) : '');
   const resolvedClass = student.class_name || student.classe || 'Non assignée';
   const studentLower = terminology.student?.toLowerCase() || 'élève';
+  const studentPossessive = /^[aeiouyéèêëàâîïôùûh]/i.test(studentLower)
+    ? `de l'${studentLower}`
+    : `du ${studentLower}`;
 
   const isMonCash = paymentMethod === 'MonCash';
   const isCash = paymentMethod === 'Cash' || paymentMethod === 'Espèces';
@@ -92,6 +99,7 @@ export const PaymentConfirmationModal: React.FC<PaymentConfirmationModalProps> =
   const isWallet = paymentMethod === 'Portefeuille';
 
   const isUSD = currency === 'USD';
+  const showForeignEquivalent = isUSD || isFeePlannedInUSD || plannedUSDAmount > 0;
   const displayHTG = isUSD 
     ? (amountHTG !== undefined ? amountHTG : Math.round(amount * exchangeRate))
     : amount;
@@ -201,14 +209,16 @@ export const PaymentConfirmationModal: React.FC<PaymentConfirmationModalProps> =
                 Total perçu
               </span>
               <div className="text-right">
-                <div className="text-2xl font-black text-slate-900 font-mono tracking-tight leading-none whitespace-nowrap">
-                  {amount.toLocaleString()} <span className="text-indigo-600 text-lg">{currency}</span>
+                <div className="text-2xl font-black text-slate-900 font-mono tracking-tight leading-none whitespace-nowrap tabular-nums">
+                  {amount.toLocaleString('fr-FR', isUSD ? { minimumFractionDigits: 0, maximumFractionDigits: 2 } : undefined)} <span className="text-indigo-600 text-lg">{currency}</span>
                 </div>
-                <span className="text-[10.5px] font-semibold text-slate-500 block mt-1 font-mono">
-                  {isUSD
-                    ? `≈ ${displayHTG.toLocaleString()} HTG (taux ${exchangeRate})`
-                    : `≈ $${displayUSD.toLocaleString()} USD`}
-                </span>
+                {showForeignEquivalent && (
+                  <span className="text-[10.5px] font-semibold text-slate-500 block mt-1 font-mono tabular-nums">
+                    {isUSD
+                      ? `≈ ${displayHTG.toLocaleString('fr-FR')} HTG (taux 1 USD = ${exchangeRate} HTG)`
+                      : `≈ $${displayUSD.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD${plannedUSDAmount > 0 ? ` • barème $${plannedUSDAmount.toLocaleString('fr-FR')} USD` : ''} (taux ${exchangeRate})`}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -246,7 +256,7 @@ export const PaymentConfirmationModal: React.FC<PaymentConfirmationModalProps> =
 
           {/* Note concise */}
           <p className="text-[10.5px] text-slate-500 text-center leading-tight">
-            Un reçu scellé avec QR code mettra instantanément à jour le dossier de l'{studentLower}.
+            Un reçu scellé avec QR code mettra instantanément à jour le dossier {studentPossessive}.
           </p>
         </div>
 

@@ -776,10 +776,13 @@
     }
 
     // Interception native des erreurs de préchargement de modules Vite (Nouveau déploiement)
-    window.addEventListener('vite:preloadError', function(event) {
-      event.preventDefault();
+    // IMPORTANT: Ne jamais appeler event.preventDefault() ici, sinon Vite résout l'import dynamique
+    // avec `undefined`, provoquant TypeError: Cannot read properties of undefined (reading 'default').
+    window.addEventListener('vite:preloadError', function() {
       logDiag('VITE_PRELOAD_ERR', 'Événement vite:preloadError intercepté suite à une mise à jour de chunks');
-      performAutoHeal('Chunk Vite renouvelé');
+      if (navigator.onLine !== false) {
+        performAutoHeal('Error loading dynamically imported module');
+      }
     });
 
     // Capture des erreurs de chargement de ressources en phase de capture (pour diagnostic)

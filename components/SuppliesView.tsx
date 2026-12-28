@@ -278,14 +278,19 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         }
       }
 
+      const effCampusId = resolveEffectiveCampusId(user, currentCampusId, campuses);
+      const allowUntaggedCampus = shouldIncludeUntaggedCampusRows(effCampusId, campuses);
+
       let catData;
       try {
         let query = supabase.from('supply_catalog')
           .select('*')
           .eq('school_id', user.school_id);
           
-        if (currentCampusId) {
-          query = query.or(`campus_id.eq.${currentCampusId},campus_id.is.null`);
+        if (effCampusId) {
+          query = allowUntaggedCampus
+            ? query.or(`campus_id.eq.${effCampusId},campus_id.is.null`)
+            : query.eq('campus_id', effCampusId);
         }
           
         query = query.order('category', { ascending: true })
@@ -301,7 +306,11 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
           let fallback = supabase.from('supply_catalog')
             .select('*')
             .eq('school_id', user.school_id);
-          if (currentCampusId) fallback = fallback.or(`campus_id.eq.${currentCampusId},campus_id.is.null`);
+          if (effCampusId) {
+            fallback = allowUntaggedCampus
+              ? fallback.or(`campus_id.eq.${effCampusId},campus_id.is.null`)
+              : fallback.eq('campus_id', effCampusId);
+          }
           fallback = fallback.order('category', { ascending: true })
             .order('label', { ascending: true });
             
@@ -314,7 +323,11 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         let fallback = supabase.from('supply_catalog')
           .select('*')
           .eq('school_id', user.school_id);
-        if (currentCampusId) fallback = fallback.or(`campus_id.eq.${currentCampusId},campus_id.is.null`);
+        if (effCampusId) {
+          fallback = allowUntaggedCampus
+            ? fallback.or(`campus_id.eq.${effCampusId},campus_id.is.null`)
+            : fallback.eq('campus_id', effCampusId);
+        }
         fallback = fallback.order('category', { ascending: true })
           .order('label', { ascending: true });
           
@@ -329,36 +342,67 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         setCatalog(normalizedCatalog);
       }
 
-      // 4. Fetch Purchase History (from expenses)
+      const effectiveYearId = currentYearId || selectedYearId;
+      const targetYearObj = finalYears.find((y: any) => y.id === effectiveYearId) || academicYears.find((y: any) => y.id === effectiveYearId);
+      const suppliesScope = getAcademicYearScope(finalYears.length > 0 ? finalYears : academicYears, targetYearObj);
+
+      // 4. Fetch Purchase History (from expenses) - isolé par école, annexe et session
       let expensesQuery = supabase
         .from('expenses')
         .select('*')
         .eq('school_id', user.school_id);
       
-      if (currentCampusId) {
-        expensesQuery = expensesQuery.eq('campus_id', currentCampusId);
+      if (effCampusId) {
+        expensesQuery = allowUntaggedCampus
+          ? expensesQuery.or(`campus_id.eq.${effCampusId},campus_id.is.null`)
+          : expensesQuery.eq('campus_id', effCampusId);
+      }
+
+      if (effectiveYearId) {
+        if (suppliesScope.allowUntaggedLegacy) {
+          expensesQuery = expensesQuery.or(`academic_year_id.eq.${effectiveYearId},academic_year_id.is.null`);
+        } else {
+          expensesQuery = expensesQuery.eq('academic_year_id', effectiveYearId);
+        }
       }
       
-      const { data: expensesData } = await expensesQuery
+      const { data: expensesData, error: expensesErr } = await expensesQuery
         .or('label.ilike.%ACHAT STOCK%,label.ilike.%AJUSTEMENT STOCK%')
         .order('expense_date', { ascending: false });
-      setPurchaseHistory(expensesData || []);
+
+      if (expensesErr && (expensesErr.code === '42703' || expensesErr.message?.includes('schema cache'))) {
+        let fbExp = supabase
+          .from('expenses')
+          .select('*')
+          .eq('school_id', user.school_id);
+        if (effCampusId) {
+          fbExp = allowUntaggedCampus
+            ? fbExp.or(`campus_id.eq.${effCampusId},campus_id.is.null`)
+            : fbExp.eq('campus_id', effCampusId);
+        }
+        const { data: fbExpData } = await fbExp
+          .or('label.ilike.%ACHAT STOCK%,label.ilike.%AJUSTEMENT STOCK%')
+          .order('expense_date', { ascending: false });
+        setPurchaseHistory((fbExpData || []).filter((e: any) =>
+          !effectiveYearId || e.academic_year_id === effectiveYearId || (suppliesScope.allowUntaggedLegacy && !e.academic_year_id)
+        ));
+      } else {
+        setPurchaseHistory(expensesData || []);
+      }
 
       let clsQuery = supabase
         .from('classes')
         .select('*')
         .eq('school_id', user.school_id);
         
-      if (currentCampusId) {
-        clsQuery = clsQuery.eq('campus_id', currentCampusId);
+      if (effCampusId) {
+        clsQuery = allowUntaggedCampus
+          ? clsQuery.or(`campus_id.eq.${effCampusId},campus_id.is.null`)
+          : clsQuery.eq('campus_id', effCampusId);
       }
       
       const { data: clsData } = await clsQuery.order('name');
       if (clsData) setClasses(clsData);
-
-      const effectiveYearId = currentYearId || selectedYearId;
-      const targetYearObj = finalYears.find((y: any) => y.id === effectiveYearId) || academicYears.find((y: any) => y.id === effectiveYearId);
-      const suppliesScope = getAcademicYearScope(finalYears.length > 0 ? finalYears : academicYears, targetYearObj);
 
       if (effectiveYearId) {
         let supData;
@@ -469,7 +513,7 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [user.school_id, selectedYearId, currentCampusId]);
+  }, [user.school_id, user.campus_id, selectedYearId, currentCampusId, campuses]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -493,13 +537,14 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
         const { data } = await supabase
           .from('students')
           .select('id, first_name, last_name')
+          .eq('school_id', user.school_id)
           .eq('class_id', modalClassId)
           .order('last_name');
         setAvailableStudents(data || []);
       }
     };
     loadStudents();
-  }, [modalClassId]);
+  }, [modalClassId, user.school_id]);
 
   // --- GESTION & ERGONOMIE DES FOURNISSEURS ET RÉAPPROVISIONNEMENTS ---
   const knownSuppliers = useMemo(() => {
@@ -545,24 +590,58 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
     const item = catalog.find(i => i.id === itemId);
     if (!item) return null;
 
-    const lastExp = purchaseHistory.find(p => p.label && p.label.toLowerCase().includes(item.label.toLowerCase()));
+    const targetLabel = item.label.trim().toLowerCase();
+    const extractPurchasedName = (rawLabel: string) =>
+      rawLabel
+        .replace(/^(ACHAT|AJUSTEMENT)\s+STOCK\s*:\s*/i, '')
+        .replace(/\s*\([^)]*\)\s*$/, '')
+        .trim()
+        .toLowerCase();
+
+    const lastExp =
+      purchaseHistory.find(p => p.label && extractPurchasedName(p.label) === targetLabel) ||
+      purchaseHistory.find(p => p.label && p.label.toLowerCase().includes(targetLabel));
     if (!lastExp) return null;
 
     let supplier = '';
     let unitCost = 0;
-    if (lastExp.description) {
-      const suppMatch = lastExp.description.match(/Fournisseur:\s*([^.]+)/i);
+    const desc = String(lastExp.description || '');
+    const lbl = String(lastExp.label || '');
+
+    if (desc) {
+      const suppMatch = desc.match(/Fournisseur:\s*([^.]+)/i);
       if (suppMatch && suppMatch[1]) supplier = suppMatch[1].trim();
 
-      const costMatch = lastExp.description.match(/Coût unitaire:\s*([\d.]+)/i);
-      if (costMatch && costMatch[1]) unitCost = parseFloat(costMatch[1]);
+      const costMatch = desc.match(/(?:Coût unitaire|P\.U)\s*:\s*([\d\s\u00A0\u202F.,]+)/i);
+      if (costMatch && costMatch[1]) {
+        const cleaned = costMatch[1]
+          .replace(/[\s\u00A0\u202F]/g, '')
+          .replace(/,(?=\d{3}(?:\D|$))/g, '')
+          .replace(',', '.')
+          .replace(/\.+$/, '');
+        const parsed = parseFloat(cleaned);
+        if (Number.isFinite(parsed) && parsed > 0) unitCost = parsed;
+      }
+    }
+
+    const qtyMatch = lbl.match(/\((\d+(?:[.,]\d+)?)\s*(?:unit|pi[eè]ce|bo[iî]te|kit|lot|cahier|ex|rame|aune|paire|\+)?/i);
+    const parsedQty = qtyMatch ? parseFloat(qtyMatch[1].replace(',', '.')) : 0;
+    const totalAmount = Number(lastExp.amount || 0);
+
+    // Garde-fou : si la regex de coût unitaire a été tronquée (ex: "3" au lieu de "3 000"),
+    // on recalcule le coût réel à partir du montant total / quantité de la dépense.
+    if (totalAmount > 0 && parsedQty > 0) {
+      const derivedUnit = Math.round((totalAmount / parsedQty) * 100) / 100;
+      if (!unitCost || Math.abs(unitCost * parsedQty - totalAmount) > totalAmount * 0.08) {
+        unitCost = derivedUnit;
+      }
     }
 
     return {
       supplier,
       unitCost: unitCost || (item.unit_price ? Math.round(item.unit_price * 0.6) : 0),
       date: lastExp.expense_date,
-      amount: lastExp.amount
+      amount: totalAmount
     };
   }, [catalog, purchaseHistory]);
 
@@ -1718,6 +1797,45 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
   }, [groupedRecords]);
 
+  const selectedYearObj = useMemo(
+    () => academicYears.find((y: any) => y.id === selectedYearId) || null,
+    [academicYears, selectedYearId]
+  );
+
+  // Statistiques d'inventaire strictement mutuellement exclusives (Services exclus des ruptures)
+  const inventoryStats = useMemo(() => {
+    const isService = (i: CatalogItem) => i.category === 'Service';
+    const physicalItems = catalog.filter(i => !isService(i));
+    const serviceItems = catalog.filter(isService);
+    const outOfStockItems = physicalItems.filter(i => (i.stock_quantity || 0) <= 0);
+    const lowStockItems = physicalItems.filter(
+      i => (i.stock_quantity || 0) > 0 && (i.stock_quantity || 0) <= (i.low_stock_threshold || 5)
+    );
+    const inStockItems = physicalItems.filter(
+      i => (i.stock_quantity || 0) > (i.low_stock_threshold || 5)
+    );
+    const totalUnitsInStock = physicalItems.reduce((acc, i) => acc + (i.stock_quantity || 0), 0);
+    const totalValue = physicalItems.reduce((acc, i) => acc + ((i.stock_quantity || 0) * (i.unit_price || 0)), 0);
+    const totalEstimatedCost = physicalItems.reduce((acc, i) => {
+      const lastInfo = getLastPurchaseInfo(i.id);
+      const buyCost = lastInfo?.unitCost || (i.unit_price ? i.unit_price * 0.6 : 0);
+      return acc + ((i.stock_quantity || 0) * buyCost);
+    }, 0);
+    const totalPotentialMargin = Math.max(0, totalValue - totalEstimatedCost);
+
+    return {
+      physicalItems,
+      serviceItems,
+      outOfStockItems,
+      lowStockItems,
+      inStockItems,
+      alertCount: outOfStockItems.length + lowStockItems.length,
+      totalUnitsInStock,
+      totalValue,
+      totalPotentialMargin
+    };
+  }, [catalog, getLastPurchaseInfo]);
+
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const toggleGroup = (key: string) => {
@@ -1913,20 +2031,15 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
   };
 
   const renderInventoryView = () => {
-    const lowStockItems = catalog.filter(i => i.stock_quantity !== undefined && i.stock_quantity <= (i.low_stock_threshold || 0));
-    const outOfStockItems = catalog.filter(i => (i.stock_quantity || 0) <= 0);
-    const inStockItems = catalog.filter(i => (i.stock_quantity || 0) > (i.low_stock_threshold || 0));
-    
-    const totalUnitsInStock = catalog.reduce((acc, i) => acc + (i.stock_quantity || 0), 0);
-    const totalValue = catalog.reduce((acc, i) => acc + ((i.stock_quantity || 0) * (i.unit_price || 0)), 0);
-    
-    // Estimated purchase cost calculation
-    const totalEstimatedCost = catalog.reduce((acc, i) => {
-      const lastInfo = getLastPurchaseInfo(i.id);
-      const buyCost = lastInfo?.unitCost || (i.unit_price ? i.unit_price * 0.6 : 0);
-      return acc + ((i.stock_quantity || 0) * buyCost);
-    }, 0);
-    const totalPotentialMargin = Math.max(0, totalValue - totalEstimatedCost);
+    const {
+      serviceItems,
+      outOfStockItems,
+      lowStockItems,
+      inStockItems,
+      totalUnitsInStock,
+      totalValue,
+      totalPotentialMargin
+    } = inventoryStats;
 
     let filteredInventory = catalog;
     
@@ -1935,24 +2048,25 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
       filteredInventory = filteredInventory.filter(i => i.category === inventoryCategoryFilter);
     }
 
-    // Filter by stock status
+    // Filter by stock status (Services exclus des alertes de stock physique)
     if (inventoryFilter === 'low') {
-      filteredInventory = filteredInventory.filter(i => i.stock_quantity !== undefined && i.stock_quantity <= (i.low_stock_threshold || 0) && (i.stock_quantity || 0) > 0);
+      filteredInventory = filteredInventory.filter(
+        i => i.category !== 'Service' && (i.stock_quantity || 0) > 0 && (i.stock_quantity || 0) <= (i.low_stock_threshold || 5)
+      );
     } else if (inventoryFilter === 'out') {
-      filteredInventory = filteredInventory.filter(i => (i.stock_quantity || 0) <= 0);
+      filteredInventory = filteredInventory.filter(i => i.category !== 'Service' && (i.stock_quantity || 0) <= 0);
     } else if (inventoryFilter === 'ok') {
-      filteredInventory = filteredInventory.filter(i => (i.stock_quantity || 0) > (i.low_stock_threshold || 0));
+      filteredInventory = filteredInventory.filter(i => i.category !== 'Service' && (i.stock_quantity || 0) > (i.low_stock_threshold || 5));
     }
 
     if (inventorySearch) {
+      const q = inventorySearch.toLowerCase();
       filteredInventory = filteredInventory.filter(i => 
-        i.label.toLowerCase().includes(inventorySearch.toLowerCase()) ||
-        i.category.toLowerCase().includes(inventorySearch.toLowerCase()) ||
-        (i.discipline_name && i.discipline_name.toLowerCase().includes(inventorySearch.toLowerCase()))
+        i.label.toLowerCase().includes(q) ||
+        i.category.toLowerCase().includes(q) ||
+        (i.discipline_name && i.discipline_name.toLowerCase().includes(q))
       );
     }
-    
-    const lowStockCount = lowStockItems.length + outOfStockItems.length;
     
     // Pagination de l'inventaire
     const totalInventoryPages = Math.max(1, Math.ceil(filteredInventory.length / inventoryPerPage));
@@ -1970,395 +2084,224 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
     const totalSupplierExpense = filteredHistory.reduce((acc, p) => acc + (p.amount || 0), 0);
 
     return (
-      <div className="space-y-5 animate-in fade-in duration-300">
-        
-        {/* BANNIÈRE ACTIONS COMPACTE */}
-        <div className="bg-slate-900 text-white rounded-2xl p-4 md:p-5 shadow-md border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 bg-indigo-500/20 text-indigo-300 rounded-xl flex items-center justify-center shrink-0 border border-indigo-400/30">
-              <Package size={22} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-lg font-bold text-white tracking-tight">Inventaire & Stocks</h3>
-                {knownSuppliers.length > 0 && (
-                  <span className="text-[10px] font-semibold text-slate-300 bg-slate-800 px-2 py-0.5 rounded-md border border-slate-700">
-                    {knownSuppliers.length} fournisseur(s)
-                  </span>
-                )}
-                {!canEditPrices && (
-                  <span className="text-[10px] font-medium text-amber-300 bg-amber-500/20 border border-amber-400/30 px-2 py-0.5 rounded-md flex items-center gap-1">
-                    <Lock size={10} /> Tarifs verrouillés
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
+      <div className="space-y-3 animate-in fade-in duration-300">
 
-          <div className="flex items-center gap-2.5 w-full md:w-auto">
-            {/* Re-vérification & Harmonisation des Unités */}
-            <button
-              onClick={() => setShowUnitHarmonizerModal(true)}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs rounded-xl border border-slate-700 transition-all flex items-center gap-1.5 active:scale-95 shadow-2xs cursor-pointer"
-              title="Re-vérifier et harmoniser les unités de mesure de chaque article (Aunes, Rames, Exemplaires, Boîtes, etc.)"
-            >
-              <Layers size={14} className="text-amber-400" />
-              <span>Unités</span>
-            </button>
-
-            {/* Fiche A4 (Impression inventaire physique) */}
-            <button
-              onClick={() => setShowInventorySheetModal(true)}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs rounded-xl border border-slate-700 transition-all flex items-center gap-1.5 active:scale-95 shadow-2xs cursor-pointer"
-              title="Imprimer la fiche d'inventaire A4 pour comptage physique"
-            >
-              <Printer size={14} className="text-indigo-300" />
-              <span>Fiche A4</span>
-            </button>
-
-            {/* BOUTON FUSIONNÉ : BON DE COMMANDE & APPROVISIONNEMENT */}
-            <div className="relative inline-flex items-stretch rounded-xl shadow-sm">
-              {/* Action Principale : Ouvre le Bon de Commande */}
-              <button
-                onClick={() => {
-                  setPurchaseMode('batch');
-                  if (batchItems.length === 0 || (batchItems.length === 1 && !batchItems[0].item_id)) {
-                    setBatchItems([{ item_id: '', quantity: '10', unit_cost: '' }]);
-                  }
-                  if (!batchSupplier && knownSuppliers.length > 0) setBatchSupplier(knownSuppliers[0]);
-                  setShowPurchaseModal(true);
-                  setShowSupplyMenu(false);
-                }}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-l-xl transition-all flex items-center gap-2 active:scale-95 cursor-pointer border-r border-indigo-700/60"
-                title="Créer un bon de commande ou réapprovisionner le stock"
-              >
-                <Plus size={14} className="text-white" />
-                <span>Bon de Commande</span>
-                {lowStockCount > 0 && (
-                  <span 
-                    className="bg-amber-400 text-slate-950 font-black text-[10px] px-1.5 py-0.2 rounded-full shadow-2xs animate-pulse ml-0.5"
-                    title={`${lowStockCount} article(s) sous le seuil critique d'alerte`}
-                  >
-                    {lowStockCount}
-                  </span>
-                )}
-              </button>
-
-              {/* Menu déroulant pour accès rapide (Ruptures ou Unitaire) */}
-              <button
-                type="button"
-                onClick={() => setShowSupplyMenu(!showSupplyMenu)}
-                className="px-2.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-indigo-100 hover:text-white rounded-r-xl transition-all flex items-center justify-center cursor-pointer active:scale-95"
-                title="Options rapides d'approvisionnement"
-                aria-expanded={showSupplyMenu}
-              >
-                <ChevronDown size={14} className={`transition-transform duration-200 ${showSupplyMenu ? 'rotate-180' : ''}`} />
-              </button>
-
-              {/* MENU DÉROULANT DES ACTIONS D'APPROVISIONNEMENT */}
-              {showSupplyMenu && (
-                <>
-                  <div 
-                    className="fixed inset-0 z-40" 
-                    onClick={() => setShowSupplyMenu(false)} 
-                  />
-                  <div className="absolute right-0 top-full mt-2 w-64 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-50 p-1.5 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-slate-800">
-                      Modes d'Approvisionnement
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPurchaseMode('batch');
-                        if (batchItems.length === 0 || (batchItems.length === 1 && !batchItems[0].item_id)) {
-                          setBatchItems([{ item_id: '', quantity: '10', unit_cost: '' }]);
-                        }
-                        if (!batchSupplier && knownSuppliers.length > 0) setBatchSupplier(knownSuppliers[0]);
-                        setShowPurchaseModal(true);
-                        setShowSupplyMenu(false);
-                      }}
-                      className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800/90 rounded-xl transition-colors flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <FileText size={15} className="text-indigo-400 shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold">Bon de Commande Groupé</div>
-                        <div className="text-[10px] text-slate-400 font-normal">Multi-articles avec totaux en temps réel</div>
-                      </div>
-                    </button>
-
-                    {lowStockCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowSupplyMenu(false);
-                          handleFillLowStockBatch();
-                        }}
-                        className="w-full text-left px-3 py-2 text-xs font-semibold text-amber-300 hover:text-amber-200 hover:bg-amber-950/40 rounded-xl transition-colors flex items-center gap-2.5 cursor-pointer mt-0.5 border border-amber-500/20"
-                      >
-                        <Zap size={15} className="text-amber-400 shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <div className="font-bold flex items-center gap-1.5">
-                            <span>Pré-remplir Ruptures</span>
-                            <span className="bg-amber-400 text-slate-950 text-[9px] font-black px-1.5 py-0.2 rounded-full">
-                              {lowStockCount}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-amber-400/70 font-normal">Charge tous les articles sous seuil</div>
-                        </div>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPurchaseMode('single');
-                        setPurchaseFormData({
-                          item_id: '',
-                          quantity: '10',
-                          unit_cost: '',
-                          supplier: knownSuppliers[0] || '',
-                          date: new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0]
-                        });
-                        setShowPurchaseModal(true);
-                        setShowSupplyMenu(false);
-                      }}
-                      className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800/90 rounded-xl transition-colors flex items-center gap-2.5 cursor-pointer mt-0.5"
-                    >
-                      <Plus size={15} className="text-slate-400 shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold">Achat Direct Rapide</div>
-                        <div className="text-[10px] text-slate-400 font-normal">Entrée simple d'un seul article</div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowUnitHarmonizerModal(true);
-                        setShowSupplyMenu(false);
-                      }}
-                      className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800/90 rounded-xl transition-colors flex items-center gap-2.5 cursor-pointer mt-0.5 border-t border-slate-800/80 pt-2"
-                    >
-                      <Layers size={15} className="text-amber-400 shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold">Re-vérifier les Unités</div>
-                        <div className="text-[10px] text-slate-400 font-normal">Harmoniser les unités de tous les articles</div>
-                      </div>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* KPI CARDS ÉPURÉES */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+        {/* KPI CARDS COMPACTES & ÉPURÉES */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
           <div 
             onClick={() => { setInventoryFilter('all'); setInventoryCategoryFilter('Tous'); }}
-            className={`p-4 rounded-2xl bg-white border transition-all cursor-pointer ${inventoryFilter === 'all' && inventoryCategoryFilter === 'Tous' ? 'border-slate-900 ring-2 ring-slate-900/10 shadow-sm' : 'border-slate-200 hover:border-slate-300'}`}
+            className={`p-3 sm:p-3.5 rounded-xl bg-white border transition-all cursor-pointer flex items-center justify-between gap-2 min-w-0 ${inventoryFilter === 'all' && inventoryCategoryFilter === 'Tous' ? 'border-slate-900 ring-2 ring-slate-900/10 shadow-xs' : 'border-slate-200/80 hover:border-slate-300'}`}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Matériels</span>
-              <div className="p-1.5 bg-slate-100 text-slate-600 rounded-lg"><Package size={16} /></div>
+            <div className="min-w-0">
+              <p className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-1 truncate">Articles</p>
+              <p className="text-lg sm:text-xl font-black text-slate-900 tabular-nums leading-tight">
+                {catalog.length} <span className="text-[10px] font-semibold text-slate-400">réf.</span>
+              </p>
+              <p className="text-[10px] text-slate-500 mt-0.5 font-medium truncate">
+                {totalUnitsInStock.toLocaleString()} en stock{serviceItems.length > 0 ? ` · ${serviceItems.length} serv.` : ''}
+              </p>
             </div>
-            <div className="flex items-baseline gap-1.5 mt-2">
-              <p className="text-2xl font-black text-slate-900 font-mono">{catalog.length}</p>
-              <span className="text-xs text-slate-500">articles</span>
+            <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+              <Package size={17} />
             </div>
-            <p className="text-[11px] text-slate-500 mt-1 font-medium truncate">{totalUnitsInStock.toLocaleString()} unités & articles au total</p>
-            {distinctUnitsSummary.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 mt-1 text-[10px] text-slate-500 font-medium">
-                {distinctUnitsSummary.slice(0, 2).map(([u, count]) => (
-                  <span key={u} className="bg-slate-100 text-slate-700 px-1.5 py-0.2 rounded font-mono font-bold">
-                    {count} {u}
-                  </span>
-                ))}
-                {distinctUnitsSummary.length > 2 && (
-                  <span className="text-slate-400 text-[10px]">+{distinctUnitsSummary.length - 2}</span>
-                )}
-              </div>
-            )}
           </div>
 
           <div 
             onClick={() => setInventoryFilter('low')}
-            className={`p-4 rounded-2xl bg-white border transition-all cursor-pointer ${inventoryFilter === 'low' ? 'border-amber-500 ring-2 ring-amber-500/10 shadow-sm' : 'border-slate-200 hover:border-amber-300'}`}
+            className={`p-3 sm:p-3.5 rounded-xl bg-white border border-l-[3px] border-l-amber-500 transition-all cursor-pointer flex items-center justify-between gap-2 min-w-0 ${inventoryFilter === 'low' ? 'border-amber-500 ring-2 ring-amber-500/10 shadow-xs' : 'border-slate-200/80 hover:border-amber-300'}`}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Stock Bas</span>
-              <div className="p-1.5 bg-amber-50 text-amber-600 rounded-lg"><AlertCircle size={16} /></div>
+            <div className="min-w-0">
+              <p className="text-[9.5px] font-bold text-amber-600 uppercase tracking-wider leading-none mb-1 truncate">Stock Bas</p>
+              <p className="text-lg sm:text-xl font-black text-amber-600 tabular-nums leading-tight">
+                {lowStockItems.length} <span className="text-[10px] font-semibold text-amber-600/70">sous seuil</span>
+              </p>
+              <p className="text-[10px] text-amber-700/80 mt-0.5 font-medium truncate">À réapprovisionner</p>
             </div>
-            <div className="flex items-baseline gap-1.5 mt-2">
-              <p className="text-2xl font-black text-amber-600 font-mono">{lowStockItems.length}</p>
-              <span className="text-xs text-amber-700/80">sous seuil</span>
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <AlertCircle size={17} />
             </div>
-            <p className="text-[11px] text-amber-700/90 mt-1 font-medium">À réapprovisionner</p>
           </div>
 
           <div 
             onClick={() => setInventoryFilter('out')}
-            className={`p-4 rounded-2xl bg-white border transition-all cursor-pointer ${inventoryFilter === 'out' ? 'border-rose-500 ring-2 ring-rose-500/10 shadow-sm' : 'border-slate-200 hover:border-rose-300'}`}
+            className={`p-3 sm:p-3.5 rounded-xl bg-white border border-l-[3px] border-l-rose-500 transition-all cursor-pointer flex items-center justify-between gap-2 min-w-0 ${inventoryFilter === 'out' ? 'border-rose-500 ring-2 ring-rose-500/10 shadow-xs' : 'border-slate-200/80 hover:border-rose-300'}`}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider">Ruptures</span>
-              <div className="p-1.5 bg-rose-50 text-rose-600 rounded-lg"><Archive size={16} /></div>
+            <div className="min-w-0">
+              <p className="text-[9.5px] font-bold text-rose-600 uppercase tracking-wider leading-none mb-1 truncate">Ruptures</p>
+              <p className="text-lg sm:text-xl font-black text-rose-600 tabular-nums leading-tight">
+                {outOfStockItems.length} <span className="text-[10px] font-semibold text-rose-600/70">à zéro</span>
+              </p>
+              <p className="text-[10px] text-rose-700/80 mt-0.5 font-medium truncate">{deferredDeliveries.length} différée(s)</p>
             </div>
-            <div className="flex items-baseline gap-1.5 mt-2">
-              <p className="text-2xl font-black text-rose-600 font-mono">{outOfStockItems.length}</p>
-              <span className="text-xs text-rose-700/80">à zéro</span>
+            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+              <Archive size={17} />
             </div>
-            <p className="text-[11px] text-rose-700/90 mt-1 font-medium">{deferredDeliveries.length} différée(s)</p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white border border-slate-200">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Valeur du Stock</span>
-              <div className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg"><DollarSign size={16} /></div>
+          <div className="p-3 sm:p-3.5 rounded-xl bg-white border border-slate-200/80 border-l-[3px] border-l-emerald-500 flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0">
+              <p className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-1 truncate">Valeur Stock</p>
+              <p className="text-lg sm:text-xl font-black text-slate-900 tabular-nums leading-tight truncate">
+                {totalValue.toLocaleString()} <span className="text-[10px] font-semibold text-slate-400">HTG</span>
+              </p>
+              <p className="text-[10px] text-emerald-600 mt-0.5 font-semibold tabular-nums truncate">
+                +{totalPotentialMargin.toLocaleString()} HTG marge
+              </p>
             </div>
-            <div className="flex items-baseline gap-1 mt-2">
-              <p className="text-2xl font-black text-slate-900 font-mono">{totalValue.toLocaleString()}</p>
-              <span className="text-xs text-slate-500 font-bold">HTG</span>
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <DollarSign size={17} />
             </div>
-            <p className="text-[11px] text-emerald-600 mt-1 font-semibold font-mono">+{totalPotentialMargin.toLocaleString()} HTG marge</p>
           </div>
         </div>
 
-        {/* SUB-TABS ÉPURÉS */}
-        <div className="bg-white p-2 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-1 bg-slate-100/80 p-1 rounded-xl w-full md:w-auto overflow-x-auto">
+        {/* SUB-TABS COMPACTS */}
+        <div className="bg-white p-1.5 sm:p-2 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
+          <div className="flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl w-full md:w-auto overflow-x-auto no-scrollbar">
             <button
+              type="button"
               onClick={() => setInventorySubTab('stock')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 inventorySubTab === 'stock'
-                  ? 'bg-slate-900 text-white shadow-xs'
+                  ? 'bg-slate-900 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
-              <Package size={15} />
+              <Package size={14} />
               <span>État des Stocks</span>
-              <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${inventorySubTab === 'stock' ? 'bg-indigo-500 text-white' : 'bg-slate-200 text-slate-700'}`}>
+              <span className={`px-1.5 py-0.2 rounded-md text-[10px] tabular-nums ${inventorySubTab === 'stock' ? 'bg-indigo-500 text-white' : 'bg-slate-200 text-slate-700'}`}>
                 {catalog.length}
               </span>
             </button>
 
             <button
+              type="button"
               onClick={() => setInventorySubTab('purchases')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 inventorySubTab === 'purchases'
-                  ? 'bg-slate-900 text-white shadow-xs'
+                  ? 'bg-slate-900 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
-              <Truck size={15} />
+              <Truck size={14} />
               <span>Journal Achats</span>
-              <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${inventorySubTab === 'purchases' ? 'bg-indigo-500 text-white' : 'bg-slate-200 text-slate-700'}`}>
+              <span className={`px-1.5 py-0.2 rounded-md text-[10px] tabular-nums ${inventorySubTab === 'purchases' ? 'bg-indigo-500 text-white' : 'bg-slate-200 text-slate-700'}`}>
                 {purchaseHistory.length}
               </span>
             </button>
 
             {deferredDeliveries.length > 0 && (
               <button
+                type="button"
                 onClick={() => setInventorySubTab('deliveries')}
-                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   inventorySubTab === 'deliveries'
-                    ? 'bg-amber-500 text-slate-950 shadow-xs font-bold'
+                    ? 'bg-amber-500 text-slate-950 shadow-2xs'
                     : 'text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100'
                 }`}
               >
-                <Clock size={15} />
+                <Clock size={14} />
                 <span>Livraisons Différées</span>
-                <span className="px-1.5 py-0.2 rounded-md text-[10px] bg-amber-950 text-white font-mono font-bold">
+                <span className="px-1.5 py-0.2 rounded-md text-[10px] bg-amber-950 text-white tabular-nums font-bold">
                   {deferredDeliveries.length}
                 </span>
               </button>
             )}
 
             <button
+              type="button"
               onClick={() => setInventorySubTab('combined')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 inventorySubTab === 'combined'
-                  ? 'bg-slate-900 text-white shadow-xs'
+                  ? 'bg-slate-900 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
-              <LayoutGrid size={15} />
+              <LayoutGrid size={14} />
               <span>Vue Mixte</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2 self-end md:self-auto">
+          <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
+            <div className="w-44">
+              <AcademicSessionPill
+                academicYears={academicYears}
+                selectedYearId={selectedYearId}
+                onSelectYear={(yearId) => setSelectedYearId(yearId)}
+                size="sm"
+                colorScheme="slate"
+              />
+            </div>
             <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
               <button
+                type="button"
                 onClick={() => setInventoryViewMode('table')}
-                className={`p-1.5 rounded-md transition-colors ${inventoryViewMode === 'table' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-400 hover:text-slate-700'}`}
+                className={`p-1.5 rounded-md transition-colors cursor-pointer ${inventoryViewMode === 'table' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-400 hover:text-slate-700'}`}
                 title="Tableau"
               >
-                <ListFilter size={15} />
+                <ListFilter size={14} />
               </button>
               <button
+                type="button"
                 onClick={() => setInventoryViewMode('grid')}
-                className={`p-1.5 rounded-md transition-colors ${inventoryViewMode === 'grid' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-400 hover:text-slate-700'}`}
+                className={`p-1.5 rounded-md transition-colors cursor-pointer ${inventoryViewMode === 'grid' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-400 hover:text-slate-700'}`}
                 title="Grille"
               >
-                <LayoutGrid size={15} />
+                <LayoutGrid size={14} />
               </button>
-            </div>
-
-            <div className="text-xs font-bold text-slate-600 px-3 py-1 bg-slate-50 rounded-lg border border-slate-200 font-mono">
-              <span className="text-emerald-600">{totalValue.toLocaleString()} HTG</span>
             </div>
           </div>
         </div>
 
         {/* TAB 1: ÉTAT ACTUEL DES STOCKS & TARIFS */}
         {(inventorySubTab === 'stock' || inventorySubTab === 'combined') && (
-          <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-hidden">
             
-            {/* TOOLBAR FLUIDE ET ÉPURÉE */}
-            <div className="p-3.5 border-b border-slate-100 bg-slate-50/50 space-y-2.5">
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-                {/* RECHERCHE */}
-                <div className="relative flex-1 sm:w-72">
+            {/* TOOLBAR COMPACTE */}
+            <div className="p-2.5 sm:p-3 border-b border-slate-100 bg-slate-50/60 space-y-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-0">
                   <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     placeholder="Rechercher un matériel..."
-                    className="pl-8 pr-7 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-indigo-600 w-full"
+                    className="pl-8 pr-7 h-8.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-indigo-600 w-full"
                     value={inventorySearch}
                     onChange={(e) => setInventorySearch(e.target.value)}
                   />
                   {inventorySearch && (
-                    <button onClick={() => setInventorySearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                    <button type="button" onClick={() => setInventorySearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
                       <X size={13} />
                     </button>
                   )}
                 </div>
 
                 {/* FILTRES STATUTS */}
-                <div className="flex items-center bg-slate-200/70 p-1 rounded-xl text-xs font-semibold">
+                <div className="flex items-center bg-slate-200/70 p-0.5 rounded-xl text-[11px] font-semibold overflow-x-auto no-scrollbar shrink-0">
                   <button
+                    type="button"
                     onClick={() => setInventoryFilter('all')}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${inventoryFilter === 'all' ? 'bg-white text-slate-900 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+                    className={`px-2.5 py-1 rounded-lg transition-all whitespace-nowrap cursor-pointer ${inventoryFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs font-bold' : 'text-slate-600 hover:text-slate-900'}`}
                   >
-                    Tous
+                    Tous ({catalog.length})
                   </button>
                   <button
+                    type="button"
                     onClick={() => setInventoryFilter('ok')}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${inventoryFilter === 'ok' ? 'bg-emerald-600 text-white font-bold shadow-xs' : 'text-emerald-800 hover:text-emerald-950'}`}
+                    className={`px-2.5 py-1 rounded-lg transition-all whitespace-nowrap cursor-pointer ${inventoryFilter === 'ok' ? 'bg-emerald-600 text-white font-bold shadow-2xs' : 'text-emerald-800 hover:text-emerald-950'}`}
                   >
                     En Stock ({inStockItems.length})
                   </button>
                   <button
+                    type="button"
                     onClick={() => setInventoryFilter('low')}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${inventoryFilter === 'low' ? 'bg-amber-500 text-slate-950 font-bold shadow-xs' : 'text-amber-800 hover:text-amber-950'}`}
+                    className={`px-2.5 py-1 rounded-lg transition-all whitespace-nowrap cursor-pointer ${inventoryFilter === 'low' ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs' : 'text-amber-800 hover:text-amber-950'}`}
                   >
                     Stock Bas ({lowStockItems.length})
                   </button>
                   <button
+                    type="button"
                     onClick={() => setInventoryFilter('out')}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${inventoryFilter === 'out' ? 'bg-rose-600 text-white font-bold shadow-xs' : 'text-rose-800 hover:text-rose-950'}`}
+                    className={`px-2.5 py-1 rounded-lg transition-all whitespace-nowrap cursor-pointer ${inventoryFilter === 'out' ? 'bg-rose-600 text-white font-bold shadow-2xs' : 'text-rose-800 hover:text-rose-950'}`}
                   >
                     Rupture ({outOfStockItems.length})
                   </button>
@@ -2366,17 +2309,18 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               {/* CATÉGORIES CHIPS */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px] no-scrollbar">
                 <button
+                  type="button"
                   onClick={() => setInventoryCategoryFilter('Tous')}
-                  className={`px-2.5 py-1 rounded-lg font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                  className={`px-2.5 py-1 rounded-lg font-bold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
                     inventoryCategoryFilter === 'Tous'
-                      ? 'bg-slate-900 text-white shadow-xs'
+                      ? 'bg-slate-900 text-white shadow-2xs'
                       : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
                   }`}
                 >
                   <span>Tous</span>
-                  <span className="px-1.5 py-0.2 bg-slate-200/50 rounded text-[10px] font-mono">
+                  <span className={`px-1.5 py-0.2 rounded text-[10px] tabular-nums ${inventoryCategoryFilter === 'Tous' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
                     {catalog.length}
                   </span>
                 </button>
@@ -2387,11 +2331,12 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
                   return (
                     <button
+                      type="button"
                       key={cat}
                       onClick={() => setInventoryCategoryFilter(cat)}
-                      className={`px-2.5 py-1 rounded-lg font-medium whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                      className={`px-2.5 py-1 rounded-lg font-medium whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
                         inventoryCategoryFilter === cat
-                          ? 'bg-indigo-600 text-white font-bold shadow-xs'
+                          ? 'bg-indigo-600 text-white font-bold shadow-2xs'
                           : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
                       }`}
                     >
@@ -2403,7 +2348,7 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                       {cat === 'Mobilier & Entretien' && <Armchair size={12} />}
                       {cat === 'Sport & Loisirs' && <Trophy size={12} />}
                       <span>{cat}</span>
-                      <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${inventoryCategoryFilter === cat ? 'bg-indigo-800 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                      <span className={`px-1.5 py-0.2 rounded text-[10px] tabular-nums ${inventoryCategoryFilter === cat ? 'bg-indigo-800 text-white' : 'bg-slate-100 text-slate-600'}`}>
                         {countInCat}
                       </span>
                     </button>
@@ -2412,26 +2357,27 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
             </div>
 
-            {/* VUE TABLEAU */}
+            {/* VUE TABLEAU COMPACTE (ZÉRO DÉBORDEMENT) */}
             {inventoryViewMode === 'table' ? (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="bg-slate-50/80 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
-                      <th className="px-4 py-3">Matériel</th>
-                      <th className="px-4 py-3">Dernier Fournisseur</th>
-                      <th className="px-4 py-3 text-right">Prix Achat</th>
-                      <th className="px-4 py-3 text-right">Prix Vente</th>
-                      <th className="px-4 py-3 text-right">Marge</th>
-                      <th className="px-4 py-3 text-center">Stock</th>
-                      <th className="px-4 py-3 text-center">Statut</th>
-                      <th className="px-4 py-3 text-center">Actions</th>
+                    <tr className="bg-slate-900 text-[10px] font-bold text-slate-200 uppercase tracking-wider">
+                      <th className="px-3 py-2.5">Matériel</th>
+                      <th className="px-2.5 py-2.5 whitespace-nowrap">Fournisseur</th>
+                      <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Achat</th>
+                      <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Vente</th>
+                      <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Marge</th>
+                      <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Stock</th>
+                      <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Statut</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {paginatedInventory.map((item) => {
-                      const isOut = (item.stock_quantity || 0) <= 0;
-                      const isLow = !isOut && item.stock_quantity !== undefined && item.stock_quantity <= (item.low_stock_threshold || 0);
+                      const isService = item.category === 'Service';
+                      const isOut = !isService && (item.stock_quantity || 0) <= 0;
+                      const isLow = !isService && !isOut && item.stock_quantity !== undefined && item.stock_quantity <= (item.low_stock_threshold || 5);
                       const lastInfo = getLastPurchaseInfo(item.id);
                       const buyCost = lastInfo?.unitCost || 0;
                       const sellPrice = item.unit_price || 0;
@@ -2442,159 +2388,171 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                       const stockRatio = threshold > 0 ? Math.min(100, Math.round((stockQty / (threshold * 2)) * 100)) : 100;
 
                       return (
-                        <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="px-5 py-3.5">
-                            <div className="font-extrabold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
-                              <span>{item.label}</span>
+                        <tr key={item.id} className="hover:bg-indigo-50/25 transition-colors">
+                          <td className="px-3 py-2.5 max-w-[240px]">
+                            <div className="font-bold text-slate-900 text-xs leading-snug line-clamp-2" title={item.label}>
+                              {item.label}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
                               <button
                                 type="button"
                                 onClick={() => {
                                   setQuickUnitItem(item);
                                   setQuickUnitValue(getItemUnitMeasure(item));
                                 }}
-                                className="text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md border border-indigo-200 transition-colors flex items-center gap-1 cursor-pointer"
-                                title={`Unité : ${getItemUnitMeasure(item)} — Cliquer pour changer`}
+                                className="text-[9.5px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.2 rounded border border-indigo-200/80 transition-colors inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+                                title={`Unité : ${getItemUnitMeasure(item)}`}
                               >
                                 <span>{getItemUnitMeasure(item)}</span>
-                                <Edit2 size={9} className="opacity-60" />
+                                <Edit2 size={8} className="opacity-60" />
                               </button>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                              <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                              <span className="text-[9.5px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded border border-slate-200/70 whitespace-nowrap">
                                 {item.category}
                               </span>
                               {getItemCleanDiscipline(item) && (
-                                <span className="text-[10px] font-medium text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                                <span className="text-[9.5px] font-medium text-indigo-600 bg-indigo-50/70 px-1.5 py-0.2 rounded border border-indigo-100 truncate max-w-[120px]">
                                   {getItemCleanDiscipline(item)}
                                 </span>
                               )}
                             </div>
                           </td>
 
-                          <td className="px-5 py-3.5">
+                          <td className="px-2.5 py-2.5 whitespace-nowrap">
                             {lastInfo?.supplier ? (
                               <div>
-                                <div className="font-bold text-slate-800 flex items-center gap-1">
-                                  <Truck size={12} className="text-slate-400 shrink-0" />
-                                  <span>{lastInfo.supplier}</span>
+                                <div className="font-semibold text-slate-800 text-[11px] flex items-center gap-1 max-w-[140px] truncate" title={lastInfo.supplier}>
+                                  <Truck size={11} className="text-slate-400 shrink-0" />
+                                  <span className="truncate">{lastInfo.supplier}</span>
                                 </div>
-                                <div className="text-[10px] font-medium text-slate-400">
-                                  Le {new Date(lastInfo.date).toLocaleDateString('fr-FR')}
+                                <div className="text-[9.5px] text-slate-400">
+                                  {new Date(lastInfo.date).toLocaleDateString('fr-FR')}
                                 </div>
                               </div>
                             ) : (
-                              <span className="text-slate-400 italic text-[11px]">Aucun achat enregistré</span>
+                              <span className="text-slate-400 italic text-[10.5px]">—</span>
                             )}
                           </td>
 
-                          <td className="px-5 py-3.5 text-right font-mono font-bold">
+                          <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
                             {buyCost > 0 ? (
-                              <span className="text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 text-xs">
-                                {buyCost.toLocaleString()} HTG
+                              <span className="text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200 text-[11px] font-bold inline-block">
+                                {buyCost.toLocaleString()} G
                               </span>
                             ) : (
-                              <span className="text-slate-400 text-[11px] italic">Non renseigné</span>
+                              <span className="text-slate-400 text-[10.5px]">—</span>
                             )}
                           </td>
 
-                          <td className="px-5 py-3.5 text-right font-mono font-bold">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <span className="text-slate-900 font-black text-sm">
-                                {sellPrice.toLocaleString()} HTG
+                          <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <span className="text-slate-900 font-black text-xs">
+                                {sellPrice.toLocaleString()} G
                               </span>
                               {canEditPrices ? (
                                 <button
+                                  type="button"
                                   onClick={() => setEditingPriceItem({
                                     id: item.id,
                                     label: item.label,
                                     current_price: sellPrice,
                                     new_price: sellPrice.toString()
                                   })}
-                                  className="p-1 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors"
-                                  title="Modifier le prix de vente au catalogue"
+                                  className="p-1 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-md transition-colors cursor-pointer"
+                                  title="Modifier le prix de vente"
                                 >
-                                  <Edit2 size={14} />
+                                  <Edit2 size={12} />
                                 </button>
                               ) : (
-                                <span title="Réservé à la Direction/Économe" className="text-slate-300">
-                                  <Lock size={12} />
+                                <span title="Tarif verrouillé" className="text-slate-300">
+                                  <Lock size={11} />
                                 </span>
                               )}
                             </div>
                           </td>
 
-                          <td className="px-5 py-3.5 text-right font-mono font-bold">
-                            {buyCost > 0 ? (
+                          <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
+                            {buyCost > 0 && !isService ? (
                               <div>
-                                <div className={`text-xs ${margin >= 0 ? 'text-emerald-600 font-black' : 'text-rose-600 font-black'}`}>
-                                  {margin >= 0 ? '+' : ''}{margin.toLocaleString()} HTG
+                                <div className={`text-[11px] font-black ${margin >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                  {margin >= 0 ? '+' : ''}{margin.toLocaleString()} G
                                 </div>
-                                <div className={`text-[10px] ${margin >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                                  ({marginPct}%)
+                                <div className={`text-[9.5px] font-semibold ${margin >= 0 ? 'text-emerald-700/80' : 'text-rose-700/80'}`}>
+                                  {marginPct}%
                                 </div>
                               </div>
                             ) : (
-                              <span className="text-slate-400 text-[10px] italic">—</span>
+                              <span className="text-slate-400 text-[10.5px]">—</span>
                             )}
                           </td>
 
-                          <td className="px-5 py-3.5 text-center min-w-[140px]">
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between font-mono text-xs">
-                                <span className={`font-black ${isOut ? 'text-rose-600' : isLow ? 'text-amber-600' : 'text-slate-900'}`}>
-                                  {formatQuantityWithUnit(stockQty, getItemUnitMeasure(item))}
-                                </span>
-                                <span className="text-[10px] text-slate-400 font-sans font-bold">
-                                  Min: {threshold}
-                                </span>
+                          <td className="px-2.5 py-2.5 text-center whitespace-nowrap min-w-[105px]">
+                            {isService ? (
+                              <span className="text-[10px] font-semibold text-indigo-600">Illimité</span>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 font-mono text-[10.5px]">
+                                  <span className={`font-black ${isOut ? 'text-rose-600' : isLow ? 'text-amber-600' : 'text-slate-900'}`}>
+                                    {formatQuantityWithUnit(stockQty, getItemUnitMeasure(item))}
+                                  </span>
+                                  <span className="text-[9.5px] text-slate-400 font-sans font-semibold">
+                                    Min:{threshold}
+                                  </span>
+                                </div>
+                                <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                  <div 
+                                    className={`h-full rounded-full transition-all duration-300 ${
+                                      isOut ? 'bg-rose-500' :
+                                      isLow ? 'bg-amber-500' :
+                                      'bg-emerald-500'
+                                    }`}
+                                    style={{ width: `${isOut ? 4 : Math.max(8, stockRatio)}%` }}
+                                  />
+                                </div>
                               </div>
-                              <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                                <div 
-                                  className={`h-full rounded-full transition-all duration-300 ${
-                                    isOut ? 'bg-rose-500 w-0' :
-                                    isLow ? 'bg-amber-500' :
-                                    'bg-emerald-500'
-                                  }`}
-                                  style={{ width: `${isOut ? 4 : Math.max(8, stockRatio)}%` }}
-                                />
-                              </div>
-                            </div>
+                            )}
                           </td>
 
-                          <td className="px-5 py-3.5 text-center">
-                            {isOut ? (
-                              <span className="px-3 py-1 bg-rose-100 text-rose-800 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 border border-rose-200 shadow-sm">
-                                <Archive size={11} /> Rupture
+                          <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
+                            {isService ? (
+                              <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-md text-[9.5px] font-black uppercase inline-flex items-center gap-1 border border-indigo-200/80">
+                                Service
+                              </span>
+                            ) : isOut ? (
+                              <span className="px-2 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[9.5px] font-black uppercase inline-flex items-center gap-1 border border-rose-200">
+                                <Archive size={10} /> Rupture
                               </span>
                             ) : isLow ? (
-                              <span className="px-3 py-1 bg-amber-100 text-amber-900 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 border border-amber-200 shadow-sm">
-                                <AlertCircle size={11} /> Stock Bas
+                              <span className="px-2 py-0.5 bg-amber-50 text-amber-800 rounded-md text-[9.5px] font-black uppercase inline-flex items-center gap-1 border border-amber-200">
+                                <AlertCircle size={10} /> Bas
                               </span>
                             ) : (
-                              <span className="px-3 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 border border-emerald-200 shadow-sm">
-                                <CheckCircle2 size={11} /> En Stock
+                              <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-[9.5px] font-black uppercase inline-flex items-center gap-1 border border-emerald-200">
+                                <CheckCircle2 size={10} /> OK
                               </span>
                             )}
                           </td>
 
-                          <td className="px-5 py-3.5 text-center">
-                            <div className="flex items-center justify-center gap-1.5">
-                              <button 
-                                onClick={() => handleQuickRestock(item)}
-                                className="px-2.5 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-all border border-indigo-200 flex items-center gap-1 active:scale-95 shadow-sm"
-                                title="Réapprovisionner auprès d'un fournisseur"
-                              >
-                                <Plus size={13} />
-                                <span>Achat</span>
-                              </button>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {!isService && (
+                                <button 
+                                  type="button"
+                                  onClick={() => handleQuickRestock(item)}
+                                  className="px-2 py-1 text-[10.5px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-all border border-indigo-200 inline-flex items-center gap-1 active:scale-95 cursor-pointer"
+                                  title="Réapprovisionner"
+                                >
+                                  <Plus size={12} />
+                                  <span>Achat</span>
+                                </button>
+                              )}
 
                               <button 
+                                type="button"
                                 onClick={() => setAdjustingStockItem(item)}
-                                className="px-2.5 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-all border border-slate-200 flex items-center gap-1 active:scale-95 shadow-sm"
-                                title="Ajuster manuellement suite à comptage physique"
+                                className="p-1.5 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-all border border-slate-200 inline-flex items-center justify-center active:scale-95 cursor-pointer"
+                                title="Ajuster le stock physique"
                               >
                                 <ClipboardCheck size={13} />
-                                <span>Ajuster</span>
                               </button>
                             </div>
                           </td>
@@ -2612,104 +2570,112 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </table>
               </div>
             ) : (
-              /* VUE GRILLE DE CARTES ERGONOMIQUE */
-              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              /* VUE GRILLE DE CARTES COMPACTE */
+              <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {paginatedInventory.map(item => {
-                  const isOut = (item.stock_quantity || 0) <= 0;
-                  const isLow = !isOut && item.stock_quantity !== undefined && item.stock_quantity <= (item.low_stock_threshold || 0);
+                  const isService = item.category === 'Service';
+                  const isOut = !isService && (item.stock_quantity || 0) <= 0;
+                  const isLow = !isService && !isOut && item.stock_quantity !== undefined && item.stock_quantity <= (item.low_stock_threshold || 5);
                   const lastInfo = getLastPurchaseInfo(item.id);
                   const buyCost = lastInfo?.unitCost || 0;
                   const sellPrice = item.unit_price || 0;
                   const margin = sellPrice - buyCost;
                   const stockQty = item.stock_quantity ?? 0;
-                  const threshold = item.low_stock_threshold || 5;
 
                   return (
                     <div 
                       key={item.id}
-                      className="bg-white rounded-2xl border border-slate-200 p-4.5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between space-y-4"
+                      className="bg-white rounded-xl border border-slate-200/80 p-3.5 shadow-2xs hover:shadow-sm transition-all flex flex-col justify-between space-y-3"
                     >
-                      <div className="space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg font-extrabold text-[10px] uppercase border border-slate-200">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md font-bold text-[9.5px] uppercase border border-slate-200">
                             {item.category}
                           </span>
-                          {isOut ? (
-                            <span className="px-2.5 py-0.5 bg-rose-100 text-rose-800 rounded-md text-[10px] font-black uppercase">
+                          {isService ? (
+                            <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-md text-[9.5px] font-black uppercase border border-indigo-200">
+                              Service
+                            </span>
+                          ) : isOut ? (
+                            <span className="px-2 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[9.5px] font-black uppercase border border-rose-200">
                               Rupture
                             </span>
                           ) : isLow ? (
-                            <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 rounded-md text-[10px] font-black uppercase">
+                            <span className="px-2 py-0.5 bg-amber-50 text-amber-800 rounded-md text-[9.5px] font-black uppercase border border-amber-200">
                               Stock Bas
                             </span>
                           ) : (
-                            <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 rounded-md text-[10px] font-black uppercase">
+                            <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-[9.5px] font-black uppercase border border-emerald-200">
                               En Stock
                             </span>
                           )}
                         </div>
 
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <h5 className="font-black text-slate-900 text-sm leading-snug">
-                              {item.label}
-                            </h5>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuickUnitItem(item);
-                                setQuickUnitValue(getItemUnitMeasure(item));
-                              }}
-                              className="text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.2 rounded border border-indigo-200 transition-colors flex items-center gap-0.5 cursor-pointer"
-                              title={`Unité : ${getItemUnitMeasure(item)} — Cliquer pour changer`}
-                            >
-                              <span>{getItemUnitMeasure(item)}</span>
-                              <Edit2 size={8} className="opacity-60" />
-                            </button>
-                          </div>
-                          {getItemCleanDiscipline(item) && (
-                            <p className="text-[11px] font-semibold text-indigo-600 mt-0.5">
-                              {getItemCleanDiscipline(item)}
-                            </p>
-                          )}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h5 className="font-bold text-slate-900 text-[13px] leading-snug">
+                            {item.label}
+                          </h5>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickUnitItem(item);
+                              setQuickUnitValue(getItemUnitMeasure(item));
+                            }}
+                            className="text-[9.5px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.2 rounded border border-indigo-200 transition-colors inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <span>{getItemUnitMeasure(item)}</span>
+                            <Edit2 size={8} className="opacity-60" />
+                          </button>
                         </div>
+                        {getItemCleanDiscipline(item) && (
+                          <p className="text-[10.5px] font-semibold text-indigo-600">
+                            {getItemCleanDiscipline(item)}
+                          </p>
+                        )}
                       </div>
 
-                      {/* STATS & VALORISATION CARD */}
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 space-y-2 text-xs">
+                      <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 space-y-1.5 text-xs">
                         <div className="flex items-center justify-between">
-                          <span className="text-slate-500 font-medium">Prix Vente :</span>
-                          <span className="font-black font-mono text-slate-900">{sellPrice.toLocaleString()} HTG</span>
+                          <span className="text-slate-500 font-medium">Prix Vente</span>
+                          <span className="font-black font-mono text-slate-900 tabular-nums">{sellPrice.toLocaleString()} HTG</span>
                         </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-500 font-medium">Stock Physique :</span>
-                          <span className={`font-black font-mono text-sm ${isOut ? 'text-rose-600' : isLow ? 'text-amber-600' : 'text-slate-900'}`}>
-                            {formatQuantityWithUnit(stockQty, getItemUnitMeasure(item))}
-                          </span>
-                        </div>
-                        {buyCost > 0 && (
+                        {!isService && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-500 font-medium">Stock</span>
+                            <span className={`font-black font-mono text-xs tabular-nums ${isOut ? 'text-rose-600' : isLow ? 'text-amber-600' : 'text-slate-900'}`}>
+                              {formatQuantityWithUnit(stockQty, getItemUnitMeasure(item))}
+                            </span>
+                          </div>
+                        )}
+                        {buyCost > 0 && !isService && (
                           <div className="flex items-center justify-between pt-1 border-t border-slate-200/60">
-                            <span className="text-slate-500 font-medium">Marge brute :</span>
-                            <span className="font-bold font-mono text-emerald-600">+{margin.toLocaleString()} HTG</span>
+                            <span className="text-slate-500 font-medium">Marge</span>
+                            <span className={`font-bold font-mono tabular-nums ${margin >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                              {margin >= 0 ? '+' : ''}{margin.toLocaleString()} HTG
+                            </span>
                           </div>
                         )}
                       </div>
 
-                      {/* CARD ACTIONS */}
-                      <div className="flex items-center gap-2 pt-1">
+                      <div className="flex items-center gap-1.5">
+                        {!isService && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickRestock(item)}
+                            className="flex-1 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Plus size={13} />
+                            <span>Achat</span>
+                          </button>
+                        )}
                         <button
-                          onClick={() => handleQuickRestock(item)}
-                          className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 shadow-sm"
-                        >
-                          <Plus size={14} />
-                          <span>Achat Fournisseur</span>
-                        </button>
-                        <button
+                          type="button"
                           onClick={() => setAdjustingStockItem(item)}
-                          className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all border border-slate-200"
-                          title="Ajuster le stock"
+                          className={`${isService ? 'flex-1' : 'px-3'} py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg transition-all border border-slate-200 flex items-center justify-center gap-1 cursor-pointer`}
+                          title="Ajuster"
                         >
-                          <ClipboardCheck size={14} />
+                          <ClipboardCheck size={13} />
+                          {isService && <span>Ajuster</span>}
                         </button>
                       </div>
                     </div>
@@ -2735,111 +2701,119 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         {/* TAB 2: JOURNAL D'ACHAT FOURNISSEURS */}
         {(inventorySubTab === 'purchases' || inventorySubTab === 'combined') && (
-          <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
-            <div className="p-3.5 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 bg-rose-50 text-rose-600 rounded-xl flex items-center justify-center border border-rose-100 font-bold shrink-0">
-                  <Truck size={18} />
+          <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-hidden">
+            <div className="p-2.5 sm:p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 bg-rose-50 text-rose-600 rounded-lg flex items-center justify-center border border-rose-100 shrink-0">
+                  <Truck size={15} />
                 </div>
-                <div>
-                  <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                    <span>Journal des Achats</span>
-                    <span className="text-xs font-bold text-slate-400 font-mono">({filteredHistory.length})</span>
-                  </h4>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-bold text-slate-900 text-sm">Journal des Achats</h4>
+                  <span className="text-[11px] font-bold text-slate-500 bg-slate-200/70 px-2 py-0.5 rounded-md tabular-nums">
+                    {filteredHistory.length}
+                  </span>
+                  {totalSupplierExpense > 0 && (
+                    <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md font-mono tabular-nums whitespace-nowrap">
+                      −{totalSupplierExpense.toLocaleString()} HTG
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* FILTRE PAR FOURNISSEUR ET RECAP FINANCIER */}
-              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-                {supplierHistoryFilter !== 'Tous' && (
-                  <div className="text-xs font-bold text-rose-900 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 flex items-center gap-1">
-                    <span>Total:</span>
-                    <span className="font-mono font-black text-rose-700">-{totalSupplierExpense.toLocaleString()} HTG</span>
-                  </div>
-                )}
-
-                <div className="w-full sm:w-56">
-                  <SelectPill
-                    options={[
-                      { value: 'Tous', label: 'Tous les Fournisseurs' },
-                      ...knownSuppliers.map(s => ({ value: s, label: s }))
-                    ]}
-                    value={supplierHistoryFilter}
-                    onChange={(val) => setSupplierHistoryFilter(val)}
-                    icon={Truck}
-                    variant="field"
-                    size="xs"
-                    colorScheme="rose"
-                    className="w-full"
-                    searchable={knownSuppliers.length > 5}
-                  />
-                </div>
+              <div className="w-full sm:w-56">
+                <SelectPill
+                  options={[
+                    { value: 'Tous', label: 'Tous les Fournisseurs' },
+                    ...knownSuppliers.map(s => ({ value: s, label: s }))
+                  ]}
+                  value={supplierHistoryFilter}
+                  onChange={(val) => setSupplierHistoryFilter(val)}
+                  icon={Truck}
+                  variant="field"
+                  size="xs"
+                  colorScheme="rose"
+                  className="w-full"
+                  searchable={knownSuppliers.length > 5}
+                />
               </div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/80 text-[10px] font-black text-slate-400 uppercase tracking-wider border-b border-slate-100">
-                    <th className="px-5 py-3.5">Date & Saisie</th>
-                    <th className="px-5 py-3.5">Fournisseur</th>
-                    <th className="px-5 py-3.5">Libellé & Quantité</th>
-                    <th className="px-5 py-3.5">Catégorie Comptable</th>
-                    <th className="px-5 py-3.5 text-right">Somme Décaissée de Caisse</th>
+                  <tr className="bg-slate-900 text-[10px] font-bold text-slate-200 uppercase tracking-wider">
+                    <th className="px-3.5 py-2.5 whitespace-nowrap">Date</th>
+                    <th className="px-3.5 py-2.5 whitespace-nowrap">Fournisseur</th>
+                    <th className="px-3.5 py-2.5">Article &amp; Détail</th>
+                    <th className="px-3.5 py-2.5 whitespace-nowrap">Catégorie</th>
+                    <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Décaissé</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {filteredHistory.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-6 py-16 text-center text-slate-400 text-xs font-bold">
-                        <Archive size={32} className="mx-auto text-slate-200 mb-2" />
-                        Aucun achat ou décaissement enregistré pour ce filtre.
+                      <td colSpan={5} className="px-6 py-12 text-center text-slate-400 text-xs font-bold">
+                        <Archive size={28} className="mx-auto text-slate-200 mb-2" />
+                        Aucun achat enregistré pour cette sélection.
                       </td>
                     </tr>
                   ) : (
-                    filteredHistory.map((p) => (
-                      <tr key={p.id} className="hover:bg-rose-50/20 transition-colors">
-                        <td className="px-5 py-3.5 whitespace-nowrap">
-                          <div className="font-extrabold text-slate-800">
-                            {new Date(p.expense_date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })}
-                          </div>
-                          <div className="text-[10px] font-mono text-slate-400">
-                            Ref: {p.id.slice(0, 8)}
-                          </div>
-                        </td>
+                    filteredHistory.map((p) => {
+                      const desc = String(p.description || '');
+                      const match = desc.match(/Fournisseur:\s*([^.]+)/i);
+                      const supplierName = match ? match[1].trim() : 'Fournisseur Général';
+                      const cleanLabel = String(p.label || '')
+                        .replace(/^(ACHAT|AJUSTEMENT)\s+STOCK\s*:\s*/i, '')
+                        .trim();
+                      const cleanDetail = desc
+                        .replace(/Fournisseur:\s*[^.]+\.?\s*/i, '')
+                        .trim();
+                      const isAdjustment = /^AJUSTEMENT\s+STOCK/i.test(String(p.label || ''));
 
-                        <td className="px-5 py-3.5">
-                          {(() => {
-                            const desc = p.description || '';
-                            const match = desc.match(/Fournisseur:\s*([^.]+)/i);
-                            const supplierName = match ? match[1].trim() : 'Fournisseur Général';
-                            return (
-                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-800 font-bold text-xs rounded-lg border border-slate-200">
-                                <Truck size={13} className="text-slate-500" />
-                                <span>{supplierName}</span>
-                              </div>
-                            );
-                          })()}
-                        </td>
+                      return (
+                        <tr key={p.id} className="hover:bg-rose-50/20 transition-colors">
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <div className="font-bold text-slate-800">
+                              {new Date(p.expense_date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                              {p.id.slice(0, 8)}
+                            </div>
+                          </td>
 
-                        <td className="px-5 py-3.5">
-                          <div className="font-extrabold text-slate-900">{p.label}</div>
-                          <div className="text-[11px] font-medium text-slate-500 mt-0.5">{p.description}</div>
-                        </td>
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-slate-100 text-slate-800 font-semibold text-[11px] rounded-md border border-slate-200 max-w-[180px] truncate" title={supplierName}>
+                              <Truck size={11} className="text-slate-500 shrink-0" />
+                              <span className="truncate">{supplierName}</span>
+                            </span>
+                          </td>
 
-                        <td className="px-5 py-3.5">
-                          <span className="px-2.5 py-1 bg-slate-100 text-slate-600 font-semibold text-[10px] rounded-md border border-slate-200 uppercase">
-                            {p.category_legacy || 'Fournitures Scolaires'}
-                          </span>
-                        </td>
+                          <td className="px-3.5 py-2.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`text-[9px] font-black uppercase px-1.5 py-0.2 rounded border shrink-0 ${isAdjustment ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}`}>
+                                {isAdjustment ? 'Ajust.' : 'Achat'}
+                              </span>
+                              <span className="font-bold text-slate-900">{cleanLabel}</span>
+                            </div>
+                            {cleanDetail && (
+                              <div className="text-[10.5px] font-medium text-slate-500 mt-0.5">{cleanDetail}</div>
+                            )}
+                          </td>
 
-                        <td className="px-5 py-3.5 text-right whitespace-nowrap font-mono">
-                          <span className="text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl font-black text-sm inline-block shadow-xs">
-                            -{p.amount.toLocaleString()} HTG
-                          </span>
-                        </td>
-                      </tr>
-                    ))
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <span className="px-2 py-0.5 bg-slate-100 text-slate-600 font-semibold text-[10px] rounded-md border border-slate-200 uppercase inline-block">
+                              {p.category_legacy || 'Fournitures'}
+                            </span>
+                          </td>
+
+                          <td className="px-3.5 py-2.5 text-right whitespace-nowrap font-mono tabular-nums">
+                            <span className="text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg font-black text-xs inline-block">
+                              −{Number(p.amount || 0).toLocaleString()} HTG
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -2849,82 +2823,97 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
         {/* TAB 3: LIVRAISONS DIFFÉRÉES ÉLÈVES */}
         {(inventorySubTab === 'deliveries' || (inventorySubTab === 'combined' && deferredDeliveries.length > 0)) && (
-          <div className="bg-amber-50/40 rounded-2xl border border-amber-200/80 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-amber-200/60 bg-amber-100/50 flex justify-between items-center">
-              <div className="flex items-center gap-2 font-bold text-amber-950 text-sm">
-                <Clock size={18} className="text-amber-700" />
-                <span>Commandes & Livraisons Différées Élèves ({deferredDeliveries.length})</span>
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+            <div className="p-2.5 sm:p-3 border-b border-slate-100 bg-amber-50/50 flex justify-between items-center gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 bg-amber-100 text-amber-700 rounded-lg flex items-center justify-center shrink-0">
+                  <Clock size={14} />
+                </div>
+                <span className="font-bold text-slate-900 text-sm">Livraisons Différées</span>
+                <span className="text-[11px] font-bold bg-amber-200/80 text-amber-950 px-2 py-0.5 rounded-md tabular-nums">
+                  {deferredDeliveries.length}
+                </span>
               </div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-amber-100/30 text-[10px] font-black text-amber-900 uppercase tracking-widest border-b border-amber-200/50">
-                    <th className="px-5 py-3.5">Élève & Classe</th>
-                    <th className="px-5 py-3.5">Article Commandé & Réf. Vente</th>
-                    <th className="px-5 py-3.5 text-center">Quantité</th>
-                    <th className="px-5 py-3.5 text-center">Date Vente</th>
-                    <th className="px-5 py-3.5 text-center">Disponibilité Stock</th>
-                    <th className="px-5 py-3.5 text-center">Action</th>
+                  <tr className="bg-slate-900 text-[10px] font-bold text-slate-200 uppercase tracking-wider">
+                    <th className="px-3.5 py-2.5 whitespace-nowrap">{terminology.student} &amp; {terminology.class}</th>
+                    <th className="px-3.5 py-2.5">Article &amp; Réf.</th>
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">Qté</th>
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">Date</th>
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">Disponibilité</th>
+                    <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-amber-200/40 text-xs">
+                <tbody className="divide-y divide-slate-100 text-xs">
                   {deferredDeliveries.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-10 text-center text-emerald-800 text-xs font-bold">
-                        <ShieldCheck size={28} className="mx-auto text-emerald-600/60 mb-2" />
-                        Aucune livraison différée en attente. Tous les articles vendus ont été remis aux élèves !
+                      <td colSpan={6} className="px-6 py-10 text-center text-emerald-700 text-xs font-bold">
+                        <ShieldCheck size={28} className="mx-auto text-emerald-500/70 mb-2" />
+                        Aucune livraison différée en attente.
                       </td>
                     </tr>
                   ) : (
                     deferredDeliveries.map((rec) => {
                       const studentName = formatStudentName(rec.student?.last_name, rec.student?.first_name).fullName;
-                      const className = rec.student?.class?.name || 'Classe N/A';
+                      const className = rec.student?.class?.name || 'N/A';
                       const catItem = catalog.find(c => c.id === rec.catalog_item_id);
                       const availableStock = Number(catItem?.stock_quantity ?? 0);
                       const isStockReady = availableStock >= (rec.quantity || 1);
+                      const cleanItemDesc = String(rec.description || '')
+                        .replace(/\[Livraison Différée\s*-?\s*Attente Fournisseur\]/gi, '')
+                        .replace(/\[Livraison Différée\]/gi, '')
+                        .trim();
 
                       return (
-                        <tr key={rec.id} className="hover:bg-amber-100/40 transition-colors">
-                          <td className="px-5 py-3.5">
-                            <div className="font-extrabold text-slate-900">{studentName}</div>
-                            <div className="text-[10px] font-bold text-slate-500">{className}</div>
+                        <tr key={rec.id} className="hover:bg-amber-50/30 transition-colors">
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <div className="font-bold text-slate-900">{studentName}</div>
+                            <div className="text-[10px] font-semibold text-slate-500">{className}</div>
                           </td>
-                          <td className="px-5 py-3.5">
-                            <div className="font-bold text-slate-800">{rec.description}</div>
-                            <div className="text-[10px] text-slate-500 font-mono">
-                              Ref / Tx: {rec.transaction_id || rec.id.slice(0, 8)}
+                          <td className="px-3.5 py-2.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-800">{cleanItemDesc || rec.description}</span>
+                              <span className="text-[9px] font-black uppercase bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.2 rounded whitespace-nowrap">
+                                Différé
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-mono">
+                              {rec.transaction_id || rec.id.slice(0, 8)}
                             </div>
                           </td>
-                          <td className="px-5 py-3.5 text-center font-bold text-slate-900 font-mono">
+                          <td className="px-3 py-2.5 text-center font-bold text-slate-900 font-mono tabular-nums whitespace-nowrap">
                             {rec.quantity || 1}
                           </td>
-                          <td className="px-5 py-3.5 text-center text-slate-600">
+                          <td className="px-3 py-2.5 text-center text-slate-600 whitespace-nowrap tabular-nums">
                             {rec.created_at ? new Date(rec.created_at).toLocaleDateString('fr-FR') : 'N/A'}
                           </td>
-                          <td className="px-5 py-3.5 text-center">
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
                             {isStockReady ? (
-                              <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 border border-emerald-200">
-                                <CheckCircle2 size={12} /> Stock Prêt ({availableStock} dispo)
+                              <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-[10px] font-bold inline-flex items-center gap-1 border border-emerald-200">
+                                <CheckCircle2 size={11} /> Prêt ({availableStock})
                               </span>
                             ) : (
-                              <span className="px-2.5 py-1 bg-amber-100 text-amber-900 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 border border-amber-300">
-                                <Clock size={12} /> En attente fournisseur ({availableStock} dispo)
+                              <span className="px-2 py-0.5 bg-amber-50 text-amber-800 rounded-md text-[10px] font-bold inline-flex items-center gap-1 border border-amber-200">
+                                <Clock size={11} /> En attente ({availableStock})
                               </span>
                             )}
                           </td>
-                          <td className="px-5 py-3.5 text-center">
+                          <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
                             <button
+                              type="button"
                               onClick={() => handleMarkDelivered(rec)}
-                              className={`px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm transition-all flex items-center gap-1.5 mx-auto active:scale-95 ${
+                              className={`px-3 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-all inline-flex items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap ${
                                 isStockReady
-                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white animate-pulse'
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                   : 'bg-slate-900 hover:bg-slate-800 text-white'
                               }`}
                             >
-                              <CheckCircle size={14} />
-                              <span>Honoré / Délivré</span>
+                              <CheckCircle size={13} />
+                              <span>Livrer</span>
                             </button>
                           </td>
                         </tr>
@@ -3014,97 +3003,336 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
   return (
     <div className="max-w-7xl mx-auto space-y-3 sm:space-y-3.5 animate-in fade-in duration-300 pb-10 px-2 sm:px-3 md:px-0">
       
-      {/* EN-TÊTE COMPACT, MODERNE & RESPONSIVE */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 print:hidden bg-white px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl shadow-2xs border border-slate-200/80">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <button 
-            type="button"
-            onClick={() => window.history.back()}
-            className="w-8 h-8 sm:w-9 sm:h-9 hover:bg-slate-100 transition-colors text-slate-500 rounded-xl border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer hover:text-slate-900"
-            title="Retour"
-            aria-label="Retour"
-          >
-            <ArrowLeft size={16} />
-          </button>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap text-indigo-600 font-bold text-[10px] uppercase tracking-[0.14em] leading-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0" />
-              <span className="truncate">Économat · Fournitures & Services</span>
-              {!isSingleCampus && activeCampusName && (
-                <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 px-2 py-0.5 rounded-md border border-indigo-100 text-[9.5px] font-extrabold tracking-normal normal-case">
-                  <Globe size={10} className="text-indigo-600 shrink-0" />
-                  <span className="truncate max-w-[140px]">{activeCampusName}</span>
+      {/* EN-TÊTE SOMBRE UNIFIÉ, COMPACT & DYNAMIQUE */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl shadow-md border border-slate-800/80 overflow-visible relative z-30 print:hidden">
+        <div className="px-3.5 py-3 sm:px-4 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button 
+              type="button"
+              onClick={() => window.history.back()}
+              className="w-8 h-8 sm:w-9 sm:h-9 bg-white/10 hover:bg-white/20 transition-colors text-white/90 rounded-xl border border-white/15 flex items-center justify-center shrink-0 cursor-pointer"
+              title="Retour"
+              aria-label="Retour"
+            >
+              <ArrowLeft size={16} />
+            </button>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 flex-wrap text-indigo-300 font-bold text-[10px] uppercase tracking-wider leading-none">
+                <Package size={12} className="text-indigo-400 shrink-0" />
+                <span>Économat</span>
+                <span className="text-slate-600">•</span>
+                <span className="inline-flex items-center gap-1 bg-indigo-500/20 text-indigo-100 text-[9.5px] px-2 py-0.5 rounded-full border border-indigo-400/30 font-extrabold normal-case tracking-normal">
+                  <Building2 size={10} className="shrink-0" />
+                  <span className="truncate max-w-[140px]">
+                    {!isSingleCampus && activeCampusName ? activeCampusName : (isSiegeActive ? 'Siège / Tous' : 'Annexe')}
+                  </span>
                 </span>
+                {selectedYearObj && (
+                  <>
+                    <span className="text-slate-600">•</span>
+                    <span className="text-emerald-300 font-extrabold">{selectedYearObj.label}</span>
+                  </>
+                )}
+                {!canEditPrices && (
+                  <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-amber-300 bg-amber-500/20 border border-amber-400/30 px-2 py-0.5 rounded-full normal-case tracking-normal">
+                    <Lock size={9} /> Tarifs verrouillés
+                  </span>
+                )}
+              </div>
+              <h2 className="text-lg sm:text-xl font-black text-white tracking-tight leading-tight truncate">
+                Fournitures &amp; Services
+              </h2>
+            </div>
+          </div>
+
+          {/* KPI DYNAMIQUE INTÉGRÉ */}
+          <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-3.5 py-2 rounded-xl border border-white/10 self-start sm:self-auto shrink-0">
+            <div className={`p-2 rounded-lg border ${
+              viewMode === 'inventory'
+                ? 'bg-amber-500/20 text-amber-300 border-amber-400/30'
+                : viewMode === 'catalog'
+                  ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30'
+                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+            }`}>
+              {viewMode === 'inventory' ? <Package size={17} /> : viewMode === 'catalog' ? <Tag size={17} /> : <ShoppingBag size={17} />}
+            </div>
+            <div className="text-right">
+              {viewMode === 'sales' && (
+                <>
+                  <p className="text-[9.5px] font-black uppercase text-slate-300 tracking-wider leading-none">
+                    Encaissé ({displayedStats.countTransactions})
+                  </p>
+                  <p className="text-lg sm:text-xl font-black text-emerald-400 font-mono tabular-nums leading-tight mt-0.5 whitespace-nowrap">
+                    {displayedStats.totalEncaisse.toLocaleString()}{' '}
+                    <span className="text-[11px] text-emerald-300 font-bold font-sans">HTG</span>
+                  </p>
+                  {(displayedStats.totalVendu - displayedStats.totalEncaisse) > 0 && (
+                    <p className="text-[9.5px] font-semibold text-amber-300 tabular-nums mt-0.5">
+                      Reste dû : {(displayedStats.totalVendu - displayedStats.totalEncaisse).toLocaleString()} HTG
+                    </p>
+                  )}
+                </>
+              )}
+              {viewMode === 'catalog' && (
+                <>
+                  <p className="text-[9.5px] font-black uppercase text-slate-300 tracking-wider leading-none">
+                    Articles Actifs
+                  </p>
+                  <p className="text-lg sm:text-xl font-black text-white font-mono tabular-nums leading-tight mt-0.5">
+                    {catalog.length}
+                  </p>
+                  <p className="text-[9.5px] font-semibold text-indigo-200 tabular-nums mt-0.5">
+                    {inventoryStats.physicalItems.length} physiques · {inventoryStats.serviceItems.length} serv.
+                  </p>
+                </>
+              )}
+              {viewMode === 'inventory' && (
+                <>
+                  <p className="text-[9.5px] font-black uppercase text-slate-300 tracking-wider leading-none">
+                    Valeur Stock
+                  </p>
+                  <p className="text-lg sm:text-xl font-black text-emerald-400 font-mono tabular-nums leading-tight mt-0.5 whitespace-nowrap">
+                    {inventoryStats.totalValue.toLocaleString()}{' '}
+                    <span className="text-[11px] text-emerald-300 font-bold font-sans">HTG</span>
+                  </p>
+                  <p className="text-[9.5px] font-semibold text-amber-300 tabular-nums mt-0.5">
+                    {inventoryStats.alertCount > 0 ? `${inventoryStats.alertCount} alerte(s) stock` : 'Stock sain'}
+                  </p>
+                </>
+              )}
+              {viewMode === 'pos' && (
+                <>
+                  <p className="text-[9.5px] font-black uppercase text-slate-300 tracking-wider leading-none">
+                    Point de Vente
+                  </p>
+                  <p className="text-sm font-black text-white leading-tight mt-0.5">Caisse active</p>
+                </>
               )}
             </div>
-            <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight leading-tight truncate mt-0.5">
-              Fournitures & Services
-            </h2>
           </div>
         </div>
 
-        <div className="flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/90 w-full lg:w-auto shrink-0 gap-1 overflow-x-auto no-scrollbar">
-          <button 
-            type="button"
-            onClick={() => setViewMode("sales")} 
-            className={`flex-1 lg:flex-none px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              viewMode === "sales" 
-                ? "bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200/80 font-extrabold" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-            }`}
-          >
-            <ShoppingBag size={14} className="shrink-0" />
-            <span>Transactions</span>
-            <span className={`px-1.5 py-0.2 text-[10px] tabular-nums rounded-md font-bold ${
-              viewMode === "sales" ? "bg-indigo-50 text-indigo-700" : "bg-white/80 text-slate-500"
-            }`}>
-              {groupedRecords.length}
-            </span>
-          </button>
-          
-          <button 
-            type="button"
-            onClick={() => setViewMode("catalog")} 
-            className={`flex-1 lg:flex-none px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              viewMode === "catalog" 
-                ? "bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200/80 font-extrabold" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-            }`}
-          >
-            <Tag size={14} className="shrink-0" />
-            <span>Catalogue</span>
-            <span className={`px-1.5 py-0.2 text-[10px] tabular-nums rounded-md font-bold ${
-              viewMode === "catalog" ? "bg-indigo-50 text-indigo-700" : "bg-white/80 text-slate-500"
-            }`}>
-              {catalog.length}
-            </span>
-          </button>
-          
-          <button 
-            type="button"
-            onClick={() => setViewMode("inventory")} 
-            className={`flex-1 lg:flex-none px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-xs font-bold tracking-tight transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              viewMode === "inventory" 
-                ? "bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200/80 font-extrabold" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-            }`}
-          >
-            <Package size={14} className="shrink-0" />
-            <span>Stocks</span>
-            {catalog.some(i => (i.stock_quantity || 0) <= (i.low_stock_threshold || 5)) && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" title="Stock Bas présent" />
+        {/* BARRE ONGLETS + ACTIONS CONTEXTUELLES INTÉGRÉE */}
+        <div className="px-3.5 sm:px-4 py-2 border-t border-white/10 bg-slate-950/30 flex flex-col lg:flex-row lg:items-center justify-between gap-2 rounded-b-2xl">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <button 
+              type="button"
+              onClick={() => setViewMode("sales")} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                viewMode === "sales" 
+                  ? "bg-white text-slate-900 shadow-xs" 
+                  : "text-slate-300 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              <ShoppingBag size={13.5} className="shrink-0" />
+              <span>Transactions</span>
+              <span className={`px-1.5 py-0.2 text-[10px] tabular-nums rounded-md font-bold ${
+                viewMode === "sales" ? "bg-indigo-100 text-indigo-800" : "bg-white/15 text-slate-200"
+              }`}>
+                {groupedRecords.length}
+              </span>
+            </button>
+            
+            <button 
+              type="button"
+              onClick={() => setViewMode("catalog")} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                viewMode === "catalog" 
+                  ? "bg-white text-slate-900 shadow-xs" 
+                  : "text-slate-300 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              <Tag size={13.5} className="shrink-0" />
+              <span>Catalogue</span>
+              <span className={`px-1.5 py-0.2 text-[10px] tabular-nums rounded-md font-bold ${
+                viewMode === "catalog" ? "bg-indigo-100 text-indigo-800" : "bg-white/15 text-slate-200"
+              }`}>
+                {catalog.length}
+              </span>
+            </button>
+            
+            <button 
+              type="button"
+              onClick={() => setViewMode("inventory")} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                viewMode === "inventory" 
+                  ? "bg-white text-slate-900 shadow-xs" 
+                  : "text-slate-300 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              <Package size={13.5} className="shrink-0" />
+              <span>Stocks</span>
+              {inventoryStats.alertCount > 0 && (
+                <span className={`px-1.5 py-0.2 text-[10px] tabular-nums rounded-md font-bold ${
+                  viewMode === "inventory" ? "bg-amber-400 text-slate-950" : "bg-amber-500/30 text-amber-200"
+                }`}>
+                  {inventoryStats.alertCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* ACTIONS CONTEXTUELLES */}
+          <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+            {viewMode === 'sales' && (
+              <button 
+                type="button"
+                onClick={() => setViewMode('pos')} 
+                className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg font-extrabold text-xs transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+              >
+                <Plus size={14} /> Nouvelle Vente
+              </button>
             )}
-          </button>
+
+            {viewMode === 'catalog' && canEditPrices && (
+              <>
+                {catalog.length === 0 && academicYears.length > 1 && (
+                  <button 
+                    type="button"
+                    onClick={() => setShowMigrateModal(true)}
+                    disabled={isMigrating} 
+                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg font-bold text-xs transition-colors flex items-center gap-1.5 border border-white/15 cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw size={13} className={isMigrating ? 'animate-spin' : ''} />
+                    Migrer
+                  </button>
+                )}
+                <button 
+                  type="button"
+                  onClick={() => { setCatalogFormData({id:'', label:'', unit_price:'', category:'Fourniture', currency: 'HTG', planned_exchange_rate: '132.50', stock_quantity: '', low_stock_threshold: '5', discipline_name: '', unit_measure: 'Pièce'}); setShowCatalogModal(true); }} 
+                  className="px-3.5 py-1.5 bg-indigo-500 hover:bg-indigo-400 text-white rounded-lg font-bold text-xs transition-colors active:scale-95 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+                >
+                  <Plus size={14} /> Nouvel Article
+                </button>
+              </>
+            )}
+
+            {viewMode === 'inventory' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowUnitHarmonizerModal(true)}
+                  className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-slate-100 font-semibold text-xs rounded-lg border border-white/15 transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap"
+                  title="Harmoniser les unités de mesure"
+                >
+                  <Layers size={13} className="text-amber-300" />
+                  <span>Unités</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowInventorySheetModal(true)}
+                  className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-slate-100 font-semibold text-xs rounded-lg border border-white/15 transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap"
+                  title="Imprimer la fiche A4 d'inventaire"
+                >
+                  <Printer size={13} className="text-indigo-300" />
+                  <span>Fiche A4</span>
+                </button>
+
+                <div className="relative inline-flex items-stretch rounded-lg shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPurchaseMode('batch');
+                      if (batchItems.length === 0 || (batchItems.length === 1 && !batchItems[0].item_id)) {
+                        setBatchItems([{ item_id: '', quantity: '10', unit_cost: '' }]);
+                      }
+                      if (!batchSupplier && knownSuppliers.length > 0) setBatchSupplier(knownSuppliers[0]);
+                      setShowPurchaseModal(true);
+                      setShowSupplyMenu(false);
+                    }}
+                    className="px-3 py-1.5 bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs rounded-l-lg transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer border-r border-indigo-400/50 whitespace-nowrap"
+                  >
+                    <Plus size={13} />
+                    <span>Bon de Commande</span>
+                    {inventoryStats.alertCount > 0 && (
+                      <span className="bg-amber-400 text-slate-950 font-black text-[9.5px] px-1.5 py-0.2 rounded-full tabular-nums">
+                        {inventoryStats.alertCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowSupplyMenu(!showSupplyMenu)}
+                    className="px-2 py-1.5 bg-indigo-500 hover:bg-indigo-400 text-white rounded-r-lg transition-all flex items-center justify-center cursor-pointer"
+                    aria-expanded={showSupplyMenu}
+                    title="Options d'approvisionnement"
+                  >
+                    <ChevronDown size={13} className={`transition-transform duration-200 ${showSupplyMenu ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {showSupplyMenu && (
+                    <>
+                      <div className="fixed inset-0 z-40" onClick={() => setShowSupplyMenu(false)} />
+                      <div className="absolute right-0 top-full mt-2 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 p-1.5 animate-in fade-in zoom-in-95 duration-150">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPurchaseMode('batch');
+                            if (batchItems.length === 0 || (batchItems.length === 1 && !batchItems[0].item_id)) {
+                              setBatchItems([{ item_id: '', quantity: '10', unit_cost: '' }]);
+                            }
+                            if (!batchSupplier && knownSuppliers.length > 0) setBatchSupplier(knownSuppliers[0]);
+                            setShowPurchaseModal(true);
+                            setShowSupplyMenu(false);
+                          }}
+                          className="w-full text-left px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800 rounded-lg transition-colors flex items-center gap-2 cursor-pointer"
+                        >
+                          <FileText size={14} className="text-indigo-400 shrink-0" />
+                          <span>Bon de Commande Groupé</span>
+                        </button>
+
+                        {inventoryStats.alertCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowSupplyMenu(false);
+                              handleFillLowStockBatch();
+                            }}
+                            className="w-full text-left px-2.5 py-2 text-xs font-semibold text-amber-300 hover:text-amber-200 hover:bg-amber-950/40 rounded-lg transition-colors flex items-center gap-2 cursor-pointer mt-0.5 border border-amber-500/20"
+                          >
+                            <Zap size={14} className="text-amber-400 shrink-0" />
+                            <span className="flex-1">Pré-remplir Alertes</span>
+                            <span className="bg-amber-400 text-slate-950 text-[9.5px] font-black px-1.5 py-0.2 rounded-full tabular-nums">
+                              {inventoryStats.alertCount}
+                            </span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPurchaseMode('single');
+                            setPurchaseFormData({
+                              item_id: '',
+                              quantity: '10',
+                              unit_cost: '',
+                              supplier: knownSuppliers[0] || '',
+                              date: new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0]
+                            });
+                            setShowPurchaseModal(true);
+                            setShowSupplyMenu(false);
+                          }}
+                          className="w-full text-left px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800 rounded-lg transition-colors flex items-center gap-2 cursor-pointer mt-0.5"
+                        >
+                          <Plus size={14} className="text-slate-400 shrink-0" />
+                          <span>Achat Direct Rapide</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
       {!isSiegeActive && (
-        <div className="bg-amber-50/80 border border-amber-200/80 text-amber-900 px-3 sm:px-3.5 py-2 rounded-xl text-[11px] flex items-start sm:items-center gap-2 print:hidden">
-          <AlertCircle className="shrink-0 text-amber-600 mt-0.5 sm:mt-0" size={14} />
-          <p className="leading-snug">
-            <strong className="font-bold text-amber-950">Mode Annexe :</strong>{' '}
-            Toute modification locale des prix ou du catalogue par rapport au Siège est <span className="font-semibold underline">journalisée et traçable</span>.
-          </p>
+        <div className="bg-amber-50/80 border border-amber-200/80 text-amber-900 px-3 py-1.5 rounded-xl text-[11px] flex items-center gap-2 print:hidden">
+          <AlertCircle className="shrink-0 text-amber-600" size={13} />
+          <span className="truncate"><strong className="font-bold">Annexe :</strong> modifications locales journalisées.</span>
         </div>
       )}
 
@@ -3117,7 +3345,7 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <p className="text-[9.5px] font-bold uppercase text-slate-400 tracking-wider leading-none mb-1 truncate">Transactions</p>
                 <p className="text-lg sm:text-xl font-black text-slate-900 tabular-nums leading-tight">{displayedStats.countTransactions}</p>
                 <p className="text-[10px] text-slate-400 font-medium mt-0.5 truncate">
-                  {dateFilterFrom || dateFilterTo ? 'Période filtrée' : 'Toutes périodes'}
+                  {dateFilterFrom || dateFilterTo ? 'Période filtrée' : 'Session active'}
                 </p>
               </div>
               <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
@@ -3166,58 +3394,50 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
 
           {/* BARRE DE FILTRAGE TRANSACTIONS COMPACTE */}
-          <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-2xs border border-slate-200/80 space-y-2.5 print:hidden">
-            <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center justify-between">
-              {/* RECHERCHE AVEC BOUTON CLEAR */}
-              <div className="relative w-full lg:w-1/3 group">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+          <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-2xs border border-slate-200/80 space-y-2 print:hidden">
+            <div className="flex flex-col lg:flex-row gap-2 items-stretch lg:items-center justify-between">
+              <div className="relative flex-1 min-w-0">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                 <input 
                   type="text" 
                   placeholder={`Rechercher ${terminology.student.toLowerCase()}, réf. ou article...`} 
-                  className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all text-slate-900 text-xs sm:text-[13px] font-medium placeholder:text-slate-400"
+                  className="w-full h-9 pl-8.5 pr-8 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all text-slate-900 text-xs font-medium placeholder:text-slate-400"
                   value={searchTerm}
                   onChange={e => setSearchTerm(e.target.value)}
                 />
                 {searchTerm && (
                   <button type="button" onClick={() => setSearchTerm('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
-                    <X size={14} />
+                    <X size={13} />
                   </button>
                 )}
               </div>
 
-              {/* FILTRES DE STATUT DE PAIEMENT */}
-              <div className="flex items-center gap-1.5 w-full lg:w-auto bg-slate-100 p-1 rounded-xl">
+              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl shrink-0">
                 <button 
+                  type="button"
                   onClick={() => setStatusFilter('all')} 
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${statusFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${statusFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'}`}
                 >
                   Toutes
                 </button>
                 <button 
+                  type="button"
                   onClick={() => setStatusFilter('paid')} 
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${statusFilter === 'paid' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 hover:text-emerald-700'}`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${statusFilter === 'paid' ? 'bg-emerald-600 text-white shadow-2xs' : 'text-slate-500 hover:text-emerald-700'}`}
                 >
                   Soldées
                 </button>
                 <button 
+                  type="button"
                   onClick={() => setStatusFilter('unpaid')} 
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${statusFilter === 'unpaid' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-500 hover:text-amber-700'}`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${statusFilter === 'unpaid' ? 'bg-amber-600 text-white shadow-2xs' : 'text-slate-500 hover:text-amber-700'}`}
                 >
-                  Créances / Non-Soldées
+                  Créances
                 </button>
               </div>
-
-              {/* ACTION NOUVELLE VENTE POS */}
-              <button 
-                onClick={() => setViewMode('pos')} 
-                className="w-full lg:w-auto px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs tracking-wider shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 shrink-0"
-              >
-                <Plus size={18} /> Nouvelle Vente
-              </button>
             </div>
 
-            {/* SECONDE LIGNE FILTRES DATES ET ANNEE ACADEMIQUE */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-3 pt-2 border-t border-slate-100 items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-2 pt-2 border-t border-slate-100 items-center">
               <div className="md:col-span-4">
                 <AcademicSessionPill
                   academicYears={academicYears}
@@ -3257,8 +3477,8 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
 
               <div className="md:col-span-2 flex justify-center">
-                <button onClick={fetchData} title="Rafraîchir les données" className="p-2.5 w-full justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-all border border-slate-200 flex items-center gap-2">
-                  <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+                <button type="button" onClick={fetchData} title="Actualiser" className="h-9 px-3 w-full justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-all border border-slate-200 flex items-center gap-1.5 cursor-pointer">
+                  <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
                   <span>Actualiser</span>
                 </button>
               </div>
@@ -3266,12 +3486,12 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
 
           {/* TABLEAU DES TRANSACTIONS */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden min-h-[400px] print:hidden">
+          <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-hidden min-h-[340px] print:hidden">
              {loading ? (
                 <div className="py-8">
                   <FluidLoadingState 
-                    message="Chargement des fournitures, paniers & ventes d'articles..." 
-                    subtext="Récupération du catalogue des stocks, commandes et historiques de vente..." 
+                    message="Chargement des transactions..." 
+                    subtext="Récupération des ventes et encaissements..." 
                   />
                   <SkeletonTable rows={5} />
                 </div>
@@ -3279,20 +3499,20 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
              <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                    <thead>
-                      <tr className="bg-slate-50 text-[10px] font-black tracking-widest border-b border-slate-200 text-slate-400 uppercase">
-                         <th className="px-6 py-4">ÉLÈVE & CLASSE</th>
-                         <th className="px-6 py-4">DÉSIGNATION / PANIER</th>
-                         <th className="px-6 py-4 text-right">MONTANT TOTAL</th>
-                         <th className="px-6 py-4 text-right">PERÇU</th>
-                         <th className="px-6 py-4 text-center">STATUT / BAL.</th>
-                         <th className="px-6 py-4 text-center">ACTIONS</th>
+                      <tr className="bg-slate-900 text-[10px] font-bold tracking-wider text-slate-200 uppercase">
+                         <th className="px-4 py-2.5 whitespace-nowrap">{terminology.student} &amp; {terminology.class}</th>
+                         <th className="px-4 py-2.5">Désignation / Panier</th>
+                         <th className="px-4 py-2.5 text-right whitespace-nowrap">Total</th>
+                         <th className="px-4 py-2.5 text-right whitespace-nowrap">Perçu</th>
+                         <th className="px-4 py-2.5 text-center whitespace-nowrap">Statut</th>
+                         <th className="px-4 py-2.5 text-right whitespace-nowrap">Actions</th>
                       </tr>
                    </thead>
                    <tbody className="divide-y divide-slate-100">
                       {filteredGroupedRecords.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-6 py-20 text-center text-slate-400 font-bold text-xs">
-                            Aucune transaction de fournitures enregistrée pour cette sélection.
+                          <td colSpan={6} className="px-6 py-16 text-center text-slate-400 font-bold text-xs">
+                            Aucune transaction enregistrée pour cette sélection.
                           </td>
                         </tr>
                       ) : (
@@ -3304,17 +3524,17 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
 
                         return (
                           <React.Fragment key={group.group_key}>
-                            <tr className="group hover:bg-slate-50/70 transition-all cursor-pointer" onClick={() => toggleGroup(group.group_key)}>
-                              <td className="px-6 py-4">
-                                 <div className="flex items-center gap-3">
-                                   <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 font-black text-xs flex items-center justify-center shrink-0 border border-slate-200">
+                            <tr className="group hover:bg-indigo-50/25 transition-all cursor-pointer" onClick={() => toggleGroup(group.group_key)}>
+                              <td className="px-4 py-3">
+                                 <div className="flex items-center gap-2.5">
+                                   <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 font-black text-[11px] flex items-center justify-center shrink-0 border border-slate-200">
                                      {initials || 'ST'}
                                    </div>
-                                   <div>
-                                     <p className="font-bold text-slate-900 text-sm">{studentName}</p>
-                                     <div className="flex items-center gap-2 mt-0.5">
-                                       <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">{group.student?.class?.name || 'Classe non renseignée'}</span>
-                                       <span className="text-[10px] font-medium text-slate-400">
+                                   <div className="min-w-0">
+                                     <p className="font-bold text-slate-900 text-xs whitespace-nowrap">{studentName}</p>
+                                     <div className="flex items-center gap-1.5 mt-0.5">
+                                       <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded whitespace-nowrap">{group.student?.class?.name || 'N/A'}</span>
+                                       <span className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
                                          {new Date(group.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })}
                                        </span>
                                      </div>
@@ -3322,35 +3542,35 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                                  </div>
                               </td>
 
-                              <td className="px-6 py-4">
-                                 <div className="flex items-center gap-2">
-                                   <Tag size={14} className="text-slate-400" />
-                                   <span className="text-sm font-semibold text-slate-800 truncate max-w-[220px]">
-                                     {group.items.length > 1 ? `${group.items.length} articles (Panier Multi-articles)` : group.items[0].description}
+                              <td className="px-4 py-3">
+                                 <div className="flex items-center gap-1.5">
+                                   <Tag size={13} className="text-slate-400 shrink-0" />
+                                   <span className="text-xs font-semibold text-slate-800 truncate max-w-[240px]">
+                                     {group.items.length > 1 ? `${group.items.length} articles (Panier)` : group.items[0].description}
                                    </span>
                                    {group.items.length > 1 && (
-                                     <ChevronDown size={14} className={`text-slate-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                                     <ChevronDown size={13} className={`text-slate-400 transition-transform shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
                                    )}
                                  </div>
                                  {group.transaction_id !== 'Vente Individuelle' && (
-                                   <p className="text-[10px] font-mono font-bold text-slate-400 mt-0.5">Ref: {group.transaction_id}</p>
+                                   <p className="text-[10px] font-mono font-bold text-slate-400 mt-0.5">{group.transaction_id}</p>
                                  )}
                               </td>
 
-                              <td className="px-6 py-4 text-right font-mono font-bold text-slate-900 text-sm">{group.total_amount.toLocaleString()} G</td>
-                              <td className="px-6 py-4 text-right font-mono font-bold text-emerald-600 text-sm">{group.paid_amount.toLocaleString()} G</td>
+                              <td className="px-4 py-3 text-right font-mono font-bold text-slate-900 text-xs whitespace-nowrap tabular-nums">{group.total_amount.toLocaleString()} G</td>
+                              <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600 text-xs whitespace-nowrap tabular-nums">{group.paid_amount.toLocaleString()} G</td>
                               
-                              <td className="px-6 py-4 text-center">
-                                 <span className={`px-2.5 py-1 rounded-lg font-black text-[10px] uppercase border tracking-wider ${balance <= 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : 'bg-amber-50 text-amber-700 border-amber-100'}`}>
+                              <td className="px-4 py-3 text-center whitespace-nowrap">
+                                 <span className={`px-2 py-0.5 rounded-md font-black text-[10px] uppercase border tracking-wider inline-block ${balance <= 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
                                     {balance <= 0 ? 'SOLDÉ' : `${balance.toLocaleString()} G`}
                                  </span>
                               </td>
 
-                              <td className="px-6 py-4 text-center" onClick={(e) => e.stopPropagation()}>
-                                 <div className="flex items-center justify-center gap-1">
-                                    <button onClick={() => setPrintJob(group)} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-xl transition-all" title="Imprimer le reçu thermographique 80mm"><Printer size={16} /></button>
-                                    <button onClick={() => setShowHistoryModal(group.items[0])} className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl transition-all" title="Historique des paiements"><History size={16} /></button>
-                                    <button onClick={() => { setDeleteId(group.transaction_id !== 'Vente Individuelle' ? group.transaction_id : group.items[0].id); setDeleteType('record'); }} className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all" title="Annuler/Supprimer la transaction"><Trash2 size={16} /></button>
+                              <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                 <div className="inline-flex items-center justify-end gap-0.5">
+                                    <button type="button" onClick={() => setPrintJob(group)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all cursor-pointer" title="Imprimer reçu"><Printer size={15} /></button>
+                                    <button type="button" onClick={() => setShowHistoryModal(group.items[0])} className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg transition-all cursor-pointer" title="Historique"><History size={15} /></button>
+                                    <button type="button" onClick={() => { setDeleteId(group.transaction_id !== 'Vente Individuelle' ? group.transaction_id : group.items[0].id); setDeleteType('record'); }} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer" title="Supprimer"><Trash2 size={15} /></button>
                                  </div>
                               </td>
                             </tr>
@@ -3418,13 +3638,12 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                </div>
 
                <div className="flex items-center gap-2 shrink-0 justify-between sm:justify-end">
-                 {/* TOGGLE VUE TABLEAU / VUE GRILLE */}
                  <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 h-9">
                    <button 
                      type="button"
                      onClick={() => setCatalogViewMode('table')}
                      className={`h-8 w-8 inline-flex items-center justify-center rounded-lg transition-all cursor-pointer ${catalogViewMode === 'table' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'}`}
-                     title="Vue Liste / Tableau"
+                     title="Vue Tableau"
                      aria-label="Vue Tableau"
                    >
                      <ListFilter size={15} />
@@ -3436,32 +3655,9 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                      title="Vue Grille"
                      aria-label="Vue Grille"
                    >
-                     <Package size={15} />
+                     <LayoutGrid size={15} />
                    </button>
                  </div>
-
-                 {canEditPrices && catalog.length === 0 && academicYears.length > 1 && (
-                   <button 
-                     type="button"
-                     onClick={() => setShowMigrateModal(true)}
-                     disabled={isMigrating} 
-                     className="h-9 px-3 bg-slate-100 text-slate-800 rounded-xl font-bold text-xs hover:bg-slate-200 transition-colors flex items-center gap-1.5 border border-slate-200 shrink-0 cursor-pointer whitespace-nowrap"
-                   >
-                      <RefreshCw size={14} className={isMigrating ? 'animate-spin' : ''} />
-                      Migrer
-                   </button>
-                 )}
-
-                 {canEditPrices && (
-                   <button 
-                     type="button"
-                     onClick={() => { setCatalogFormData({id:'', label:'', unit_price:'', category:'Fourniture', currency: 'HTG', planned_exchange_rate: '132.50', stock_quantity: '', low_stock_threshold: '5', discipline_name: '', unit_measure: 'Pièce'}); setShowCatalogModal(true); }} 
-                     className="h-9 px-3.5 bg-slate-900 text-white rounded-xl font-bold text-xs shadow-xs hover:bg-slate-800 transition-colors active:scale-95 flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
-                   >
-                      <Plus size={15} />
-                      <span>Nouvel Article</span>
-                   </button>
-                 )}
                </div>
              </div>
 
@@ -3538,7 +3734,8 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
              <div className="space-y-3">
                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
                  {paginatedCatalog.map(item => {
-                   const isLowStock = (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
+                   const isService = item.category === 'Service';
+                   const isLowStock = !isService && (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
                    const itemCurr = item.currency || 'HTG';
                    const unit = getItemUnitMeasure(item);
                    return (
@@ -3548,13 +3745,19 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                            <span className="px-2 py-0.5 bg-slate-100 text-slate-600 font-bold text-[9.5px] uppercase tracking-wider rounded-md border border-slate-200/70 truncate">
                              {item.category}
                            </span>
-                           <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums font-bold shrink-0 whitespace-nowrap ${
-                             isLowStock
-                               ? 'bg-rose-50 text-rose-600 border border-rose-200/70'
-                               : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
-                           }`}>
-                             {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
-                           </span>
+                           {isService ? (
+                             <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0 whitespace-nowrap bg-indigo-50 text-indigo-600 border border-indigo-200/70">
+                               Service
+                             </span>
+                           ) : (
+                             <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums font-bold shrink-0 whitespace-nowrap ${
+                               isLowStock
+                                 ? 'bg-rose-50 text-rose-600 border border-rose-200/70'
+                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                             }`}>
+                               {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
+                             </span>
+                           )}
                          </div>
                          
                          <h3 className="font-bold text-slate-900 text-[13px] leading-snug group-hover:text-indigo-600 transition-colors line-clamp-2" title={item.label}>
@@ -3635,7 +3838,8 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                {/* LISTE COMPACTE MOBILE (< md) */}
                <div className="md:hidden divide-y divide-slate-100">
                  {paginatedCatalog.map(item => {
-                   const isLowStock = (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
+                   const isService = item.category === 'Service';
+                   const isLowStock = !isService && (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
                    const itemCurr = item.currency || 'HTG';
                    const unit = getItemUnitMeasure(item);
                    return (
@@ -3645,11 +3849,17 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[9px] font-bold uppercase tracking-wider border border-slate-200/60">
                              {item.category}
                            </span>
-                           <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold tabular-nums ${
-                             isLowStock ? 'bg-rose-50 text-rose-600 border border-rose-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                           }`}>
-                             {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
-                           </span>
+                           {isService ? (
+                             <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-600 border border-indigo-100">
+                               Service
+                             </span>
+                           ) : (
+                             <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold tabular-nums ${
+                               isLowStock ? 'bg-rose-50 text-rose-600 border border-rose-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                             }`}>
+                               {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
+                             </span>
+                           )}
                          </div>
                          <p className="text-[13px] font-bold text-slate-900 leading-snug">{item.label}</p>
                          <div className="flex items-center gap-2 text-[10.5px] text-slate-400">
@@ -3711,18 +3921,19 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                <div className="hidden md:block overflow-x-auto">
                  <table className="w-full text-left border-collapse">
                    <thead>
-                     <tr className="bg-slate-50/95 text-[10px] font-bold tracking-wider border-b border-slate-200/80 text-slate-400 uppercase">
-                       <th className="px-3.5 lg:px-4 py-2 whitespace-nowrap">Catégorie</th>
-                       <th className="px-3.5 lg:px-4 py-2">Article & {terminology.class}</th>
-                       <th className="px-3 lg:px-4 py-2 whitespace-nowrap">Unité</th>
-                       <th className="px-3 lg:px-4 py-2 text-right whitespace-nowrap">Stock</th>
-                       <th className="px-3 lg:px-4 py-2 text-right whitespace-nowrap">Prix Unitaire</th>
-                       {canEditPrices && <th className="px-3 lg:px-4 py-2 text-right whitespace-nowrap w-[84px]">Actions</th>}
+                     <tr className="bg-slate-900 text-[10px] font-bold tracking-wider text-slate-200 uppercase">
+                       <th className="px-3.5 lg:px-4 py-2.5 whitespace-nowrap">Catégorie</th>
+                       <th className="px-3.5 lg:px-4 py-2.5">Article &amp; {terminology.class}</th>
+                       <th className="px-3 lg:px-4 py-2.5 whitespace-nowrap">Unité</th>
+                       <th className="px-3 lg:px-4 py-2.5 text-right whitespace-nowrap">Stock</th>
+                       <th className="px-3 lg:px-4 py-2.5 text-right whitespace-nowrap">Prix Unitaire</th>
+                       {canEditPrices && <th className="px-3 lg:px-4 py-2.5 text-right whitespace-nowrap w-[84px]">Actions</th>}
                      </tr>
                    </thead>
                    <tbody className="divide-y divide-slate-100">
                      {paginatedCatalog.map(item => {
-                       const isLowStock = (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
+                       const isService = item.category === 'Service';
+                       const isLowStock = !isService && (item.stock_quantity || 0) <= (item.low_stock_threshold || 5);
                        const itemCurr = item.currency || 'HTG';
                        const unit = getItemUnitMeasure(item);
                        return (
@@ -3766,11 +3977,13 @@ const SuppliesView: React.FC<{ user: UserProfile }> = ({ user }) => {
                            </td>
                            <td className="px-3 lg:px-4 py-2 text-right whitespace-nowrap">
                              <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums ${
-                               isLowStock 
-                                 ? 'bg-rose-50 text-rose-600 border border-rose-200/70' 
-                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                               isService
+                                 ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
+                                 : isLowStock 
+                                   ? 'bg-rose-50 text-rose-600 border border-rose-200/70' 
+                                   : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
                              }`}>
-                               {formatQuantityWithUnit(item.stock_quantity || 0, unit)}
+                               {isService ? 'Service' : formatQuantityWithUnit(item.stock_quantity || 0, unit)}
                              </span>
                            </td>
                            <td className="px-3 lg:px-4 py-2 text-right whitespace-nowrap tabular-nums">

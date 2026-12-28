@@ -129,9 +129,11 @@ if ('serviceWorker' in navigator) {
 console.log("index.tsx: Script loaded");
 
 // Interception des erreurs de chunks périmés suite à un nouveau déploiement Vite
+// IMPORTANT: Ne jamais appeler event.preventDefault() afin de laisser lazyWithRetry et
+// ErrorBoundary gérer l'erreur proprement au lieu de recevoir `undefined` dans React.lazy.
 if (typeof window !== 'undefined') {
-  window.addEventListener('vite:preloadError', (event) => {
-    event.preventDefault();
+  window.addEventListener('vite:preloadError', () => {
+    if (!navigator.onLine) return;
     console.warn("⚡ [EduNova] Chunk dynamique manquant après mise à jour (vite:preloadError). Rechargement immédiat...");
     const lastReload = sessionStorage.getItem('edunova_vite_preload_reload');
     const now = Date.now();

@@ -927,6 +927,18 @@ export function isWalletDeposit(p: any): boolean {
 }
 
 /**
+ * Détection des règlements effectués via le solde interne du portefeuille élève.
+ * Ces paiements soldent un frais (Scolarité, Inscription, Campagne, etc.) mais
+ * ne constituent PAS une nouvelle entrée physique de trésorerie (les fonds ont
+ * déjà été encaissés lors de la recharge du portefeuille).
+ */
+export function isWalletPaymentMethod(p: any): boolean {
+  if (!p) return false;
+  const method = String(p.payment_method || p.method || '').toLowerCase().trim();
+  return method.includes('portefeuille') || method.includes('wallet');
+}
+
+/**
  * Permet d'annuler une transaction MonCash non aboutie (abandonnée par le parent,
  * refus de saisie du PIN, erreur de numéro ou choix d'un autre mode d'encaissement).
  * Supprime le paiement préventif non abouti ou le bascule en 'ANNULE' pour ne jamais affecter le solde de l'élève.

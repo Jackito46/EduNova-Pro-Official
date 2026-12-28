@@ -243,6 +243,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   const lastInitializedStudentIdRef = useRef<string>('');
   const dismissedUrlNavKeyRef = useRef<string>('');
   const loadDetailsSeqRef = useRef(0);
+  const lastLoadedExchangeRateRef = useRef<number | null>(null);
   const [globalDebt, setGlobalDebt] = useState<number>(0);
   const [loadingDebt, setLoadingDebt] = useState(false);
   const [dossierAuditSessions, setDossierAuditSessions] = useState<SessionAuditDetail[]>([]);
@@ -734,9 +735,13 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         const sorted = [...rateData].sort((a, b) => {
           const dateA = new Date(a.effective_date || a.created_at || 0).getTime();
           const dateB = new Date(b.effective_date || b.created_at || 0).getTime();
-          return dateB - dateA;
+          if (dateB !== dateA) return dateB - dateA;
+          return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
         });
-        setCurrentExchangeRate(sorted[0].rate_usd_to_htg || sorted[0].rate || 132.50);
+        const nextRate = Number(sorted[0].rate_usd_to_htg || sorted[0].rate || 0);
+        if (Number.isFinite(nextRate) && nextRate > 1) {
+          setCurrentExchangeRate(nextRate);
+        }
       };
 
       const loadContextOffline = async (): Promise<boolean> => {
@@ -1358,6 +1363,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   const loadStudentDetails = useCallback(async (studentId: string, yearId: string) => {
     if (!yearId) return;
     const currentSeq = ++loadDetailsSeqRef.current;
+    lastLoadedExchangeRateRef.current = currentExchangeRate;
     setLoadingDebt(true);
     try {
       const isOfflineNow = isBrowserStrictlyOffline();
@@ -2090,6 +2096,13 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
     }
   }, [location.key, location.state, location.search, activeYear?.id, loading, loadStudentDetails]);
 
+  // Recalcule automatiquement le dossier et les arriérés si le taux de change actif finit de charger ou change
+  useEffect(() => {
+    if (!selectedStudent?.id || !targetYearId) return;
+    if (lastLoadedExchangeRateRef.current === currentExchangeRate) return;
+    loadStudentDetails(selectedStudent.id, targetYearId);
+  }, [currentExchangeRate, selectedStudent?.id, targetYearId, loadStudentDetails]);
+
   // Real-time synchronization for selected student details and balances on the administrative form
   useEffect(() => {
     if (!user?.school_id || !selectedStudent?.id || !targetYearId) return;
@@ -2194,9 +2207,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         ? Number(selectedStudent.inscriptionRemainingUSD || 0)
         : (selectedStudent.inscriptionUSD ? Math.max(0, selectedStudent.inscriptionUSD - (selectedStudent.inscriptionPaidUSD || 0)) : 0);
       const rawRemHTG = isUSDPlan
-        ? (selectedStudent.inscriptionRemainingHTGEquiv !== undefined
-            ? Number(selectedStudent.inscriptionRemainingHTGEquiv || 0)
-            : Math.round(rawRemUSD * rate))
+        ? Math.round(rawRemUSD * rate)
         : (selectedStudent.inscriptionRemainingHTG !== undefined
             ? Number(selectedStudent.inscriptionRemainingHTG || 0)
             : Math.max(0, (selectedStudent.inscriptionDue || 0) - (selectedStudent.inscriptionPaid || 0)));
@@ -2224,9 +2235,7 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
         ? Number(selectedStudent.miscRemainingUSD || 0)
         : (selectedStudent.miscUSD ? Math.max(0, selectedStudent.miscUSD - (selectedStudent.miscPaidUSD || 0)) : 0);
       const rawRemHTG = isUSDPlan
-        ? (selectedStudent.miscRemainingHTGEquiv !== undefined
-            ? Number(selectedStudent.miscRemainingHTGEquiv || 0)
-            : Math.round(rawRemUSD * rate))
+        ? Math.round(rawRemUSD * rate)
         : (selectedStudent.miscRemainingHTG !== undefined
             ? Number(selectedStudent.miscRemainingHTG || 0)
             : Math.max(0, (selectedStudent.miscDue || 0) - (selectedStudent.miscPaid || 0)));
@@ -2277,8 +2286,12 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
     // SCOLARITE
     const isUSDPlan = (selectedStudent.scolariteUSD || 0) > 0 && Number(selectedStudent.plan?.tuition_fee || 0) === 0;
     const isFullyPaid = selectedStudent.scolariteIsPaid || (selectedStudent.scolariteRemaining !== undefined && selectedStudent.scolariteRemaining <= 0);
-    const resteScolariteHTG = isFullyPaid ? 0 : (selectedStudent.scolariteRemainingHTG ?? selectedStudent.scolariteRemaining ?? Math.max(0, selectedStudent.scolariteDue - selectedStudent.scolaritePaid));
-    const resteScolariteUSD = isFullyPaid ? 0 : (selectedStudent.scolariteRemainingUSD ?? (Math.round((resteScolariteHTG / rate) * 100) / 100));
+    const resteScolariteUSD = isFullyPaid ? 0 : (selectedStudent.scolariteRemainingUSD ?? 0);
+    const resteScolariteHTG = isFullyPaid
+      ? 0
+      : isUSDPlan && resteScolariteUSD > 0
+        ? Math.round(resteScolariteUSD * rate)
+        : (selectedStudent.scolariteRemainingHTG ?? selectedStudent.scolariteRemaining ?? Math.max(0, selectedStudent.scolariteDue - selectedStudent.scolaritePaid));
     let suggestionHTG = resteScolariteHTG;
 
     const structure = selectedStudent.plan?.payment_structure;
@@ -4173,8 +4186,11 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                          : `${paymentLogic?.resteTotal?.toLocaleString() ?? '0'} HTG`}
                    </h5>
                    {paymentLogic?.isUSDPlan && feeType !== 'CREDIT_PORTEFEUILLE' && (
-                     <p className="text-[11px] font-mono font-bold text-slate-500 mt-0.5">
-                       ≈ {paymentLogic?.resteTotal?.toLocaleString() ?? '0'} HTG
+                     <p className="text-[11px] font-mono font-bold text-slate-500 mt-0.5 tabular-nums">
+                       ≈ {Math.round(paymentLogic?.resteTotal ?? 0).toLocaleString('fr-FR')} HTG
+                       <span className="text-[10px] font-semibold text-slate-400 ml-1.5">
+                         (1 USD = {currentExchangeRate.toLocaleString('fr-FR')} HTG)
+                       </span>
                      </p>
                    )}
                    
@@ -4276,12 +4292,14 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                           const remUSD = selectedStudent.inscriptionRemainingUSD !== undefined
                             ? selectedStudent.inscriptionRemainingUSD
                             : (selectedStudent.inscriptionUSD ? Math.max(0, selectedStudent.inscriptionUSD - (selectedStudent.inscriptionPaidUSD || 0)) : 0);
-                          const remHTG = Math.max(0, (selectedStudent.inscriptionDue || 0) - (selectedStudent.inscriptionPaid || 0));
+                          const remHTG = (selectedStudent.inscriptionUSD > 0 && (selectedStudent.inscriptionNativeHTG || 0) === 0 && remUSD > 0)
+                            ? Math.round(remUSD * (currentExchangeRate || 1))
+                            : Math.max(0, (selectedStudent.inscriptionDue || 0) - (selectedStudent.inscriptionPaid || 0));
 
                           if (isUSDMode && remUSD > 0) {
-                            return `Reste : $${remUSD.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD (${remHTG.toLocaleString()} HTG)`;
+                            return `Reste : $${remUSD.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD (${remHTG.toLocaleString('fr-FR')} HTG)`;
                           }
-                          return `Reste : ${remHTG.toLocaleString()} HTG${remUSD > 0 ? ` (≈ $${remUSD.toLocaleString()} USD)` : ''}`;
+                          return `Reste : ${remHTG.toLocaleString('fr-FR')} HTG${remUSD > 0 ? ` (≈ $${remUSD.toLocaleString('fr-FR')} USD)` : ''}`;
                         })()}
                       </span>
                     </div>
@@ -4326,14 +4344,16 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                           const remUSD = selectedStudent.miscRemainingUSD !== undefined
                             ? selectedStudent.miscRemainingUSD
                             : (selectedStudent.miscUSD ? Math.max(0, selectedStudent.miscUSD - (selectedStudent.miscPaidUSD || 0)) : 0);
-                          const remHTG = selectedStudent.miscRemainingHTGEquiv !== undefined
-                            ? selectedStudent.miscRemainingHTGEquiv
-                            : Math.max(0, (selectedStudent.miscDue || 0) - (selectedStudent.miscPaid || 0));
+                          const remHTG = (selectedStudent.miscUSD > 0 && (selectedStudent.miscNativeHTG || 0) === 0 && remUSD > 0)
+                            ? Math.round(remUSD * (currentExchangeRate || 1))
+                            : (selectedStudent.miscRemainingHTGEquiv !== undefined
+                              ? selectedStudent.miscRemainingHTGEquiv
+                              : Math.max(0, (selectedStudent.miscDue || 0) - (selectedStudent.miscPaid || 0)));
 
                           if (isUSDMode && remUSD > 0) {
-                            return `Reste : $${remUSD.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD (${remHTG.toLocaleString()} HTG)`;
+                            return `Reste : $${remUSD.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD (${remHTG.toLocaleString('fr-FR')} HTG)`;
                           }
-                          return `Reste : ${remHTG.toLocaleString()} HTG${remUSD > 0 ? ` (≈ $${remUSD.toLocaleString()} USD)` : ''}`;
+                          return `Reste : ${remHTG.toLocaleString('fr-FR')} HTG${remUSD > 0 ? ` (≈ $${remUSD.toLocaleString('fr-FR')} USD)` : ''}`;
                         })()}
                       </span>
                     </div>
@@ -4913,12 +4933,14 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                   {currency === 'USD' ? <DollarSign className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} /> : <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-black text-base">G</div>}
                 </div>
                 {montantReel && getActiveFeeTypeCurrency() === 'USD' && (
-                  <div className="flex justify-between items-center text-[11px] font-bold text-slate-500 mt-0.5">
-                    <span></span>
+                  <div className="flex justify-between items-center text-[11px] font-bold text-slate-500 mt-0.5 tabular-nums gap-2 flex-wrap">
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      Taux : 1 USD = {currentExchangeRate.toLocaleString('fr-FR')} HTG
+                    </span>
                     {currency === 'USD' ? (
-                      <span>Équivalent : {((Math.round(parseFloat(montantReel) * currentExchangeRate * 100)) / 100).toLocaleString()} HTG</span>
+                      <span>Équivalent : {((Math.round(parseFloat(montantReel) * currentExchangeRate * 100)) / 100).toLocaleString('fr-FR')} HTG</span>
                     ) : (
-                      <span>Équivalent : {((Math.round((parseFloat(montantReel) / (currentExchangeRate || 1)) * 100)) / 100).toLocaleString()} USD</span>
+                      <span>Équivalent : {((Math.round((parseFloat(montantReel) / (currentExchangeRate || 1)) * 100)) / 100).toLocaleString('fr-FR')} USD</span>
                     )}
                   </div>
                 )}
@@ -5143,12 +5165,49 @@ const TuitionPaymentForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             parent_phone: selectedStudent.parent_phone,
             phone: selectedStudent.phone
           }}
-          feeLabel={feeTypeOptions.find(o => o.value === feeType)?.label || (feeType.startsWith('ADHOC_') ? (selectedStudent?.adHocCampaigns?.find((c: any) => c.id === feeType.replace('ADHOC_', ''))?.name || 'Frais Ad Hoc') : feeType)}
+          feeLabel={feeType === 'SCOLARITE' ? terminology.tuition : (feeTypeOptions.find(o => o.value === feeType)?.label || (feeType.startsWith('ADHOC_') ? (selectedStudent?.adHocCampaigns?.find((c: any) => c.id === feeType.replace('ADHOC_', ''))?.name || 'Frais Ad Hoc') : feeType))}
           feeCategory={feeType === 'SCOLARITE' ? terminology.tuition : feeType === 'INSCRIPTION' ? 'Inscription' : feeType === 'CREDIT_PORTEFEUILLE' ? 'Portefeuille' : 'Frais Scolaires'}
           amount={parseFloat(montantReel) || 0}
           currency={currency}
           amountHTG={currency === 'USD' ? Math.round((parseFloat(montantReel) || 0) * (currentExchangeRate || 140)) : parseFloat(montantReel) || 0}
-          amountUSD={currency === 'USD' ? (parseFloat(montantReel) || 0) : ((currentExchangeRate > 0) ? Math.round(((parseFloat(montantReel) || 0) / currentExchangeRate) * 100) / 100 : 0)}
+          amountUSD={(() => {
+            const activePlannedUSD = (() => {
+              if (feeType === 'SCOLARITE') return Number(selectedStudent?.scolariteUSD || 0);
+              if (feeType === 'INSCRIPTION') return Number(selectedStudent?.inscriptionUSD || 0);
+              if (feeType === 'DIVERS') return Number(selectedStudent?.miscUSD || 0);
+              if (feeType.startsWith('ADHOC_')) {
+                const camp = selectedStudent?.adHocCampaigns?.find((c: any) => c.id === feeType.replace('ADHOC_', ''));
+                return camp?.currency === 'USD' ? Number(camp?.amount || 0) : 0;
+              }
+              return 0;
+            })();
+            if (currency === 'USD') return parseFloat(montantReel) || 0;
+            if (activePlannedUSD > 0 && currentExchangeRate > 0) {
+              return Math.round(((parseFloat(montantReel) || 0) / currentExchangeRate) * 100) / 100;
+            }
+            return undefined;
+          })()}
+          isFeePlannedInUSD={(() => {
+            if (feeType === 'SCOLARITE') return Number(selectedStudent?.scolariteUSD || 0) > 0;
+            if (feeType === 'INSCRIPTION') return Number(selectedStudent?.inscriptionUSD || 0) > 0;
+            if (feeType === 'DIVERS') return Number(selectedStudent?.miscUSD || 0) > 0;
+            if (feeType.startsWith('ADHOC_')) {
+              const camp = selectedStudent?.adHocCampaigns?.find((c: any) => c.id === feeType.replace('ADHOC_', ''));
+              return camp?.currency === 'USD';
+            }
+            if (feeType === 'CREDIT_PORTEFEUILLE') return currency === 'USD';
+            return false;
+          })()}
+          plannedUSDAmount={(() => {
+            if (feeType === 'SCOLARITE') return Number(selectedStudent?.scolariteUSD || 0);
+            if (feeType === 'INSCRIPTION') return Number(selectedStudent?.inscriptionUSD || 0);
+            if (feeType === 'DIVERS') return Number(selectedStudent?.miscUSD || 0);
+            if (feeType.startsWith('ADHOC_')) {
+              const camp = selectedStudent?.adHocCampaigns?.find((c: any) => c.id === feeType.replace('ADHOC_', ''));
+              return camp?.currency === 'USD' ? Number(camp?.amount || 0) : 0;
+            }
+            return 0;
+          })()}
           exchangeRate={currentExchangeRate}
           paymentMethod={paymentMethod}
           activeGateway={activeGateway}

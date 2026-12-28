@@ -30,6 +30,7 @@ export interface PaymentWhatsAppShareProps {
   paymentMethod?: string;
   exchangeRateApplied?: number;
   convertedAmountHTG?: number;
+  isFeePlannedInUSD?: boolean;
   isInline?: boolean;
   isOpen?: boolean;
   onClose?: () => void;
@@ -65,6 +66,7 @@ export const buildPaymentWhatsAppText = (params: {
   paymentMethod?: string;
   exchangeRateApplied?: number;
   convertedAmountHTG?: number;
+  isFeePlannedInUSD?: boolean;
 }): string => {
   const dateStr = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const timeStr = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -81,17 +83,17 @@ export const buildPaymentWhatsAppText = (params: {
     if (equiv !== null) {
       amountStr = `$${params.amount.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD ≈ ${equiv.toLocaleString()} HTG${rateNote}`;
     }
-  } else if (params.exchangeRateApplied) {
+  } else if (params.isFeePlannedInUSD && params.exchangeRateApplied) {
     const equivUSD = (params.amount / params.exchangeRateApplied).toFixed(2);
-    amountStr = `${params.amount.toLocaleString()} HTG (≈ $${equivUSD} USD au taux de 1 USD = ${params.exchangeRateApplied} HTG)`;
+    amountStr = `${params.amount.toLocaleString('fr-FR')} HTG (≈ $${equivUSD} USD au taux de 1 USD = ${params.exchangeRateApplied} HTG)`;
   }
 
   let remainingStr = '';
   if (params.remainingAmount !== undefined) {
     if (params.remainingAmount > 0) {
-      remainingStr = `\n💵 *Solde restant dû :* ${params.remainingAmount.toLocaleString()} ${params.currency}`;
+      remainingStr = `\n💵 *Solde restant dû :* ${params.remainingAmount.toLocaleString('fr-FR')} ${params.currency}`;
     } else if (params.remainingAmount === 0) {
-      remainingStr = `\n🎉 *Solde restant :* 0 ${params.currency} (Scolarité à jour)`;
+      remainingStr = `\n🎉 *Solde restant :* 0 ${params.currency} (Compte à jour)`;
     }
   }
 
@@ -127,6 +129,7 @@ export const PaymentWhatsAppShare: React.FC<PaymentWhatsAppShareProps> = ({
   paymentMethod,
   exchangeRateApplied,
   convertedAmountHTG,
+  isFeePlannedInUSD = false,
   isInline = false,
   isOpen = true,
   onClose
@@ -151,9 +154,10 @@ export const PaymentWhatsAppShare: React.FC<PaymentWhatsAppShareProps> = ({
       remainingAmount,
       paymentMethod,
       exchangeRateApplied,
-      convertedAmountHTG
+      convertedAmountHTG,
+      isFeePlannedInUSD
     });
-  }, [schoolName, studentName, studentClass, parentName, amount, currency, feeTypeLabel, transactionRef, remainingAmount, paymentMethod, exchangeRateApplied, convertedAmountHTG]);
+  }, [schoolName, studentName, studentClass, parentName, amount, currency, feeTypeLabel, transactionRef, remainingAmount, paymentMethod, exchangeRateApplied, convertedAmountHTG, isFeePlannedInUSD]);
 
   const activeMessage = isCustomizingText && customText ? customText : defaultMessage;
   const cleanedPhone = useMemo(() => cleanPhoneForWhatsApp(phoneNumber), [phoneNumber]);

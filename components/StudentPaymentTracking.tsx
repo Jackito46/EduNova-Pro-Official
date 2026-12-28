@@ -140,7 +140,8 @@ const getFeeRowDetails = (
 const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
   const { ipAddress } = useSecurity();
   const navigate = useNavigate();
-  const { terminology, currentCampusId } = useSchool();
+  const { terminology, currentCampusId, school } = useSchool();
+  const isMultiCurrencyEnabled = Boolean(school?.global_settings?.multi_currency_enabled);
   const location = useLocation();
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -2209,14 +2210,16 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
                 >
                   <Printer size={16} /> Relevé de Compte
                 </button>
-                <button 
-                  type="button"
-                  onClick={() => setShowDiagnosticModal(true)}
-                  className="w-full py-2.5 bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-200 text-indigo-700 font-bold rounded-lg hover:bg-indigo-100/70 transition-colors flex items-center justify-center gap-2 text-sm cursor-pointer shadow-2xs"
-                  title="Diagnostic Barème & Devises vs Engagement Réel enregistré"
-                >
-                  <Activity size={16} className="text-indigo-600" /> Diagnostic Barème & Devises
-                </button>
+                {isMultiCurrencyEnabled && (
+                  <button 
+                    type="button"
+                    onClick={() => setShowDiagnosticModal(true)}
+                    className="w-full py-2.5 bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-200 text-indigo-700 font-bold rounded-lg hover:bg-indigo-100/70 transition-colors flex items-center justify-center gap-2 text-sm cursor-pointer shadow-2xs"
+                    title="Diagnostic Barème & Devises vs Engagement Réel enregistré"
+                  >
+                    <Activity size={16} className="text-indigo-600" /> Diagnostic Barème & Devises
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -3105,7 +3108,7 @@ const StudentPaymentTracking: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
       )}
       {/* Modal Diagnostic Barème & Devises */}
-      {showDiagnosticModal && selectedStudent && (
+      {isMultiCurrencyEnabled && showDiagnosticModal && selectedStudent && (
         <StudentCurrencyDiagnosticModal
           isOpen={showDiagnosticModal}
           onClose={() => setShowDiagnosticModal(false)}

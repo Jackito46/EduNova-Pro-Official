@@ -178,6 +178,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
   const isAttendanceEnabled = isModuleEnabled('attendance');
   const isDisciplineEnabled = isModuleEnabled('discipline');
   const isInventoryEnabled = isModuleEnabled('inventory');
+  const isMultiCurrencyEnabled = Boolean(school?.global_settings?.multi_currency_enabled);
   const isSuperAdmin = Boolean(user?.is_super_admin || (user?.role as any) === UserRole.SUPER_ADMIN || (user?.role as any) === 'SUPER_ADMIN');
   const canOpenMultiCampusSupervision = canSuperviseAllCampuses(user, campuses);
   const isParent = Boolean(user?.role === UserRole.PARENT || (user?.role as any) === 'PARENT' || (user?.role as any) === 'parent');
@@ -593,7 +594,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
                     tooltip: 'Fournitures, livres, uniformes, accessoires & gestion des stocks'
                   }, true, Package)}
                   {hasAccess(adminRoles) && renderNavLink({ name: 'Réévaluations', path: '/economat/derogations' }, true, RefreshCcw)}
-                  {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Diagnostic Barème & Devises', path: '/economat/diagnostic' }, true, Activity)}
+                  {isMultiCurrencyEnabled && hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Diagnostic Barème & Devises', path: '/economat/diagnostic' }, true, Activity)}
                   {hasAccess([...adminRoles, UserRole.ACCOUNTANT]) && renderNavLink({ name: 'Campagnes & Événements', path: '/economat/frais-occasionnels' }, true, Rocket)}
                 </div>
               )}

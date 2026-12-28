@@ -1178,8 +1178,8 @@ const FinancialAuditView: React.FC<{ user: UserProfile }> = ({ user }) => {
             </span>
 
             {/* Sélecteurs DateTime Pilule (Du ... Au ...) */}
-            <div className="flex items-center gap-1.5 flex-1 sm:flex-initial">
-              <div className="w-36 sm:w-40 min-w-0">
+            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto">
+              <div className="min-w-0 sm:w-[204px]">
                 <DatePickerPill
                   selectedDate={startDate}
                   onSelectDate={(newDate) => setStartDate(newDate)}
@@ -1189,11 +1189,12 @@ const FinancialAuditView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   size="sm"
                   colorScheme="indigo"
                   clearable={true}
+                  showTodayBadge={false}
                   className="w-full"
                 />
               </div>
-              <span className="text-slate-400 font-bold text-xs shrink-0">à</span>
-              <div className="w-36 sm:w-40 min-w-0">
+              <span className="hidden sm:inline text-slate-400 font-bold text-xs shrink-0">à</span>
+              <div className="min-w-0 sm:w-[204px]">
                 <DatePickerPill
                   selectedDate={endDate}
                   onSelectDate={(newDate) => setEndDate(newDate)}
@@ -1203,6 +1204,8 @@ const FinancialAuditView: React.FC<{ user: UserProfile }> = ({ user }) => {
                   size="sm"
                   colorScheme="indigo"
                   clearable={true}
+                  showTodayBadge={false}
+                  dropdownAlign="right"
                   className="w-full"
                 />
               </div>
