@@ -197,6 +197,19 @@ const getDiscountCategories = (regime: ScholarshipRegime): DiscountCategoryItem[
 
 type TargetType = 'student' | 'class' | 'school';
 type ViewTab = 'form' | 'register' | 'report';
+type SearchEnrollmentFilter = 'all' | 'enrolled' | 'reenrolled';
+
+const isEnrollmentCancelled = (e: any): boolean => {
+  const st = String(e?.status || '').toUpperCase();
+  return st === 'ANNULE' || st === 'ANNULÉ' || st === 'CANCELLED';
+};
+
+const normalizeSearchText = (value?: string | null): string =>
+  String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 
 const formatSignedDiscount = (amount: number): string => {
   const safe = Math.max(0, Math.round(Number(amount) || 0));
@@ -252,7 +265,10 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [selectedClassId, setSelectedClassId] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [hiddenOtherSessionCount, setHiddenOtherSessionCount] = useState(0);
+  const [searchEnrollmentFilter, setSearchEnrollmentFilter] = useState<SearchEnrollmentFilter>('all');
+  const [excludedNotEnrolledCount, setExcludedNotEnrolledCount] = useState(0);
+  const [isSearchingStudents, setIsSearchingStudents] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [selectedStudent, setSelectedStudent] = useState<any | null>(null);
   const [isLoadingStudent, setIsLoadingStudent] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -386,117 +402,221 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
   }, [user?.school_id]);
 
-  // Keep searchResults strictly scoped to active school, campus, AND selected academic year enrollments
+  // Bulletproof student search strictly scoped to active school & campus,
+  // showing BOTH enrolled and non-enrolled students with clear status badges.
+  // Uses direct `students` table fallback if the RPC errors, omits `campus_id`,
+  // or returns empty (e.g. SQL `campus_id = NULL` mismatch or signature drift).
   useEffect(() => {
     let cancelled = false;
     const search = async () => {
-      if (searchTerm.trim().length < 2 || targetType !== 'student' || !user?.school_id) {
+      const trimmed = searchTerm.trim();
+      if (trimmed.length < 2 || targetType !== 'student' || !user?.school_id) {
         setSearchResults([]);
-        setHiddenOtherSessionCount(0);
-        return;
-      }
-      const { data, error } = await supabase.rpc('search_students_accent_insensitive', {
-        p_school_id: user.school_id,
-        p_query: searchTerm.trim(),
-        p_limit: 50,
-        p_campus_id: effectiveCampusId,
-      });
-
-      if (error || cancelled) {
-        if (error) console.error("Erreur de recherche d'élèves:", error);
+        setExcludedNotEnrolledCount(0);
+        setSearchError(null);
+        setIsSearchingStudents(false);
         return;
       }
 
-      const campusFiltered = (data || []).filter((s: any) => {
-        if (!effectiveCampusId) return true;
-        return s.campus_id === effectiveCampusId || (allowUntaggedCampus && !s.campus_id);
-      });
+      setIsSearchingStudents(true);
+      setSearchError(null);
 
-      // On any non-initial academic year, strictly restrict search candidates to students
-      // enrolled in that exact session, and resolve their class from that session's enrollment.
-      if (!yearScope.isInitialOrSoleYear && activeYear?.id) {
-        const candidateIds = campusFiltered.map((s: any) => s.id).filter(Boolean);
-        if (candidateIds.length === 0) {
+      try {
+        let rawCandidates: any[] = [];
+        let rpcFailed = false;
+
+        try {
+          const rpcCampusParam = allowUntaggedCampus ? null : effectiveCampusId;
+          const { data: rpcData, error: rpcErr } = await supabase.rpc('search_students_accent_insensitive', {
+            p_school_id: user.school_id,
+            p_query: trimmed,
+            p_limit: 50,
+            p_campus_id: rpcCampusParam,
+          });
+          if (rpcErr) {
+            rpcFailed = true;
+            console.warn('RPC recherche indisponible, bascule sur requête directe:', rpcErr.message);
+          } else if (Array.isArray(rpcData) && rpcData.length > 0) {
+            rawCandidates = rpcData;
+          }
+        } catch (rpcException) {
+          rpcFailed = true;
+          console.warn('Exception RPC recherche, bascule sur requête directe:', rpcException);
+        }
+
+        if (cancelled) return;
+
+        // If RPC returned rows without campus_id, hydrate real columns from `students`
+        if (rawCandidates.length > 0 && rawCandidates.some(s => s?.campus_id === undefined)) {
+          const ids = rawCandidates.map(s => s.id).filter(Boolean);
+          if (ids.length > 0) {
+            const { data: hydratedRows } = await supabase
+              .from('students')
+              .select('id, campus_id, class_id, discount_amount, discount_label, is_foreign, status')
+              .eq('school_id', user.school_id)
+              .in('id', ids);
+            if (cancelled) return;
+            if (Array.isArray(hydratedRows) && hydratedRows.length > 0) {
+              const hydMap = new Map(hydratedRows.map((h: any) => [h.id, h]));
+              rawCandidates = rawCandidates.map(s => {
+                const h = hydMap.get(s.id);
+                return h ? { ...s, ...h } : s;
+              });
+            }
+          }
+        }
+
+        // Direct accent-insensitive fallback whenever RPC fails OR returns 0 rows
+        if (rpcFailed || rawCandidates.length === 0) {
+          let stuQuery = supabase
+            .from('students')
+            .select('id, first_name, last_name, class_id, campus_id, discount_amount, discount_label, is_foreign, status')
+            .eq('school_id', user.school_id)
+            .order('last_name')
+            .limit(1000);
+
+          if (effectiveCampusId && !allowUntaggedCampus) {
+            stuQuery = stuQuery.eq('campus_id', effectiveCampusId);
+          } else if (effectiveCampusId && allowUntaggedCampus) {
+            stuQuery = stuQuery.or(`campus_id.eq.${effectiveCampusId},campus_id.is.null`);
+          }
+
+          const { data: directRows, error: directErr } = await stuQuery;
+          if (cancelled) return;
+          if (directErr) {
+            console.error('Erreur recherche directe élèves:', directErr);
+            setSearchError('Impossible de charger la recherche élèves pour le moment.');
+            setSearchResults([]);
+            return;
+          }
+
+          const tokens = normalizeSearchText(trimmed).split(/\s+/).filter(Boolean);
+          rawCandidates = (directRows || []).filter((s: any) => {
+            const haystack = normalizeSearchText(
+              `${s.first_name || ''} ${s.last_name || ''} ${s.last_name || ''} ${s.first_name || ''} ${String(s.id || '')}`
+            );
+            return tokens.every(tok => haystack.includes(tok));
+          });
+        }
+
+        const campusFiltered = rawCandidates.filter((s: any) => {
+          if (!effectiveCampusId) return true;
+          return s.campus_id === effectiveCampusId || (allowUntaggedCampus && !s.campus_id);
+        });
+
+        if (campusFiltered.length === 0) {
           if (!cancelled) {
             setSearchResults([]);
-            setHiddenOtherSessionCount(0);
+            setExcludedNotEnrolledCount(0);
           }
           return;
         }
 
-        const { data: enrRows, error: enrErr } = await supabase
+        const candidateIds = campusFiltered.slice(0, 80).map((s: any) => s.id).filter(Boolean);
+        let enrRows: any[] = [];
+        const { data: enrData, error: enrErr } = await supabase
           .from('enrollments')
-          .select('student_id, class_id')
+          .select('student_id, academic_year_id, class_id, status, created_at')
           .eq('school_id', user.school_id)
-          .eq('academic_year_id', activeYear.id)
           .in('student_id', candidateIds);
 
-        if (enrErr || cancelled) {
-          if (enrErr) console.error('Erreur filtrage inscriptions session:', enrErr);
-          return;
+        if (enrErr) {
+          // Graceful retry with minimal columns so enrollment status never blocks search display
+          const { data: minEnrData } = await supabase
+            .from('enrollments')
+            .select('student_id, academic_year_id, class_id')
+            .eq('school_id', user.school_id)
+            .in('student_id', candidateIds);
+          enrRows = minEnrData || [];
+        } else {
+          enrRows = enrData || [];
         }
 
-        const enrMap = new Map<string, any>();
-        (enrRows || []).forEach((e: any) => {
-          if (e?.student_id) enrMap.set(e.student_id, e);
-        });
-
-        const enrolledOnly = campusFiltered
-          .filter((s: any) => enrMap.has(s.id))
-          .map((s: any) => {
-            const enr = enrMap.get(s.id);
-            const sessionClassId = enr?.class_id || null;
-            return {
-              ...s,
-              class_id: sessionClassId,
-              class: sessionClassId ? allClassesMap.get(sessionClassId) || null : null,
-              isEnrolledInActiveYear: true,
-            };
-          });
-
-        if (!cancelled) {
-          setHiddenOtherSessionCount(Math.max(0, campusFiltered.length - enrolledOnly.length));
-          setSearchResults(enrolledOnly.slice(0, 8));
-        }
-        return;
-      }
-
-      // Initial or sole academic year: optionally enrich with active-year enrollment class
-      let enrMap = new Map<string, any>();
-      if (activeYear?.id && campusFiltered.length > 0) {
-        const { data: enrRows } = await supabase
-          .from('enrollments')
-          .select('student_id, class_id')
-          .eq('school_id', user.school_id)
-          .eq('academic_year_id', activeYear.id)
-          .in('student_id', campusFiltered.map((s: any) => s.id).filter(Boolean));
         if (cancelled) return;
-        (enrRows || []).forEach((e: any) => {
-          if (e?.student_id) enrMap.set(e.student_id, e);
-        });
-      }
 
-      const mapped = campusFiltered.slice(0, 8).map((s: any) => {
-        const enr = enrMap.get(s.id);
-        const resolvedClassId = enr?.class_id || s.class_id || null;
-        return {
-          ...s,
-          class_id: resolvedClassId,
-          class: resolvedClassId
-            ? allClassesMap.get(resolvedClassId) || (s.class_name ? { name: s.class_name } : null)
+        // Deduplicate active enrollments by (student_id, academic_year_id)
+        const byStudentYear = new Map<string, Map<string, any>>();
+        enrRows.forEach((e: any) => {
+          if (!e?.student_id || !e?.academic_year_id || isEnrollmentCancelled(e)) return;
+          let yrMap = byStudentYear.get(e.student_id);
+          if (!yrMap) {
+            yrMap = new Map<string, any>();
+            byStudentYear.set(e.student_id, yrMap);
+          }
+          const prev = yrMap.get(e.academic_year_id);
+          if (!prev || new Date(e.created_at || 0).getTime() >= new Date(prev.created_at || 0).getTime()) {
+            yrMap.set(e.academic_year_id, e);
+          }
+        });
+
+        const enriched = campusFiltered.slice(0, 80).map((s: any) => {
+          const yrMap = byStudentYear.get(s.id) || new Map<string, any>();
+          const activeEnr = activeYear?.id ? yrMap.get(activeYear.id) || null : null;
+          const hasPriorEnr = activeYear
+            ? Array.from(yrMap.keys()).some(yrId => {
+                if (yrId === activeYear.id) return false;
+                const yrObj = allYears.find(y => y.id === yrId);
+                return Boolean(yrObj && isAcademicYearBefore(yrObj, activeYear));
+              })
+            : false;
+
+          const isEnrolled = yearScope.isInitialOrSoleYear ? true : Boolean(activeEnr);
+          const enrollmentStatus: 'reenrolled' | 'enrolled' | 'not_enrolled' = activeEnr
+            ? hasPriorEnr
+              ? 'reenrolled'
+              : 'enrolled'
+            : yearScope.isInitialOrSoleYear
+              ? 'enrolled'
+              : 'not_enrolled';
+
+          const sessionClassId = activeEnr?.class_id || null;
+          const baseClassId = s.class_id || null;
+          const resolvedClassId = sessionClassId || (yearScope.isInitialOrSoleYear ? baseClassId : null);
+          const resolvedClass = resolvedClassId
+            ? allClassesMap.get(resolvedClassId) || (s.class_name && !sessionClassId ? { name: s.class_name } : null)
+            : null;
+          const fallbackBaseClass = baseClassId
+            ? allClassesMap.get(baseClassId) || (s.class_name ? { name: s.class_name } : null)
             : s.class_name
               ? { name: s.class_name }
-              : null,
-          isEnrolledInActiveYear: Boolean(enr),
-        };
-      });
+              : null;
 
-      if (!cancelled) {
-        setHiddenOtherSessionCount(0);
-        setSearchResults(mapped);
+          return {
+            ...s,
+            class_id: resolvedClassId,
+            class: resolvedClass,
+            baseClass: fallbackBaseClass,
+            isEnrolledInActiveYear: isEnrolled,
+            hasExplicitEnrollmentInActiveYear: Boolean(activeEnr),
+            enrollmentStatus,
+          };
+        });
+
+        const eligibleStudents = enriched.filter((s: any) => s.isEnrolledInActiveYear);
+        const notEnrolledExcluded = Math.max(0, enriched.length - eligibleStudents.length);
+
+        // Sort Réinscrits then Inscrits
+        eligibleStudents.sort((a: any, b: any) => {
+          const rank = (x: any) => (x.enrollmentStatus === 'reenrolled' ? 0 : 1);
+          return rank(a) - rank(b);
+        });
+
+        if (!cancelled) {
+          setExcludedNotEnrolledCount(notEnrolledExcluded);
+          setSearchResults(eligibleStudents);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Erreur inattendue recherche d'élèves:", err);
+          setSearchError('Impossible de charger la recherche élèves pour le moment.');
+          setSearchResults([]);
+          setExcludedNotEnrolledCount(0);
+        }
+      } finally {
+        if (!cancelled) setIsSearchingStudents(false);
       }
     };
-    const timer = setTimeout(search, 250);
+    const timer = setTimeout(search, 200);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -508,7 +628,8 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     effectiveCampusId,
     allowUntaggedCampus,
     allClassesMap,
-    activeYear?.id,
+    allYears,
+    activeYear,
     yearScope.isInitialOrSoleYear,
   ]);
 
@@ -606,14 +727,14 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
               .limit(1),
             supabase
               .from('enrollments')
-              .select('id, class_id, tuition_discount, tuition_addition')
+              .select('id, class_id, tuition_discount, tuition_addition, status, created_at')
               .eq('school_id', user.school_id)
               .eq('student_id', student.id)
               .eq('academic_year_id', activeYear.id)
-              .maybeSingle(),
+              .order('created_at', { ascending: false }),
             supabase
               .from('enrollments')
-              .select('academic_year_id')
+              .select('academic_year_id, status')
               .eq('school_id', user.school_id)
               .eq('student_id', student.id),
             supabase
@@ -635,7 +756,7 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
         if (reqId !== studentReqRef.current) return;
 
         const exchangeRate = Number(rateRes?.[0]?.rate_usd_to_htg || rateRes?.[0]?.rate || 135);
-        const currentEnrollment = enrollData || null;
+        const currentEnrollment = (enrollData || []).find((e: any) => !isEnrollmentCancelled(e)) || null;
         // On non-initial sessions, NEVER fall back to student.class_id if not enrolled in the target session.
         const effectiveClassId = yearScope.isInitialOrSoleYear
           ? currentEnrollment?.class_id || student.class_id || null
@@ -657,9 +778,9 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
           plan = planData;
         }
 
-        // Strict chronological check: only earlier academic years qualify as prior enrollment
+        // Strict chronological check: only earlier non-cancelled academic years qualify as prior enrollment
         const hasPreviousEnrollment = (allStuEnrolls || []).some((e: any) => {
-          if (!e?.academic_year_id || e.academic_year_id === activeYear.id) return false;
+          if (!e?.academic_year_id || e.academic_year_id === activeYear.id || isEnrollmentCancelled(e)) return false;
           const yrObj = allYears.find(y => y.id === e.academic_year_id);
           return Boolean(yrObj && isAcademicYearBefore(yrObj, activeYear));
         });
@@ -1429,12 +1550,28 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
     setSelectedStudent(null);
     setSearchTerm('');
     setSearchResults([]);
-    setHiddenOtherSessionCount(0);
+    setExcludedNotEnrolledCount(0);
+    setSearchError(null);
     setSelectedCategory('');
     setCustomAmount('');
     setShowSuccess(false);
     setSelectedClassId('');
   };
+
+  const searchEnrollmentCounts = useMemo(() => {
+    const reenrolled = searchResults.filter(s => s.enrollmentStatus === 'reenrolled').length;
+    const enrolled = searchResults.length - reenrolled;
+    return { all: searchResults.length, enrolled, reenrolled };
+  }, [searchResults]);
+
+  const displayedSearchResults = useMemo(() => {
+    const filtered = searchResults.filter(s => {
+      if (searchEnrollmentFilter === 'enrolled') return s.enrollmentStatus === 'enrolled';
+      if (searchEnrollmentFilter === 'reenrolled') return s.enrollmentStatus === 'reenrolled';
+      return true;
+    });
+    return filtered.slice(0, 10);
+  }, [searchResults, searchEnrollmentFilter]);
 
   // Filtered register rows (strictly matching campus + search + class)
   const filteredRegisterStudents = useMemo(() => {
@@ -1698,7 +1835,6 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 onSelectYear={(yearId) => {
                   setSelectedYearId(yearId);
                   setSearchResults([]);
-                  setHiddenOtherSessionCount(0);
                   setShowSuccess(false);
                   setSelectedCategory('');
                 }}
@@ -1806,60 +1942,145 @@ const DiscountManagementView: React.FC<{ user: UserProfile }> = ({ user }) => {
                 {targetType === 'student' && (
                   !selectedStudent ? (
                     <div className="space-y-2">
+                      {/* Filtre rapide Tous / Inscrits / Réinscrits */}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
+                          {(
+                            [
+                              { id: 'all', label: 'Tous', count: searchEnrollmentCounts.all },
+                              { id: 'enrolled', label: 'Inscrits', count: searchEnrollmentCounts.enrolled },
+                              { id: 'reenrolled', label: 'Réinscrits', count: searchEnrollmentCounts.reenrolled },
+                            ] as Array<{ id: SearchEnrollmentFilter; label: string; count: number }>
+                          ).map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setSearchEnrollmentFilter(opt.id)}
+                              className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                                searchEnrollmentFilter === opt.id
+                                  ? 'bg-white text-slate-900 shadow-2xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              {searchTerm.trim().length >= 2 && (
+                                <span
+                                  className={`px-1 rounded text-[9.5px] font-mono tabular-nums ${
+                                    searchEnrollmentFilter === opt.id
+                                      ? 'bg-indigo-50 text-indigo-700'
+                                      : 'bg-slate-200/70 text-slate-600'
+                                  }`}
+                                >
+                                  {opt.count}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                        <span className="text-[10px] text-slate-400 font-medium">
+                          Session {activeYear?.label || 'active'}
+                        </span>
+                      </div>
+
                       <div className="relative">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
                         <input
                           type="text"
                           placeholder={`Rechercher ${terminology.student.toLowerCase()} (nom, prénom, ID)...`}
-                          className="w-full pl-9 pr-3 py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-lg text-xs sm:text-sm font-medium outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all min-h-[38px]"
+                          className="w-full pl-9 pr-9 py-2 bg-slate-50 text-slate-900 border border-slate-200 rounded-lg text-xs sm:text-sm font-medium outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all min-h-[38px]"
                           value={searchTerm}
                           onChange={e => setSearchTerm(e.target.value)}
                         />
-                        {searchResults.length > 0 && (
-                          <div className="absolute top-full left-0 right-0 z-40 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
-                            {searchResults.map(s => (
-                              <button
-                                key={s.id}
-                                type="button"
-                                onClick={() => loadStudentPricing(s)}
-                                className="w-full flex justify-between items-center px-3.5 py-2 hover:bg-indigo-50 border-b border-slate-100 last:border-0 group transition-colors text-left cursor-pointer"
-                              >
-                                <div className="min-w-0">
-                                  <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">
-                                    {formatStudentName(s.last_name, s.first_name).fullName}
-                                  </p>
-                                  <p className="text-[10.5px] text-slate-500 truncate">
-                                    {s.class?.name || 'Classe non définie'}
-                                    {hasMultipleCampuses ? ` • ${getCampusName(s.campus_id)}` : ''}
-                                  </p>
-                                </div>
-                                <ArrowRight
-                                  size={14}
-                                  className="text-slate-300 group-hover:text-indigo-600 transition-transform group-hover:translate-x-0.5 shrink-0"
-                                />
-                              </button>
-                            ))}
+                        {isSearchingStudents && (
+                          <Loader2
+                            size={14}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-indigo-600 animate-spin"
+                          />
+                        )}
+                        {!isSearchingStudents && searchTerm && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchTerm('');
+                              setSearchResults([]);
+                              setExcludedNotEnrolledCount(0);
+                              setSearchError(null);
+                            }}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                            aria-label="Effacer"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                        {displayedSearchResults.length > 0 && (
+                          <div className="absolute top-full left-0 right-0 z-40 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden max-h-[320px] overflow-y-auto">
+                            {displayedSearchResults.map(s => {
+                              const isReenrolled = s.enrollmentStatus === 'reenrolled';
+                              return (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  onClick={() => loadStudentPricing(s)}
+                                  className="w-full flex justify-between items-center px-3.5 py-2 border-b border-slate-100 last:border-0 group transition-colors text-left cursor-pointer hover:bg-indigo-50"
+                                >
+                                  <div className="min-w-0 pr-2">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">
+                                        {formatStudentName(s.last_name, s.first_name).fullName}
+                                      </p>
+                                      <span
+                                        className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md border whitespace-nowrap ${
+                                          isReenrolled
+                                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        }`}
+                                      >
+                                        {isReenrolled ? 'Réinscrit' : 'Inscrit'}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10.5px] text-slate-500 truncate mt-0.5">
+                                      {s.class?.name || s.baseClass?.name || 'Classe non définie'}
+                                      {hasMultipleCampuses ? ` • ${getCampusName(s.campus_id)}` : ''}
+                                    </p>
+                                  </div>
+                                  <ArrowRight
+                                    size={14}
+                                    className="text-slate-300 group-hover:text-indigo-600 transition-transform group-hover:translate-x-0.5 shrink-0"
+                                  />
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
-                      {searchTerm.trim().length >= 2 && searchResults.length === 0 && (
-                        <p className="text-[11px] text-slate-400 px-1">
-                          Aucun résultat inscrit sur {activeYear?.label || 'cette session'} dans {activeCampusLabel}
-                          {hiddenOtherSessionCount > 0
-                            ? ` (${hiddenOtherSessionCount} élève${hiddenOtherSessionCount > 1 ? 's' : ''} d'autres sessions masqué${hiddenOtherSessionCount > 1 ? 's' : ''}).`
-                            : '.'}
+                      {searchError && (
+                        <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                          <ShieldAlert size={13} className="shrink-0" />
+                          <span>{searchError}</span>
                         </p>
                       )}
-                      {searchTerm.trim().length >= 2 && searchResults.length > 0 && hiddenOtherSessionCount > 0 && (
-                        <p className="text-[10.5px] text-amber-700 bg-amber-50/70 border border-amber-200/70 rounded-lg px-2.5 py-1">
-                          Filtré sur <strong>{activeYear?.label}</strong> — {hiddenOtherSessionCount} résultat{hiddenOtherSessionCount > 1 ? 's' : ''} non inscrit{hiddenOtherSessionCount > 1 ? 's' : ''} masqué{hiddenOtherSessionCount > 1 ? 's' : ''}.
+                      {!isSearchingStudents && !searchError && searchTerm.trim().length >= 2 && displayedSearchResults.length === 0 && (
+                        <p className="text-[11px] text-slate-400 px-1">
+                          {searchEnrollmentFilter === 'enrolled' && searchEnrollmentCounts.reenrolled > 0
+                            ? `Aucun nouvel inscrit (${searchEnrollmentCounts.reenrolled} réinscrit${searchEnrollmentCounts.reenrolled > 1 ? 's' : ''} disponible${searchEnrollmentCounts.reenrolled > 1 ? 's' : ''} sous « Réinscrits »).`
+                            : searchEnrollmentFilter === 'reenrolled' && searchEnrollmentCounts.enrolled > 0
+                              ? `Aucun réinscrit (${searchEnrollmentCounts.enrolled} inscrit${searchEnrollmentCounts.enrolled > 1 ? 's' : ''} disponible${searchEnrollmentCounts.enrolled > 1 ? 's' : ''} sous « Inscrits »).`
+                              : excludedNotEnrolledCount > 0
+                                ? `Aucun inscrit ni réinscrit sur ${activeYear?.label || 'cette session'} (${excludedNotEnrolledCount} dossier${excludedNotEnrolledCount > 1 ? 's' : ''} non inscrit${excludedNotEnrolledCount > 1 ? 's' : ''} exclu${excludedNotEnrolledCount > 1 ? 's' : ''}).`
+                                : `Aucun inscrit ni réinscrit trouvé dans ${activeCampusLabel}.`}
+                        </p>
+                      )}
+                      {!isSearchingStudents && !searchError && searchTerm.trim().length >= 2 && displayedSearchResults.length > 0 && excludedNotEnrolledCount > 0 && (
+                        <p className="text-[10.5px] text-slate-400 px-1">
+                          {excludedNotEnrolledCount} profil{excludedNotEnrolledCount > 1 ? 's' : ''} non inscrit{excludedNotEnrolledCount > 1 ? 's' : ''} sur {activeYear?.label || 'cette session'} exclu{excludedNotEnrolledCount > 1 ? 's' : ''}.
                         </p>
                       )}
                       {searchTerm.trim().length < 2 && (
                         <div className="flex items-center gap-2 text-[11px] text-slate-400 bg-slate-50/80 border border-dashed border-slate-200 rounded-lg px-3 py-2.5">
                           <Search size={13} className="shrink-0 text-slate-400" />
                           <span>
-                            Recherche limitée aux {terminology.students.toLowerCase()} inscrit(e)s sur{' '}
+                            Recherche les <strong className="text-slate-600">inscrits</strong> et{' '}
+                            <strong className="text-slate-600">réinscrits</strong> éligibles sur{' '}
                             <strong className="text-slate-600">{activeYear?.label || 'la session active'}</strong>.
                           </span>
                         </div>
